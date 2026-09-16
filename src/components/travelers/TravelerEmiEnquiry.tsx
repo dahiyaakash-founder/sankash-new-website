@@ -80,6 +80,11 @@ const TravelerEmiEnquiry = () => {
     } catch (err: any) {
       const msg = err?.message || "Something went wrong. Please try again.";
       toast.error(msg);
+      trackLeadFormError({
+        form_context: "traveler_emi_enquiry",
+        error_type: "submission_failed",
+        audience_type: "traveler",
+      });
     } finally {
       setSubmitting(false);
     }
@@ -113,7 +118,11 @@ const TravelerEmiEnquiry = () => {
   }
 
   return (
-    <form onSubmit={handleSubmit} className="rounded-2xl border bg-card shadow-card p-5 space-y-4">
+    <form
+      onSubmit={handleSubmit}
+      onFocusCapture={handleFormEngaged}
+      className="rounded-2xl border bg-card shadow-card p-5 space-y-4"
+    >
       <div className="space-y-1">
         <p className="text-xs font-semibold text-primary uppercase tracking-widest">
           No quote yet?
