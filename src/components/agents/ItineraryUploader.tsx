@@ -37,7 +37,13 @@ import {
   type ValidationErrorType,
 } from "@/lib/upload-validation";
 import { getAgentInsuranceInsight, type InsuranceInsight } from "@/lib/insurance-rules";
-import { trackAgentQuoteUpload, trackQuoteAnalysisRequested } from "@/lib/analytics";
+import {
+  trackAgentQuoteUpload,
+  trackQuoteAnalysisRequested,
+  trackLeadFormOpen,
+  trackLeadFormError,
+  trackLeadSubmit,
+} from "@/lib/analytics";
 import { saveAgentQuoteReviewLead, type AgentQuoteReviewConfidence } from "@/lib/agent-quote-review-service";
 
 type Stage = "upload" | "validating" | "analyzing" | "results-medium" | "results-high" | "error";

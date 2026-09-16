@@ -194,6 +194,15 @@ const TravelerEmiEnquiry = () => {
             placeholder="10-digit mobile number"
             value={mobile}
             onChange={(e) => setMobile(e.target.value.replace(/[^0-9\s]/g, "").slice(0, 10))}
+            onBlur={() => {
+              if (mobile.length > 0 && !mobileValid) {
+                trackLeadFormError({
+                  form_context: "traveler_emi_enquiry",
+                  error_type: "invalid_mobile",
+                  audience_type: "traveler",
+                });
+              }
+            }}
             maxLength={10}
           />
           {mobile.length > 0 && !mobileValid && (
