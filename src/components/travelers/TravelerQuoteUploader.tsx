@@ -221,6 +221,9 @@ const TravelerQuoteUploader = () => {
     setPhoneError(null);
     setLeadSubmitted(false);
     setShowLeadForm(true);
+    const formContext = LEAD_FORM_CONTEXT_MAP[context] ?? "traveler_quote_unlock";
+    trackLeadFormOpen({ form_context: formContext, cta_location: `traveler_uploader_${context}` });
+    trackItineraryUnlockOpen({ form_context: formContext, cta_location: `traveler_uploader_${context}` });
   }, []);
 
   /** Start analysis — uploads all files and triggers the unified pipeline */
