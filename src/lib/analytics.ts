@@ -290,3 +290,67 @@ export const trackItineraryAnalysisOpened = () =>
 
 export const trackTravelerEmiEnquirySubmit = (params: { destination?: string; budget?: string }) =>
   trackEvent("traveler_emi_enquiry", { audience_type: "traveler", source_type: "traveler_emi_enquiry", ...params });
+
+// ── Sprint 0: measurement instrumentation (no UX changes) ──
+
+/** Canonical traveler intents used across entry points. */
+export type TravelerPath = "review_quote" | "check_emi" | "build_trip";
+
+/** Contexts in which a contact/lead capture UI can open. */
+export type LeadFormContext =
+  | "traveler_emi_enquiry"
+  | "traveler_quote_unlock"
+  | "traveler_refine_trip"
+  | "traveler_manual_review"
+  | "agent_quote_review";
+
+/** Fires when a visitor picks one of the traveler journeys from any entry point. */
+export const trackTravelerPathClick = (params: {
+  traveler_path: TravelerPath;
+  cta_location: string;
+}) =>
+  trackEvent("traveler_path_click", { audience_type: "traveler", ...params });
+
+/** Fires when a contact/lead capture UI actually becomes visible. */
+export const trackLeadFormOpen = (params: {
+  form_context: LeadFormContext;
+  cta_location?: string;
+  audience_type?: string;
+}) => trackEvent("lead_form_open", params);
+
+/** Fires on meaningful client-side validation or submission failures. No PII. */
+export const trackLeadFormError = (params: {
+  form_context: LeadFormContext;
+  error_type: string;
+  audience_type?: string;
+}) => trackEvent("lead_form_error", params);
+
+/**
+ * Normalized success event. Used only where no success event previously existed
+ * (agent quote review); existing success events are left intact and not duplicated.
+ */
+export const trackLeadSubmit = (params: {
+  form_context: LeadFormContext;
+  lead_source_type?: string;
+  audience_type?: string;
+  cta_location?: string;
+  anonymous_to_contactable?: boolean;
+}) => trackEvent("lead_submit", params);
+
+// ── Anonymous itinerary funnel (stitched via funnel_session_id) ──
+
+export const trackItineraryUploadSuccess = (params: {
+  audience_type?: string;
+  file_count?: number;
+}) => trackEvent("itinerary_upload_success", { audience_type: "traveler", ...params });
+
+export const trackItineraryPreviewShown = (params?: {
+  audience_type?: string;
+  parsing_confidence?: string;
+  contact_captured?: boolean;
+}) => trackEvent("itinerary_preview_shown", { audience_type: "traveler", ...params });
+
+export const trackItineraryUnlockOpen = (params: {
+  form_context: LeadFormContext;
+  cta_location?: string;
+}) => trackEvent("itinerary_unlock_open", { audience_type: "traveler", ...params });
