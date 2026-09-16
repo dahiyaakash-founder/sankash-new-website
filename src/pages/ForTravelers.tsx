@@ -614,9 +614,23 @@ const ForTravelers = () => {
       </section>
 
       <AssistantEntryPoint prompts={[
-        { label: "Ask about my quote", onClick: () => document.getElementById("quote-upload-section")?.scrollIntoView({ behavior: "smooth", block: "center" }) },
-        { label: "Check EMI options", href: "#emi-section" },
-        { label: "Build a trip", href: "#build-trip-section" },
+        {
+          label: "Ask about my quote",
+          onClick: () => {
+            trackTravelerPathClick({ traveler_path: "review_quote", cta_location: "traveler_assistant_chip" });
+            document.getElementById("quote-upload-section")?.scrollIntoView({ behavior: "smooth", block: "center" });
+          },
+        },
+        {
+          label: "Check EMI options",
+          href: "#emi-section",
+          onClick: () => trackTravelerPathClick({ traveler_path: "check_emi", cta_location: "traveler_assistant_chip" }),
+        },
+        {
+          label: "Build a trip",
+          href: "#build-trip-section",
+          onClick: () => trackTravelerPathClick({ traveler_path: "build_trip", cta_location: "traveler_assistant_chip" }),
+        },
       ]} />
 
       {/* ── Final CTA ── */}

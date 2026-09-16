@@ -45,7 +45,7 @@ const AssistantEntryPoint = ({ prompts, className = "" }: AssistantEntryPointPro
                 </span>
               );
 
-              if (prompt.onClick) {
+              if (prompt.onClick && !prompt.href && !prompt.link) {
                 return (
                   <button key={prompt.label} onClick={prompt.onClick}>
                     {inner}
@@ -54,13 +54,13 @@ const AssistantEntryPoint = ({ prompts, className = "" }: AssistantEntryPointPro
               }
               if (prompt.link) {
                 return (
-                  <Link key={prompt.label} to={prompt.link}>
+                  <Link key={prompt.label} to={prompt.link} onClick={prompt.onClick}>
                     {inner}
                   </Link>
                 );
               }
               return (
-                <a key={prompt.label} href={prompt.href || "#"}>
+                <a key={prompt.label} href={prompt.href || "#"} onClick={prompt.onClick}>
                   {inner}
                 </a>
               );
