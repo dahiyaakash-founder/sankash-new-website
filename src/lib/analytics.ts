@@ -38,6 +38,10 @@ interface EventParams {
 // ── Page classification ──
 
 export function classifyPage(pathname: string): string {
+  // Internal ops traffic — kept separable from the public marketing funnel.
+  if (pathname.startsWith("/ops")) return "internal_ops";
+  // Agent-sent customers applying for a loan — its own operational funnel.
+  if (pathname.startsWith("/cce")) return "cce_loan_application";
   if (pathname === "/") return "homepage";
   if (pathname.startsWith("/for-travel-agents")) return "agent";
   if (pathname.startsWith("/for-travelers")) return "traveler";
@@ -52,18 +56,67 @@ export function classifyPage(pathname: string): string {
   return "other";
 }
 
+// ── Session-scoped, non-PII context ──
+
+/** The first public pathname of this browsing session (entry page). */
+let LANDING_PAGE: string | null = null;
+
+export function getLandingPage(): string {
+  if (LANDING_PAGE) return LANDING_PAGE;
+  try {
+    const stored = sessionStorage.getItem("sk_landing_page");
+    if (stored) {
+      LANDING_PAGE = stored;
+      return stored;
+    }
+    const current = window.location.pathname;
+    sessionStorage.setItem("sk_landing_page", current);
+    LANDING_PAGE = current;
+    return current;
+  } catch {
+    return window.location.pathname;
+  }
+}
+
+/**
+ * Random, session-scoped correlation id used to stitch the anonymous
+ * itinerary funnel stages together. Contains no personal data.
+ */
+export function getFunnelSessionId(): string {
+  try {
+    const existing = sessionStorage.getItem("sk_funnel_sid");
+    if (existing) return existing;
+    const generated = `f_${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36)}`;
+    sessionStorage.setItem("sk_funnel_sid", generated);
+    return generated;
+  } catch {
+    return "f_unavailable";
+  }
+}
+
 /**
  * Core tracking function. Sends to GA4 + Meta + console (dev).
- * Skips /ops routes entirely.
+ * Skips /ops routes entirely. Never throws — analytics must not block user flows.
  */
 export function trackEvent(eventName: string, params: EventParams = {}) {
+  try {
+    trackEventUnsafe(eventName, params);
+  } catch (err) {
+    if (IS_DEV) console.warn("[Analytics] tracking failed (non-blocking):", err);
+  }
+}
+
+function trackEventUnsafe(eventName: string, params: EventParams = {}) {
   if (IS_OPS_ROUTE()) return;
 
   const enrichedParams = {
     page_path: window.location.pathname,
     page_type: classifyPage(window.location.pathname),
+    landing_page: getLandingPage(),
+    funnel_session_id: getFunnelSessionId(),
     ...params,
   };
+
 
   // GA4
   if (window.gtag) {
