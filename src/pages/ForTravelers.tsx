@@ -24,6 +24,7 @@ import TravelerQuoteUploader from "@/components/travelers/TravelerQuoteUploader"
 import TravelerEmiEnquiry from "@/components/travelers/TravelerEmiEnquiry";
 import BuildMyTrip from "@/components/travelers/BuildMyTrip";
 import { markTravelerIntentSignal } from "@/lib/traveler-intent-session";
+import { trackTravelerPathClick } from "@/lib/analytics";
 
 const howItWorks = [
   { num: "01", icon: Upload, label: "Upload your holiday quote", desc: "Share a quote, itinerary, or screenshot from any travel agent." },
@@ -112,17 +113,20 @@ const ForTravelers = () => {
     if (num <= 500000) setEmiAmount(num);
   };
 
-  const scrollToUploader = () => {
+  const scrollToUploader = (ctaLocation = "traveler_page_final_cta") => {
     markTravelerIntentSignal("opened_upload_section");
+    trackTravelerPathClick({ traveler_path: "review_quote", cta_location: ctaLocation });
     uploaderRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
   };
 
-  const scrollToEmi = () => {
+  const scrollToEmi = (ctaLocation = "traveler_page_final_cta") => {
+    trackTravelerPathClick({ traveler_path: "check_emi", cta_location: ctaLocation });
     emiSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
 
-  const scrollToBuildTrip = () => {
+  const scrollToBuildTrip = (ctaLocation = "traveler_page_final_cta") => {
     markTravelerIntentSignal("opened_build_trip_section");
+    trackTravelerPathClick({ traveler_path: "build_trip", cta_location: ctaLocation });
     buildTripRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
   };
 
