@@ -26,7 +26,24 @@ import {
   sampleAcceptedFiles,
   type ValidationErrorType,
 } from "@/lib/upload-validation";
-import { trackTravelerQuoteUpload, trackTravelerUnlockSubmit, trackQuoteAnalysisRequested } from "@/lib/analytics";
+import {
+  trackTravelerQuoteUpload,
+  trackTravelerUnlockSubmit,
+  trackQuoteAnalysisRequested,
+  trackLeadFormOpen,
+  trackLeadFormError,
+  trackItineraryUploadSuccess,
+  trackItineraryPreviewShown,
+  trackItineraryUnlockOpen,
+  type LeadFormContext,
+} from "@/lib/analytics";
+
+/** Maps the in-component capture context to the canonical analytics context. */
+const LEAD_FORM_CONTEXT_MAP: Record<string, LeadFormContext> = {
+  unlock_review: "traveler_quote_unlock",
+  refine_trip: "traveler_refine_trip",
+  manual_review: "traveler_manual_review",
+};
 import { buildTravelerIntentSnapshot, markTravelerIntentSignal } from "@/lib/traveler-intent-session";
 import { captureTravelerContact } from "@/lib/traveler-contact-service";
 
