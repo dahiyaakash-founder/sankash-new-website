@@ -239,7 +239,13 @@ export const trackProductionRequestSubmit = () =>
 export const trackTravelerQuoteUpload = (params: { file_uploaded: boolean; file_type?: string }) =>
   trackEvent("traveler_quote_upload", { audience_type: "traveler", ...params });
 
-export const trackTravelerUnlockSubmit = (params: { trip_amount?: number }) =>
+export const trackTravelerUnlockSubmit = (params: {
+  trip_amount?: number;
+  form_context?: string;
+  lead_source_type?: string;
+  cta_location?: string;
+  anonymous_to_contactable?: boolean;
+}) =>
   trackEvent("traveler_unlock_submit", { audience_type: "traveler", source_type: "traveler_quote_unlock", ...params });
 
 export const trackAgentQuoteUpload = (params: { file_uploaded: boolean; file_type?: string }) =>
