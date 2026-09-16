@@ -269,6 +269,7 @@ const TravelerQuoteUploader = () => {
       if (!lead?.id) throw new Error("Lead creation failed");
       setCurrentLeadId(lead.id);
       setContactCaptured(false);
+      trackItineraryUploadSuccess({ file_count: files.length });
 
       // Upload all files as attachments and collect URLs
       setAnalysisProgress("Organising your holiday details…");
@@ -308,6 +309,10 @@ const TravelerQuoteUploader = () => {
       // Determine confidence from analysis result or default to medium
       setAnalysisResult(analysis);
       setStage("results");
+      trackItineraryPreviewShown({
+        parsing_confidence: analysis?.parsing_confidence ?? "unknown",
+        contact_captured: false,
+      });
     } catch (err) {
       console.error("Upload/analysis error:", err);
       setErrorTitle("We couldn't complete the automatic review");
