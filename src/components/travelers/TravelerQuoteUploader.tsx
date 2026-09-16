@@ -432,9 +432,25 @@ const TravelerQuoteUploader = () => {
 
   const handleLeadSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!leadName.trim() || !leadPhone.trim()) return;
+    const analyticsFormContext = LEAD_FORM_CONTEXT_MAP[leadCaptureContext] ?? "traveler_quote_unlock";
+    if (!leadName.trim() || !leadPhone.trim()) {
+      trackLeadFormError({
+        form_context: analyticsFormContext,
+        error_type: !leadName.trim() ? "missing_name" : "missing_mobile",
+        audience_type: "traveler",
+      });
+      return;
+    }
     const phoneValidation = validateIndianMobile(leadPhone);
-    if (!phoneValidation.valid) { setPhoneError(phoneValidation.error!); return; }
+    if (!phoneValidation.valid) {
+      setPhoneError(phoneValidation.error!);
+      trackLeadFormError({
+        form_context: analyticsFormContext,
+        error_type: "invalid_mobile",
+        audience_type: "traveler",
+      });
+      return;
+    }
     setPhoneError(null);
     setLeadSubmitting(true);
     setLeadError(null);
