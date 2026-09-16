@@ -117,6 +117,11 @@ const ItineraryUploader = () => {
     setLeadError(null);
     setLeadSubmitted(false);
     setShowLeadForm(true);
+    trackLeadFormOpen({
+      form_context: "agent_quote_review",
+      audience_type: "agent",
+      cta_location: "agent_quote_preview_unlock",
+    });
   }, []);
 
   const handleFile = useCallback((file: File) => {
