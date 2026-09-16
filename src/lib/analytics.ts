@@ -38,6 +38,10 @@ interface EventParams {
 // ── Page classification ──
 
 export function classifyPage(pathname: string): string {
+  // Internal ops traffic — kept separable from the public marketing funnel.
+  if (pathname.startsWith("/ops")) return "internal_ops";
+  // Agent-sent customers applying for a loan — its own operational funnel.
+  if (pathname.startsWith("/cce")) return "cce_loan_application";
   if (pathname === "/") return "homepage";
   if (pathname.startsWith("/for-travel-agents")) return "agent";
   if (pathname.startsWith("/for-travelers")) return "traveler";
@@ -52,18 +56,67 @@ export function classifyPage(pathname: string): string {
   return "other";
 }
 
+// ── Session-scoped, non-PII context ──
+
+/** The first public pathname of this browsing session (entry page). */
+let LANDING_PAGE: string | null = null;
+
+export function getLandingPage(): string {
+  if (LANDING_PAGE) return LANDING_PAGE;
+  try {
+    const stored = sessionStorage.getItem("sk_landing_page");
+    if (stored) {
+      LANDING_PAGE = stored;
+      return stored;
+    }
+    const current = window.location.pathname;
+    sessionStorage.setItem("sk_landing_page", current);
+    LANDING_PAGE = current;
+    return current;
+  } catch {
+    return window.location.pathname;
+  }
+}
+
+/**
+ * Random, session-scoped correlation id used to stitch the anonymous
+ * itinerary funnel stages together. Contains no personal data.
+ */
+export function getFunnelSessionId(): string {
+  try {
+    const existing = sessionStorage.getItem("sk_funnel_sid");
+    if (existing) return existing;
+    const generated = `f_${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36)}`;
+    sessionStorage.setItem("sk_funnel_sid", generated);
+    return generated;
+  } catch {
+    return "f_unavailable";
+  }
+}
+
 /**
  * Core tracking function. Sends to GA4 + Meta + console (dev).
- * Skips /ops routes entirely.
+ * Skips /ops routes entirely. Never throws — analytics must not block user flows.
  */
 export function trackEvent(eventName: string, params: EventParams = {}) {
+  try {
+    trackEventUnsafe(eventName, params);
+  } catch (err) {
+    if (IS_DEV) console.warn("[Analytics] tracking failed (non-blocking):", err);
+  }
+}
+
+function trackEventUnsafe(eventName: string, params: EventParams = {}) {
   if (IS_OPS_ROUTE()) return;
 
   const enrichedParams = {
     page_path: window.location.pathname,
     page_type: classifyPage(window.location.pathname),
+    landing_page: getLandingPage(),
+    funnel_session_id: getFunnelSessionId(),
     ...params,
   };
+
 
   // GA4
   if (window.gtag) {
@@ -131,7 +184,11 @@ export function trackEvent(eventName: string, params: EventParams = {}) {
 export function trackPageView(pathname: string) {
   if (pathname.startsWith("/ops")) return;
 
+  // Ensure the entry page is recorded on the very first view of the session.
+  getLandingPage();
+
   const pageType = classifyPage(pathname);
+
 
   // GA4 page_view
   if (window.gtag) {
@@ -182,7 +239,13 @@ export const trackProductionRequestSubmit = () =>
 export const trackTravelerQuoteUpload = (params: { file_uploaded: boolean; file_type?: string }) =>
   trackEvent("traveler_quote_upload", { audience_type: "traveler", ...params });
 
-export const trackTravelerUnlockSubmit = (params: { trip_amount?: number }) =>
+export const trackTravelerUnlockSubmit = (params: {
+  trip_amount?: number;
+  form_context?: string;
+  lead_source_type?: string;
+  cta_location?: string;
+  anonymous_to_contactable?: boolean;
+}) =>
   trackEvent("traveler_unlock_submit", { audience_type: "traveler", source_type: "traveler_quote_unlock", ...params });
 
 export const trackAgentQuoteUpload = (params: { file_uploaded: boolean; file_type?: string }) =>
@@ -233,3 +296,67 @@ export const trackItineraryAnalysisOpened = () =>
 
 export const trackTravelerEmiEnquirySubmit = (params: { destination?: string; budget?: string }) =>
   trackEvent("traveler_emi_enquiry", { audience_type: "traveler", source_type: "traveler_emi_enquiry", ...params });
+
+// ── Sprint 0: measurement instrumentation (no UX changes) ──
+
+/** Canonical traveler intents used across entry points. */
+export type TravelerPath = "review_quote" | "check_emi" | "build_trip";
+
+/** Contexts in which a contact/lead capture UI can open. */
+export type LeadFormContext =
+  | "traveler_emi_enquiry"
+  | "traveler_quote_unlock"
+  | "traveler_refine_trip"
+  | "traveler_manual_review"
+  | "agent_quote_review";
+
+/** Fires when a visitor picks one of the traveler journeys from any entry point. */
+export const trackTravelerPathClick = (params: {
+  traveler_path: TravelerPath;
+  cta_location: string;
+}) =>
+  trackEvent("traveler_path_click", { audience_type: "traveler", ...params });
+
+/** Fires when a contact/lead capture UI actually becomes visible. */
+export const trackLeadFormOpen = (params: {
+  form_context: LeadFormContext;
+  cta_location?: string;
+  audience_type?: string;
+}) => trackEvent("lead_form_open", params);
+
+/** Fires on meaningful client-side validation or submission failures. No PII. */
+export const trackLeadFormError = (params: {
+  form_context: LeadFormContext;
+  error_type: string;
+  audience_type?: string;
+}) => trackEvent("lead_form_error", params);
+
+/**
+ * Normalized success event. Used only where no success event previously existed
+ * (agent quote review); existing success events are left intact and not duplicated.
+ */
+export const trackLeadSubmit = (params: {
+  form_context: LeadFormContext;
+  lead_source_type?: string;
+  audience_type?: string;
+  cta_location?: string;
+  anonymous_to_contactable?: boolean;
+}) => trackEvent("lead_submit", params);
+
+// ── Anonymous itinerary funnel (stitched via funnel_session_id) ──
+
+export const trackItineraryUploadSuccess = (params: {
+  audience_type?: string;
+  file_count?: number;
+}) => trackEvent("itinerary_upload_success", { audience_type: "traveler", ...params });
+
+export const trackItineraryPreviewShown = (params?: {
+  audience_type?: string;
+  parsing_confidence?: string;
+  contact_captured?: boolean;
+}) => trackEvent("itinerary_preview_shown", { audience_type: "traveler", ...params });
+
+export const trackItineraryUnlockOpen = (params: {
+  form_context: LeadFormContext;
+  cta_location?: string;
+}) => trackEvent("itinerary_unlock_open", { audience_type: "traveler", ...params });

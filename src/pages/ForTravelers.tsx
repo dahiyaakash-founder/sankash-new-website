@@ -24,6 +24,7 @@ import TravelerQuoteUploader from "@/components/travelers/TravelerQuoteUploader"
 import TravelerEmiEnquiry from "@/components/travelers/TravelerEmiEnquiry";
 import BuildMyTrip from "@/components/travelers/BuildMyTrip";
 import { markTravelerIntentSignal } from "@/lib/traveler-intent-session";
+import { trackTravelerPathClick } from "@/lib/analytics";
 
 const howItWorks = [
   { num: "01", icon: Upload, label: "Upload your holiday quote", desc: "Share a quote, itinerary, or screenshot from any travel agent." },
@@ -112,17 +113,20 @@ const ForTravelers = () => {
     if (num <= 500000) setEmiAmount(num);
   };
 
-  const scrollToUploader = () => {
+  const scrollToUploader = (ctaLocation = "traveler_page_final_cta") => {
     markTravelerIntentSignal("opened_upload_section");
+    trackTravelerPathClick({ traveler_path: "review_quote", cta_location: ctaLocation });
     uploaderRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
   };
 
-  const scrollToEmi = () => {
+  const scrollToEmi = (ctaLocation = "traveler_page_final_cta") => {
+    trackTravelerPathClick({ traveler_path: "check_emi", cta_location: ctaLocation });
     emiSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
 
-  const scrollToBuildTrip = () => {
+  const scrollToBuildTrip = (ctaLocation = "traveler_page_final_cta") => {
     markTravelerIntentSignal("opened_build_trip_section");
+    trackTravelerPathClick({ traveler_path: "build_trip", cta_location: ctaLocation });
     buildTripRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
   };
 
@@ -204,7 +208,7 @@ const ForTravelers = () => {
           >
             {/* Path 1: Review your quote */}
             <button
-              onClick={scrollToUploader}
+              onClick={() => scrollToUploader("traveler_entry_card")}
               className="group text-left p-4 rounded-xl border border-primary/15 bg-card hover:border-primary/35 hover:shadow-card transition-all"
             >
               <div className="w-8 h-8 rounded-lg bg-primary/10 flex items-center justify-center mb-2.5">
@@ -223,7 +227,7 @@ const ForTravelers = () => {
 
             {/* Path 2: Check EMI */}
             <button
-              onClick={scrollToEmi}
+              onClick={() => scrollToEmi("traveler_entry_card")}
               className="group text-left p-4 rounded-xl border border-brand-coral/15 bg-card hover:border-brand-coral/35 hover:shadow-card transition-all"
             >
               <div className="w-8 h-8 rounded-lg bg-brand-coral/10 flex items-center justify-center mb-2.5">
@@ -242,7 +246,7 @@ const ForTravelers = () => {
 
             {/* Path 3: Build my trip */}
             <button
-              onClick={scrollToBuildTrip}
+              onClick={() => scrollToBuildTrip("traveler_entry_card")}
               className="group text-left p-4 rounded-xl border border-brand-green/15 bg-card hover:border-brand-green/35 hover:shadow-card transition-all"
             >
               <div className="w-8 h-8 rounded-lg bg-brand-green/10 flex items-center justify-center mb-2.5">
@@ -610,9 +614,23 @@ const ForTravelers = () => {
       </section>
 
       <AssistantEntryPoint prompts={[
-        { label: "Ask about my quote", onClick: () => document.getElementById("quote-upload-section")?.scrollIntoView({ behavior: "smooth", block: "center" }) },
-        { label: "Check EMI options", href: "#emi-section" },
-        { label: "Build a trip", href: "#build-trip-section" },
+        {
+          label: "Ask about my quote",
+          onClick: () => {
+            trackTravelerPathClick({ traveler_path: "review_quote", cta_location: "traveler_assistant_chip" });
+            document.getElementById("quote-upload-section")?.scrollIntoView({ behavior: "smooth", block: "center" });
+          },
+        },
+        {
+          label: "Check EMI options",
+          href: "#emi-section",
+          onClick: () => trackTravelerPathClick({ traveler_path: "check_emi", cta_location: "traveler_assistant_chip" }),
+        },
+        {
+          label: "Build a trip",
+          href: "#build-trip-section",
+          onClick: () => trackTravelerPathClick({ traveler_path: "build_trip", cta_location: "traveler_assistant_chip" }),
+        },
       ]} />
 
       {/* ── Final CTA ── */}
@@ -635,11 +653,11 @@ const ForTravelers = () => {
             <Button
               size="xl"
               className="gap-2 bg-primary-foreground text-foreground hover:bg-primary-foreground/90 w-full sm:w-auto"
-              onClick={scrollToUploader}
+              onClick={() => scrollToUploader("traveler_page_final_cta")}
             >
               Upload My Quote <ArrowRight size={18} />
             </Button>
-            <Button variant="ghost-dark" size="xl" className="gap-2 w-full sm:w-auto" onClick={scrollToBuildTrip}>
+            <Button variant="ghost-dark" size="xl" className="gap-2 w-full sm:w-auto" onClick={() => scrollToBuildTrip("traveler_page_final_cta")}>
               <Compass size={16} /> Build My Trip
             </Button>
           </div>

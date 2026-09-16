@@ -26,7 +26,24 @@ import {
   sampleAcceptedFiles,
   type ValidationErrorType,
 } from "@/lib/upload-validation";
-import { trackTravelerQuoteUpload, trackTravelerUnlockSubmit, trackQuoteAnalysisRequested } from "@/lib/analytics";
+import {
+  trackTravelerQuoteUpload,
+  trackTravelerUnlockSubmit,
+  trackQuoteAnalysisRequested,
+  trackLeadFormOpen,
+  trackLeadFormError,
+  trackItineraryUploadSuccess,
+  trackItineraryPreviewShown,
+  trackItineraryUnlockOpen,
+  type LeadFormContext,
+} from "@/lib/analytics";
+
+/** Maps the in-component capture context to the canonical analytics context. */
+const LEAD_FORM_CONTEXT_MAP: Record<string, LeadFormContext> = {
+  unlock_review: "traveler_quote_unlock",
+  refine_trip: "traveler_refine_trip",
+  manual_review: "traveler_manual_review",
+};
 import { buildTravelerIntentSnapshot, markTravelerIntentSignal } from "@/lib/traveler-intent-session";
 import { captureTravelerContact } from "@/lib/traveler-contact-service";
 
@@ -204,6 +221,9 @@ const TravelerQuoteUploader = () => {
     setPhoneError(null);
     setLeadSubmitted(false);
     setShowLeadForm(true);
+    const formContext = LEAD_FORM_CONTEXT_MAP[context] ?? "traveler_quote_unlock";
+    trackLeadFormOpen({ form_context: formContext, cta_location: `traveler_uploader_${context}` });
+    trackItineraryUnlockOpen({ form_context: formContext, cta_location: `traveler_uploader_${context}` });
   }, []);
 
   /** Start analysis — uploads all files and triggers the unified pipeline */
@@ -249,6 +269,7 @@ const TravelerQuoteUploader = () => {
       if (!lead?.id) throw new Error("Lead creation failed");
       setCurrentLeadId(lead.id);
       setContactCaptured(false);
+      trackItineraryUploadSuccess({ file_count: files.length });
 
       // Upload all files as attachments and collect URLs
       setAnalysisProgress("Organising your holiday details…");
@@ -288,6 +309,10 @@ const TravelerQuoteUploader = () => {
       // Determine confidence from analysis result or default to medium
       setAnalysisResult(analysis);
       setStage("results");
+      trackItineraryPreviewShown({
+        parsing_confidence: analysis?.parsing_confidence ?? "unknown",
+        contact_captured: false,
+      });
     } catch (err) {
       console.error("Upload/analysis error:", err);
       setErrorTitle("We couldn't complete the automatic review");
@@ -407,9 +432,25 @@ const TravelerQuoteUploader = () => {
 
   const handleLeadSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!leadName.trim() || !leadPhone.trim()) return;
+    const analyticsFormContext = LEAD_FORM_CONTEXT_MAP[leadCaptureContext] ?? "traveler_quote_unlock";
+    if (!leadName.trim() || !leadPhone.trim()) {
+      trackLeadFormError({
+        form_context: analyticsFormContext,
+        error_type: !leadName.trim() ? "missing_name" : "missing_mobile",
+        audience_type: "traveler",
+      });
+      return;
+    }
     const phoneValidation = validateIndianMobile(leadPhone);
-    if (!phoneValidation.valid) { setPhoneError(phoneValidation.error!); return; }
+    if (!phoneValidation.valid) {
+      setPhoneError(phoneValidation.error!);
+      trackLeadFormError({
+        form_context: analyticsFormContext,
+        error_type: "invalid_mobile",
+        audience_type: "traveler",
+      });
+      return;
+    }
     setPhoneError(null);
     setLeadSubmitting(true);
     setLeadError(null);
@@ -433,7 +474,11 @@ const TravelerQuoteUploader = () => {
         });
 
         setContactCaptured(true);
-        trackTravelerUnlockSubmit({});
+        trackTravelerUnlockSubmit({
+          form_context: analyticsFormContext,
+          lead_source_type: "itinerary_upload",
+          anonymous_to_contactable: true,
+        });
         if (pendingAdditionalFiles.length > 0) {
           setShowLeadForm(false);
           const queuedFiles = [...pendingAdditionalFiles];
@@ -481,11 +526,20 @@ const TravelerQuoteUploader = () => {
       }
 
       setContactCaptured(true);
-      trackTravelerUnlockSubmit({});
+      trackTravelerUnlockSubmit({
+        form_context: analyticsFormContext,
+        lead_source_type: "traveler_quote_unlock",
+        anonymous_to_contactable: false,
+      });
       setLeadSubmitted(true);
     } catch (err: any) {
       console.error("Lead creation failed:", err);
       setLeadError("Something went wrong. Please try again.");
+      trackLeadFormError({
+        form_context: analyticsFormContext,
+        error_type: "submission_failed",
+        audience_type: "traveler",
+      });
     } finally {
       setLeadSubmitting(false);
     }

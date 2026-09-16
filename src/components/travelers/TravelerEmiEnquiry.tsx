@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -6,7 +6,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { MapPin, IndianRupee, CalendarDays, Phone, CheckCircle2, Loader2 } from "lucide-react";
 import { createLeadWithDedup } from "@/lib/leads-service";
 import { toast } from "sonner";
-import { trackEvent } from "@/lib/analytics";
+import { trackEvent, trackLeadFormOpen, trackLeadFormError } from "@/lib/analytics";
 
 const MONTHS = [
   "January", "February", "March", "April", "May", "June",
@@ -28,6 +28,18 @@ const TravelerEmiEnquiry = () => {
   const [mobile, setMobile] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState(false);
+  // Measurement only: the form is always visible, so "open" = first interaction.
+  const formOpenTracked = useRef(false);
+
+  const handleFormEngaged = () => {
+    if (formOpenTracked.current) return;
+    formOpenTracked.current = true;
+    trackLeadFormOpen({
+      form_context: "traveler_emi_enquiry",
+      audience_type: "traveler",
+      cta_location: "traveler_emi_enquiry_form",
+    });
+  };
 
   const mobileValid = /^[6-9]\d{9}$/.test(mobile.replace(/\s/g, ""));
   const canSubmit = destination.trim() && budget && travelMonth && mobileValid && !submitting;
@@ -68,6 +80,11 @@ const TravelerEmiEnquiry = () => {
     } catch (err: any) {
       const msg = err?.message || "Something went wrong. Please try again.";
       toast.error(msg);
+      trackLeadFormError({
+        form_context: "traveler_emi_enquiry",
+        error_type: "submission_failed",
+        audience_type: "traveler",
+      });
     } finally {
       setSubmitting(false);
     }
@@ -101,7 +118,11 @@ const TravelerEmiEnquiry = () => {
   }
 
   return (
-    <form onSubmit={handleSubmit} className="rounded-2xl border bg-card shadow-card p-5 space-y-4">
+    <form
+      onSubmit={handleSubmit}
+      onFocusCapture={handleFormEngaged}
+      className="rounded-2xl border bg-card shadow-card p-5 space-y-4"
+    >
       <div className="space-y-1">
         <p className="text-xs font-semibold text-primary uppercase tracking-widest">
           No quote yet?
@@ -173,6 +194,15 @@ const TravelerEmiEnquiry = () => {
             placeholder="10-digit mobile number"
             value={mobile}
             onChange={(e) => setMobile(e.target.value.replace(/[^0-9\s]/g, "").slice(0, 10))}
+            onBlur={() => {
+              if (mobile.length > 0 && !mobileValid) {
+                trackLeadFormError({
+                  form_context: "traveler_emi_enquiry",
+                  error_type: "invalid_mobile",
+                  audience_type: "traveler",
+                });
+              }
+            }}
             maxLength={10}
           />
           {mobile.length > 0 && !mobileValid && (

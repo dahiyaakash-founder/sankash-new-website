@@ -3,7 +3,7 @@ import { ArrowRight, Upload, Calculator, Briefcase } from "lucide-react";
 import { Link } from "react-router-dom";
 import { motion } from "framer-motion";
 import { AGENT_LOGIN_URL } from "@/lib/constants";
-import { trackAgentLoginClick } from "@/lib/analytics";
+import { trackAgentLoginClick, trackTravelerPathClick } from "@/lib/analytics";
 
 const HomepageHero = () => {
   return (
@@ -37,7 +37,11 @@ const HomepageHero = () => {
 
             {/* Two clear traveler actions */}
             <div className="grid sm:grid-cols-2 gap-3 max-w-xl mx-auto pt-2">
-              <Link to="/for-travelers#quote-upload-section" className="group">
+              <Link
+                to="/for-travelers#quote-upload-section"
+                className="group"
+                onClick={() => trackTravelerPathClick({ traveler_path: "review_quote", cta_location: "homepage_hero" })}
+              >
                 <div className="flex items-center gap-3 p-4 rounded-xl border-2 border-primary/20 bg-card/80 hover:shadow-card-hover hover:border-primary/40 transition-all">
                   <div className="w-10 h-10 rounded-lg bg-primary/10 flex items-center justify-center shrink-0">
                     <Upload size={18} className="text-primary" />
@@ -49,7 +53,11 @@ const HomepageHero = () => {
                   <ArrowRight size={14} className="text-muted-foreground group-hover:text-primary transition-colors shrink-0" />
                 </div>
               </Link>
-              <Link to="/for-travelers#emi-section" className="group">
+              <Link
+                to="/for-travelers#emi-section"
+                className="group"
+                onClick={() => trackTravelerPathClick({ traveler_path: "check_emi", cta_location: "homepage_hero" })}
+              >
                 <div className="flex items-center gap-3 p-4 rounded-xl border-2 border-brand-coral/20 bg-card/80 hover:shadow-card-hover hover:border-brand-coral/40 transition-all">
                   <div className="w-10 h-10 rounded-lg bg-brand-coral/10 flex items-center justify-center shrink-0">
                     <Calculator size={18} className="text-brand-coral" />
