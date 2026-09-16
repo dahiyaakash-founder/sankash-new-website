@@ -474,7 +474,11 @@ const TravelerQuoteUploader = () => {
         });
 
         setContactCaptured(true);
-        trackTravelerUnlockSubmit({});
+        trackTravelerUnlockSubmit({
+          form_context: analyticsFormContext,
+          lead_source_type: "itinerary_upload",
+          anonymous_to_contactable: true,
+        });
         if (pendingAdditionalFiles.length > 0) {
           setShowLeadForm(false);
           const queuedFiles = [...pendingAdditionalFiles];
@@ -522,11 +526,20 @@ const TravelerQuoteUploader = () => {
       }
 
       setContactCaptured(true);
-      trackTravelerUnlockSubmit({});
+      trackTravelerUnlockSubmit({
+        form_context: analyticsFormContext,
+        lead_source_type: "traveler_quote_unlock",
+        anonymous_to_contactable: false,
+      });
       setLeadSubmitted(true);
     } catch (err: any) {
       console.error("Lead creation failed:", err);
       setLeadError("Something went wrong. Please try again.");
+      trackLeadFormError({
+        form_context: analyticsFormContext,
+        error_type: "submission_failed",
+        audience_type: "traveler",
+      });
     } finally {
       setLeadSubmitting(false);
     }
