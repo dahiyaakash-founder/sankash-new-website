@@ -215,6 +215,7 @@ const ItineraryUploader = () => {
     event.preventDefault();
     if (!uploadedFile || !reviewConfidence) {
       setLeadError("Please upload the quote again before continuing.");
+      trackLeadFormError({ form_context: "agent_quote_review", error_type: "missing_quote_file", audience_type: "agent" });
       return;
     }
 
@@ -225,11 +226,13 @@ const ItineraryUploader = () => {
 
     if (!fullName) {
       setLeadError("Please share your full name.");
+      trackLeadFormError({ form_context: "agent_quote_review", error_type: "missing_name", audience_type: "agent" });
       return;
     }
 
     if (!phone && !email) {
       setLeadError("Share a mobile number or email so we can treat this as a real review request.");
+      trackLeadFormError({ form_context: "agent_quote_review", error_type: "missing_contact_method", audience_type: "agent" });
       return;
     }
 
@@ -244,9 +247,17 @@ const ItineraryUploader = () => {
         company_name: company || null,
       });
       setLeadSubmitted(true);
+      trackLeadSubmit({
+        form_context: "agent_quote_review",
+        lead_source_type: "agent_quote_review",
+        audience_type: "agent",
+        cta_location: "agent_quote_preview_unlock",
+        anonymous_to_contactable: true,
+      });
     } catch (error) {
       console.error("Agent itinerary save failed:", error);
       setLeadError(error instanceof Error ? error.message : "We couldn't save this review request. Please try again.");
+      trackLeadFormError({ form_context: "agent_quote_review", error_type: "submission_failed", audience_type: "agent" });
     } finally {
       setLeadSubmitting(false);
     }
