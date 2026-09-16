@@ -184,7 +184,11 @@ function trackEventUnsafe(eventName: string, params: EventParams = {}) {
 export function trackPageView(pathname: string) {
   if (pathname.startsWith("/ops")) return;
 
+  // Ensure the entry page is recorded on the very first view of the session.
+  getLandingPage();
+
   const pageType = classifyPage(pathname);
+
 
   // GA4 page_view
   if (window.gtag) {
