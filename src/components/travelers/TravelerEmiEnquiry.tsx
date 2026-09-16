@@ -6,7 +6,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { MapPin, IndianRupee, CalendarDays, Phone, CheckCircle2, Loader2 } from "lucide-react";
 import { createLeadWithDedup } from "@/lib/leads-service";
 import { toast } from "sonner";
-import { trackEvent } from "@/lib/analytics";
+import { trackEvent, trackLeadFormOpen, trackLeadFormError } from "@/lib/analytics";
 
 const MONTHS = [
   "January", "February", "March", "April", "May", "June",
@@ -28,6 +28,18 @@ const TravelerEmiEnquiry = () => {
   const [mobile, setMobile] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState(false);
+  // Measurement only: the form is always visible, so "open" = first interaction.
+  const formOpenTracked = useRef(false);
+
+  const handleFormEngaged = () => {
+    if (formOpenTracked.current) return;
+    formOpenTracked.current = true;
+    trackLeadFormOpen({
+      form_context: "traveler_emi_enquiry",
+      audience_type: "traveler",
+      cta_location: "traveler_emi_enquiry_form",
+    });
+  };
 
   const mobileValid = /^[6-9]\d{9}$/.test(mobile.replace(/\s/g, ""));
   const canSubmit = destination.trim() && budget && travelMonth && mobileValid && !submitting;
