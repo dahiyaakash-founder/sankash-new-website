@@ -39,6 +39,13 @@ vi.mock("@/lib/insurance-rules", () => ({
 vi.mock("@/lib/analytics", () => ({
   trackAgentQuoteUpload: vi.fn(),
   trackQuoteAnalysisRequested: vi.fn(),
+  trackItineraryUploadSuccess: vi.fn(),
+  trackItineraryPreviewShown: vi.fn(),
+  trackItineraryUnlockOpen: vi.fn(),
+  trackLeadFormOpen: vi.fn(),
+  trackLeadFormError: vi.fn(),
+  trackLeadSubmit: vi.fn(),
+  trackTravelerPathClick: vi.fn(),
 }));
 
 vi.mock("@/lib/leads-service", () => ({
@@ -110,15 +117,15 @@ describe("agent itinerary upload and build-my-trip submission", () => {
     fireEvent.change(screen.getByPlaceholderText("Your full name"), {
       target: { value: "Aakash Dahiya" },
     });
-    fireEvent.click(screen.getByRole("button", { name: /save and continue/i }));
+    fireEvent.click(screen.getByRole("button", { name: /unlock full review/i }));
 
-    expect(await screen.findByText(/mobile number or email is required/i)).toBeInTheDocument();
+    expect(await screen.findByText(/share a mobile number or email/i)).toBeInTheDocument();
     expect(saveAgentQuoteReviewLead).not.toHaveBeenCalled();
 
     fireEvent.change(screen.getByPlaceholderText("you@agency.com"), {
       target: { value: "akash@agency.com" },
     });
-    fireEvent.click(screen.getByRole("button", { name: /save and continue/i }));
+    fireEvent.click(screen.getByRole("button", { name: /unlock full review/i }));
 
     await waitFor(() => {
       expect(saveAgentQuoteReviewLead).toHaveBeenCalledWith(
