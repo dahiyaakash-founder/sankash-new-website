@@ -117,7 +117,7 @@ describe("agent itinerary upload and build-my-trip submission", () => {
     fireEvent.change(screen.getByPlaceholderText("Your full name"), {
       target: { value: "Aakash Dahiya" },
     });
-    fireEvent.click(screen.getByRole("button", { name: /save and continue/i }));
+    fireEvent.click(screen.getByRole("button", { name: /unlock full review/i }));
 
     expect(await screen.findByText(/mobile number or email is required/i)).toBeInTheDocument();
     expect(saveAgentQuoteReviewLead).not.toHaveBeenCalled();
@@ -125,7 +125,7 @@ describe("agent itinerary upload and build-my-trip submission", () => {
     fireEvent.change(screen.getByPlaceholderText("you@agency.com"), {
       target: { value: "akash@agency.com" },
     });
-    fireEvent.click(screen.getByRole("button", { name: /save and continue/i }));
+    fireEvent.click(screen.getByRole("button", { name: /unlock full review/i }));
 
     await waitFor(() => {
       expect(saveAgentQuoteReviewLead).toHaveBeenCalledWith(
