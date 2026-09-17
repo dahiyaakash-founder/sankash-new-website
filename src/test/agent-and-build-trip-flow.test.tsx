@@ -39,6 +39,13 @@ vi.mock("@/lib/insurance-rules", () => ({
 vi.mock("@/lib/analytics", () => ({
   trackAgentQuoteUpload: vi.fn(),
   trackQuoteAnalysisRequested: vi.fn(),
+  trackItineraryUploadSuccess: vi.fn(),
+  trackItineraryPreviewShown: vi.fn(),
+  trackItineraryUnlockOpen: vi.fn(),
+  trackLeadFormOpen: vi.fn(),
+  trackLeadFormError: vi.fn(),
+  trackLeadSubmit: vi.fn(),
+  trackTravelerPathClick: vi.fn(),
 }));
 
 vi.mock("@/lib/leads-service", () => ({

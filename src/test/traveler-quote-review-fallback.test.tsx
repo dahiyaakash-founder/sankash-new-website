@@ -76,6 +76,13 @@ vi.mock("@/lib/analytics", () => ({
   trackTravelerQuoteUpload: trackTravelerQuoteUploadMock,
   trackTravelerUnlockSubmit: trackTravelerUnlockSubmitMock,
   trackQuoteAnalysisRequested: trackQuoteAnalysisRequestedMock,
+  trackItineraryUploadSuccess: vi.fn(),
+  trackItineraryPreviewShown: vi.fn(),
+  trackItineraryUnlockOpen: vi.fn(),
+  trackLeadFormOpen: vi.fn(),
+  trackLeadFormError: vi.fn(),
+  trackLeadSubmit: vi.fn(),
+  trackTravelerPathClick: vi.fn(),
 }));
 
 vi.mock("@/lib/upload-validation", () => ({
