@@ -119,7 +119,7 @@ describe("agent itinerary upload and build-my-trip submission", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: /unlock full review/i }));
 
-    expect(await screen.findByText(/mobile number or email is required/i)).toBeInTheDocument();
+    expect(await screen.findByText(/share a mobile number or email/i)).toBeInTheDocument();
     expect(saveAgentQuoteReviewLead).not.toHaveBeenCalled();
 
     fireEvent.change(screen.getByPlaceholderText("you@agency.com"), {
