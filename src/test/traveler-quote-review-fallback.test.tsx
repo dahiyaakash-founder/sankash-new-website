@@ -304,7 +304,7 @@ describe("traveler quote review fallback", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /re-analyze/i }));
 
-    expect(await screen.findByText("Keep refining this trip")).toBeInTheDocument();
+    expect(await screen.findByText("Refine this trip with our team")).toBeInTheDocument();
     expect(triggerItineraryAnalysisMock).toHaveBeenCalledTimes(1);
     expect(uploadLeadAttachmentMock).toHaveBeenCalledTimes(1);
   });
