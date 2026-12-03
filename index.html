@@ -35,10 +35,15 @@
     <meta name="twitter:title" content="Travel Lending, Insurance and Payments Platform | SanKash">
     <meta property="og:description" content="SanKash is India&#39;s travel financial infrastructure platform. Offer No Cost EMI, embedded insurance, and payment collection service to grow your travel business.">
     <meta name="twitter:description" content="SanKash is India&#39;s travel financial infrastructure platform. Offer No Cost EMI, embedded insurance, and payment collection service to grow your travel business.">
+    <!-- The static host serves this document for client-side routes as well. -->
+    <script>
+      if (location.pathname !== "/") document.documentElement.classList.add("inner-route");
+    </script>
+    <style>.inner-route [data-home-preview] { display: none; }</style>
   </head>
 
   <body>
-    <div id="root"></div>
+    <div id="root"><!--homepage-preview--></div>
     <script type="module" src="/src/main.tsx"></script>
 
     <!-- GA4 + Google Ads: deferred to after page render -->

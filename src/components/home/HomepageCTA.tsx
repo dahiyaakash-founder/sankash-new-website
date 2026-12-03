@@ -1,6 +1,5 @@
 import { Button } from "@/components/ui/button";
 import { ArrowRight } from "lucide-react";
-import { motion } from "framer-motion";
 import { AGENT_SIGNUP_URL } from "@/lib/constants";
 import { trackGetStartedAgentClick, trackBookDemoClick } from "@/lib/analytics";
 import { Link } from "react-router-dom";
@@ -14,13 +13,7 @@ const HomepageCTA = () => {
       }} />
 
       <div className="container relative z-10">
-        <motion.div
-          initial={{ opacity: 0, y: 16 }}
-          whileInView={{ opacity: 1, y: 0 }}
-          viewport={{ once: true }}
-          transition={{ duration: 0.5 }}
-          className="max-w-2xl mx-auto text-center space-y-6"
-        >
+        <div className="max-w-2xl mx-auto text-center space-y-6">
           <h2 className="text-2xl sm:text-3xl md:text-4xl font-heading font-bold text-primary-foreground tracking-tight">
             Ready to get started?
           </h2>
@@ -40,7 +33,7 @@ const HomepageCTA = () => {
               </Button>
             </a>
           </div>
-        </motion.div>
+        </div>
       </div>
     </section>
   );

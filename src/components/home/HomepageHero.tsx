@@ -1,7 +1,6 @@
 import { Button } from "@/components/ui/button";
 import { ArrowRight, Upload, Calculator, Briefcase } from "lucide-react";
 import { Link } from "react-router-dom";
-import { motion } from "framer-motion";
 import { AGENT_LOGIN_URL } from "@/lib/constants";
 import { trackAgentLoginClick, trackTravelerPathClick } from "@/lib/analytics";
 
@@ -12,12 +11,7 @@ const HomepageHero = () => {
 
       <div className="container py-10 md:py-24 lg:py-28">
         <div className="max-w-3xl mx-auto text-center space-y-5 md:space-y-7">
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.5, ease: "easeOut" }}
-            className="space-y-5 md:space-y-7"
-          >
+          <div className="space-y-5 md:space-y-7">
             <div className="inline-flex items-center gap-2 border border-primary/20 rounded-full px-3.5 py-1">
               <span className="w-1.5 h-1.5 rounded-full bg-brand-green" />
               <span className="text-[11px] font-semibold text-muted-foreground uppercase tracking-[0.1em]">
@@ -89,15 +83,10 @@ const HomepageHero = () => {
                 </Button>
               </a>
             </div>
-          </motion.div>
+          </div>
 
           {/* Trust stats */}
-          <motion.div
-            initial={{ opacity: 0, y: 12 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.5, delay: 0.2, ease: "easeOut" }}
-            className="grid grid-cols-2 sm:grid-cols-4 gap-4 sm:gap-8 pt-6 border-t border-border/60 max-w-2xl mx-auto"
-          >
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 sm:gap-8 pt-6 border-t border-border/60 max-w-2xl mx-auto">
             {[
               { v: "5M+", l: "Travelers Served" },
               { v: "10,000+", l: "Travel Partners" },
@@ -109,7 +98,7 @@ const HomepageHero = () => {
                 <p className="text-[11px] text-muted-foreground uppercase tracking-wider mt-0.5">{s.l}</p>
               </div>
             ))}
-          </motion.div>
+          </div>
         </div>
       </div>
     </section>

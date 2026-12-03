@@ -1,9 +1,36 @@
-import { defineConfig } from "vite";
+import { createServer, defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react-swc";
 import path from "path";
 import { componentTagger } from "lovable-tagger";
 
-// https://vitejs.dev/config/
+const alias = { "@": path.resolve(__dirname, "./src") };
+
+function prerenderHomepage(): Plugin {
+  return {
+    name: "prerender-homepage",
+    apply: "build",
+    transformIndexHtml: {
+      // Render before Vite rewrites the logo URL to its production asset.
+      order: "pre",
+      async handler(html) {
+        const renderer = await createServer({
+          configFile: false,
+          resolve: { alias },
+          esbuild: { jsx: "automatic", jsxDev: false },
+          server: { middlewareMode: true, hmr: false, watch: null },
+          optimizeDeps: { noDiscovery: true },
+          appType: "custom",
+        });
+        try {
+          const { renderHomepage } = await renderer.ssrLoadModule("/build/render-homepage.tsx");
+          return html.replace("<!--homepage-preview-->", () => renderHomepage());
+        } finally {
+          await renderer.close();
+        }
+      },
+    },
+  };
+}
 export default defineConfig(({ mode }) => ({
   server: {
     host: "::",
@@ -12,22 +39,18 @@ export default defineConfig(({ mode }) => ({
       overlay: false,
     },
   },
-  plugins: [react(), mode === "development" && componentTagger()].filter(Boolean),
+  plugins: [react(), prerenderHomepage(), mode === "development" && componentTagger()].filter(Boolean),
   resolve: {
-    alias: {
-      "@": path.resolve(__dirname, "./src"),
-    },
+    alias,
     dedupe: ["react", "react-dom", "react/jsx-runtime", "react/jsx-dev-runtime"],
   },
   build: {
     rollupOptions: {
       output: {
         manualChunks: {
-          "vendor-react": ["react", "react-dom", "react-router-dom"],
+          "vendor-react": ["react", "react/jsx-runtime", "react-dom", "react-router-dom"],
           "vendor-motion": ["framer-motion"],
-          "vendor-query": ["@tanstack/react-query"],
           "vendor-supabase": ["@supabase/supabase-js"],
-          "vendor-ui": ["@radix-ui/react-dialog", "@radix-ui/react-select", "@radix-ui/react-popover", "@radix-ui/react-tabs", "@radix-ui/react-tooltip"],
         },
       },
     },

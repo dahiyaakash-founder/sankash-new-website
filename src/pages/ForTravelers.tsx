@@ -1,4 +1,5 @@
 import React from "react";
+import { useLocation } from "react-router-dom";
 import SiteLayout from "@/components/SiteLayout";
 import SEOHead, { createFAQSchema } from "@/components/SEOHead";
 import AssistantEntryPoint from "@/components/AssistantEntryPoint";
@@ -101,11 +102,19 @@ const faqs = [
 ];
 
 const ForTravelers = () => {
+  const { hash } = useLocation();
   const uploaderRef = React.useRef<HTMLDivElement>(null);
   const emiSectionRef = React.useRef<HTMLDivElement>(null);
   const buildTripRef = React.useRef<HTMLDivElement>(null);
   const [emiAmount, setEmiAmount] = React.useState(85000);
   const emiExamples = React.useMemo(() => computeEmiExamples(emiAmount), [emiAmount]);
+
+  React.useLayoutEffect(() => {
+    // The browser may look for a fragment before this lazy route has mounted.
+    if (["#quote-upload-section", "#emi-section", "#build-trip-section"].includes(hash)) {
+      document.getElementById(hash.slice(1))?.scrollIntoView({ block: "start" });
+    }
+  }, [hash]);
 
   const handleEmiAmountChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const raw = e.target.value.replace(/[^0-9]/g, "");
@@ -267,7 +276,7 @@ const ForTravelers = () => {
       </section>
 
       {/* ── Build My Trip ── */}
-      <section className="py-10 md:py-20 bg-section-alt" ref={buildTripRef} id="build-trip-section">
+      <section className="scroll-mt-14 lg:scroll-mt-16 py-10 md:py-20 bg-section-alt" ref={buildTripRef} id="build-trip-section">
         <div className="container">
           <div className="grid lg:grid-cols-2 gap-8 lg:gap-12 items-start">
             <motion.div
@@ -315,7 +324,7 @@ const ForTravelers = () => {
       </section>
 
       {/* ── Quote Upload Section ── */}
-      <section className="py-10 md:py-20" ref={uploaderRef} id="quote-upload-section">
+      <section className="scroll-mt-14 lg:scroll-mt-16 py-10 md:py-20" ref={uploaderRef} id="quote-upload-section">
         <div className="container">
           <div className="grid lg:grid-cols-2 gap-8 lg:gap-12 items-start">
             <motion.div
@@ -363,7 +372,7 @@ const ForTravelers = () => {
       </section>
 
       {/* ── EMI & Affordability ── */}
-      <section id="emi-section" ref={emiSectionRef} className="py-10 md:py-20 bg-section-alt">
+      <section id="emi-section" ref={emiSectionRef} className="scroll-mt-14 lg:scroll-mt-16 py-10 md:py-20 bg-section-alt">
         <div className="container">
           <div className="grid lg:grid-cols-2 gap-10 items-center">
             <motion.div

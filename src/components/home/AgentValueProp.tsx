@@ -1,6 +1,5 @@
 import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
-import { motion } from "framer-motion";
 import { FileSearch, TrendingUp, Zap, ArrowRight } from "lucide-react";
 
 const proofBlocks = [
@@ -33,13 +32,7 @@ const AgentValueProp = () => {
       
       <div className="container relative">
         <div className="grid lg:grid-cols-2 gap-12 lg:gap-16 items-center">
-          <motion.div
-            initial={{ opacity: 0, x: -20 }}
-            whileInView={{ opacity: 1, x: 0 }}
-            viewport={{ once: true }}
-            transition={{ duration: 0.5 }}
-            className="space-y-4 md:space-y-6"
-          >
+          <div className="space-y-4 md:space-y-6">
             <p className="text-[11px] font-semibold text-primary-foreground/50 uppercase tracking-[0.1em]">For Travel Businesses</p>
             <h2 className="text-3xl md:text-4xl font-heading font-bold tracking-tight text-primary-foreground leading-tight">
               Grow revenue with every booking.
@@ -70,15 +63,9 @@ const AgentValueProp = () => {
                 Explore for Agents <ArrowRight size={16} />
               </Button>
             </Link>
-          </motion.div>
+          </div>
 
-          <motion.div
-            initial={{ opacity: 0, x: 20 }}
-            whileInView={{ opacity: 1, x: 0 }}
-            viewport={{ once: true }}
-            transition={{ duration: 0.5, delay: 0.15 }}
-            className="grid grid-cols-1 sm:grid-cols-2 gap-3"
-          >
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {proofBlocks.map((stat, index) => (
               <div
                 key={stat.title}
@@ -89,7 +76,7 @@ const AgentValueProp = () => {
                 <p className="mt-2 text-[12px] leading-relaxed text-primary-foreground/60">{stat.detail}</p>
               </div>
             ))}
-          </motion.div>
+          </div>
         </div>
       </div>
     </section>

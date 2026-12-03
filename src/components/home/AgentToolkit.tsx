@@ -1,6 +1,5 @@
 import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
-import { motion } from "framer-motion";
 import { Banknote, FileSearch, ShieldCheck, CreditCard, ArrowRight } from "lucide-react";
 import { AGENT_SIGNUP_URL } from "@/lib/constants";
 import { trackAgentSignupClick } from "@/lib/analytics";
@@ -54,13 +53,9 @@ const AgentToolkit = () => {
         </div>
 
         <div className="grid sm:grid-cols-2 gap-4">
-          {tools.map((tool, i) => (
-            <motion.div
+          {tools.map((tool) => (
+            <div
               key={tool.title}
-              initial={{ opacity: 0, y: 16 }}
-              whileInView={{ opacity: 1, y: 0 }}
-              viewport={{ once: true, margin: "-40px" }}
-              transition={{ delay: i * 0.08, duration: 0.4 }}
               className={`rounded-2xl border p-5 md:p-7 ${tool.accent} hover:shadow-card-hover transition-all`}
             >
               <div className="flex items-center gap-3 mb-4">
@@ -73,7 +68,7 @@ const AgentToolkit = () => {
               </div>
               <h3 className="text-lg md:text-xl font-heading font-bold text-primary-deep mb-2">{tool.title}</h3>
               <p className="text-sm text-muted-foreground leading-relaxed">{tool.desc}</p>
-            </motion.div>
+            </div>
           ))}
         </div>
 

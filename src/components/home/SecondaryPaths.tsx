@@ -1,5 +1,4 @@
 import { Link } from "react-router-dom";
-import { motion } from "framer-motion";
 import { Code2, ArrowRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SANKASH_DOCS_URL } from "@/lib/constants";
@@ -16,12 +15,7 @@ const SecondaryPaths = () => {
         </div>
 
         <div className="max-w-xl">
-          <motion.div
-            initial={{ opacity: 0, y: 16 }}
-            whileInView={{ opacity: 1, y: 0 }}
-            viewport={{ once: true, margin: "-40px" }}
-            transition={{ duration: 0.4 }}
-          >
+          <div>
             <div className="group flex flex-col h-full rounded-2xl border bg-card p-5 sm:p-7 hover:shadow-card-hover hover:border-primary/15 transition-all">
               <div className="w-11 h-11 rounded-xl bg-primary/10 text-primary flex items-center justify-center mb-4">
                 <Code2 size={20} />
@@ -43,7 +37,7 @@ const SecondaryPaths = () => {
                 </Link>
               </div>
             </div>
-          </motion.div>
+          </div>
         </div>
       </div>
     </section>
