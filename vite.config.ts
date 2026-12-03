@@ -6,6 +6,7 @@ import { componentTagger } from "lovable-tagger";
 const alias = { "@": path.resolve(__dirname, "./src") };
 
 function prerenderHomepage(): Plugin {
+  let routeFiles: string[] = [];
   return {
     name: "prerender-homepage",
     apply: "build",
@@ -22,10 +23,26 @@ function prerenderHomepage(): Plugin {
           appType: "custom",
         });
         try {
-          const { renderHomepage } = await renderer.ssrLoadModule("/build/render-homepage.tsx");
-          return html.replace("<!--homepage-preview-->", () => renderHomepage());
+          const { renderHomepage, staticRouteFiles } = await renderer.ssrLoadModule("/build/render-homepage.tsx");
+          routeFiles = staticRouteFiles();
+          return html.replace("<!--homepage-preview-->", () =>
+            "<!--homepage-start-->" + renderHomepage() + "<!--homepage-end-->"
+          );
         } finally {
           await renderer.close();
+        }
+      },
+    },
+    generateBundle: {
+      order: "post",
+      handler(_, bundle) {
+        const entry = bundle["index.html"];
+        if (!entry || entry.type !== "asset") this.error("Built index.html is missing");
+        const innerHtml = entry.source.toString()
+          .replace(/<!--homepage-start-->[\s\S]*?<!--homepage-end-->/,
+            '<noscript><p>Enable JavaScript to open this page. <a href="/">Return to the SanKash homepage</a>.</p></noscript>');
+        for (const fileName of routeFiles) {
+          this.emitFile({ type: "asset", fileName, source: innerHtml });
         }
       },
     },

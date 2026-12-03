@@ -43,87 +43,91 @@ const LazyFallback = () => (
   </div>
 );
 
+export const routeElements = (
+  <>
+    <Route path="/" element={<Index />} />
+    <Route path="/for-agents" element={<ForAgents />} />
+    <Route path="/for-travel-agents" element={<ForTravelAgents />} />
+    <Route path="/solutions" element={<Solutions />} />
+    <Route path="/solutions/lending" element={<Lending />} />
+    <Route path="/solutions/insurance" element={<Insurance />} />
+    <Route path="/solutions/payments" element={<Payments />} />
+    <Route path="/developers" element={<Developers />} />
+    <Route path="/emi-calculator" element={<EmiCalculator />} />
+    <Route path="/resources" element={<Resources />} />
+    <Route path="/blog" element={<Resources />} />
+    <Route path="/guides" element={<Resources />} />
+    <Route path="/about" element={<About />} />
+    <Route path="/contact" element={<Contact />} />
+    <Route path="/privacy" element={<PrivacyPolicy />} />
+    <Route path="/terms" element={<TermsOfService />} />
+    <Route path="/security" element={<Security />} />
+    <Route path="/link" element={<LinkRedirect />} />
+    {/* Legacy .html redirects */}
+    <Route path="/contact-us.html" element={<Navigate to="/contact" replace />} />
+    <Route path="/contact-us" element={<Navigate to="/contact" replace />} />
+    <Route path="/about-us.html" element={<Navigate to="/about" replace />} />
+    <Route path="/about-us" element={<Navigate to="/about" replace />} />
+    <Route path="/privacy-policy.html" element={<Navigate to="/privacy" replace />} />
+    <Route path="/privacy-policy" element={<Navigate to="/privacy" replace />} />
+    <Route path="/terms-of-service.html" element={<Navigate to="/terms" replace />} />
+    <Route path="/terms-and-conditions.html" element={<Navigate to="/terms" replace />} />
+    <Route path="/terms-and-conditions" element={<Navigate to="/terms" replace />} />
+    <Route path="/index.html" element={<Navigate to="/" replace />} />
+    <Route path="/home.html" element={<Navigate to="/" replace />} />
+    <Route path="/solutions.html" element={<Navigate to="/solutions" replace />} />
+    <Route path="/developers.html" element={<Navigate to="/developers" replace />} />
+    <Route path="/emi-calculator.html" element={<Navigate to="/emi-calculator" replace />} />
+    <Route path="/resources.html" element={<Navigate to="/resources" replace />} />
+    <Route path="/blog.html" element={<Navigate to="/resources" replace />} />
+    <Route path="/insurance.html" element={<Navigate to="/solutions/insurance" replace />} />
+    <Route path="/lending.html" element={<Navigate to="/solutions/lending" replace />} />
+    <Route path="/payments.html" element={<Navigate to="/solutions/payments" replace />} />
+    {/* Legacy app paths — redirect to old app or homepage */}
+    <Route path="/customer_check_eligibility/*" element={<LinkRedirect />} />
+    <Route path="/cce/*" element={<LinkRedirect />} />
+    <Route path="/link/*" element={<LinkRedirect />} />
+    <Route path="/qr/*" element={<LinkRedirect />} />
+    <Route path="/uat/customer_check_eligibility/*" element={<LinkRedirect />} />
+    <Route path="/uat/cce/*" element={<LinkRedirect />} />
+    <Route path="/uat/link" element={<LinkRedirect />} />
+    <Route path="/uat/link/*" element={<LinkRedirect />} />
+    <Route path="/uat/qr/*" element={<LinkRedirect />} />
+    <Route path="/dev/customer_check_eligibility/*" element={<LinkRedirect />} />
+    <Route path="/dev/cce/*" element={<LinkRedirect />} />
+    <Route path="/dev/link" element={<LinkRedirect />} />
+    <Route path="/dev/link/*" element={<LinkRedirect />} />
+    <Route path="/dev/qr/*" element={<LinkRedirect />} />
+    <Route path="/traveler" element={<Navigate to="/for-travelers" replace />} />
+    <Route path="/travelers" element={<Navigate to="/for-travelers" replace />} />
+    <Route path="/traveler.html" element={<Navigate to="/for-travelers" replace />} />
+    <Route path="/dashboard" element={<Navigate to="/ops/login" replace />} />
+    <Route path="/agent/*" element={<Navigate to="/" replace />} />
+    <Route path="/customer/*" element={<Navigate to="/for-travelers" replace />} />
+    <Route element={<><Outlet /><Sonner /></>}>
+      <Route path="/for-travelers" element={<ForTravelers />} />
+      <Route path="/ops" element={<OpsAuthProvider><Outlet /></OpsAuthProvider>}>
+        <Route index element={<Navigate to="/ops/dashboard" replace />} />
+        <Route path="setup" element={<OpsSetup />} />
+        <Route path="login" element={<OpsLogin />} />
+        <Route path="accept-invite" element={<OpsAcceptInvite />} />
+        <Route element={<ProtectedOpsRoute><Outlet /></ProtectedOpsRoute>}>
+          <Route path="dashboard" element={<OpsDashboard />} />
+          <Route path="leads" element={<OpsLeads />} />
+          <Route path="leads/:id" element={<OpsLeadDetail />} />
+          <Route path="team" element={<OpsTeamManagement />} />
+        </Route>
+      </Route>
+    </Route>
+    <Route path="*" element={<NotFound />} />
+  </>
+);
+
 const App = () => (
   <BrowserRouter>
     <RouteTracker />
     <Suspense fallback={<LazyFallback />}>
-      <Routes>
-        <Route path="/" element={<Index />} />
-        <Route path="/for-agents" element={<ForAgents />} />
-        <Route path="/for-travel-agents" element={<ForTravelAgents />} />
-        <Route path="/solutions" element={<Solutions />} />
-        <Route path="/solutions/lending" element={<Lending />} />
-        <Route path="/solutions/insurance" element={<Insurance />} />
-        <Route path="/solutions/payments" element={<Payments />} />
-        <Route path="/developers" element={<Developers />} />
-        <Route path="/emi-calculator" element={<EmiCalculator />} />
-        <Route path="/resources" element={<Resources />} />
-        <Route path="/blog" element={<Resources />} />
-        <Route path="/guides" element={<Resources />} />
-        <Route path="/about" element={<About />} />
-        <Route path="/contact" element={<Contact />} />
-        <Route path="/privacy" element={<PrivacyPolicy />} />
-        <Route path="/terms" element={<TermsOfService />} />
-        <Route path="/security" element={<Security />} />
-        <Route path="/link" element={<LinkRedirect />} />
-        {/* Legacy .html redirects */}
-        <Route path="/contact-us.html" element={<Navigate to="/contact" replace />} />
-        <Route path="/contact-us" element={<Navigate to="/contact" replace />} />
-        <Route path="/about-us.html" element={<Navigate to="/about" replace />} />
-        <Route path="/about-us" element={<Navigate to="/about" replace />} />
-        <Route path="/privacy-policy.html" element={<Navigate to="/privacy" replace />} />
-        <Route path="/privacy-policy" element={<Navigate to="/privacy" replace />} />
-        <Route path="/terms-of-service.html" element={<Navigate to="/terms" replace />} />
-        <Route path="/terms-and-conditions.html" element={<Navigate to="/terms" replace />} />
-        <Route path="/terms-and-conditions" element={<Navigate to="/terms" replace />} />
-        <Route path="/index.html" element={<Navigate to="/" replace />} />
-        <Route path="/home.html" element={<Navigate to="/" replace />} />
-        <Route path="/solutions.html" element={<Navigate to="/solutions" replace />} />
-        <Route path="/developers.html" element={<Navigate to="/developers" replace />} />
-        <Route path="/emi-calculator.html" element={<Navigate to="/emi-calculator" replace />} />
-        <Route path="/resources.html" element={<Navigate to="/resources" replace />} />
-        <Route path="/blog.html" element={<Navigate to="/resources" replace />} />
-        <Route path="/insurance.html" element={<Navigate to="/solutions/insurance" replace />} />
-        <Route path="/lending.html" element={<Navigate to="/solutions/lending" replace />} />
-        <Route path="/payments.html" element={<Navigate to="/solutions/payments" replace />} />
-        {/* Legacy app paths — redirect to old app or homepage */}
-        <Route path="/customer_check_eligibility/*" element={<LinkRedirect />} />
-        <Route path="/cce/*" element={<LinkRedirect />} />
-        <Route path="/link/*" element={<LinkRedirect />} />
-        <Route path="/qr/*" element={<LinkRedirect />} />
-        <Route path="/uat/customer_check_eligibility/*" element={<LinkRedirect />} />
-        <Route path="/uat/cce/*" element={<LinkRedirect />} />
-        <Route path="/uat/link" element={<LinkRedirect />} />
-        <Route path="/uat/link/*" element={<LinkRedirect />} />
-        <Route path="/uat/qr/*" element={<LinkRedirect />} />
-        <Route path="/dev/customer_check_eligibility/*" element={<LinkRedirect />} />
-        <Route path="/dev/cce/*" element={<LinkRedirect />} />
-        <Route path="/dev/link" element={<LinkRedirect />} />
-        <Route path="/dev/link/*" element={<LinkRedirect />} />
-        <Route path="/dev/qr/*" element={<LinkRedirect />} />
-        <Route path="/traveler" element={<Navigate to="/for-travelers" replace />} />
-        <Route path="/travelers" element={<Navigate to="/for-travelers" replace />} />
-        <Route path="/traveler.html" element={<Navigate to="/for-travelers" replace />} />
-        <Route path="/dashboard" element={<Navigate to="/ops/login" replace />} />
-        <Route path="/agent/*" element={<Navigate to="/" replace />} />
-        <Route path="/customer/*" element={<Navigate to="/for-travelers" replace />} />
-        <Route element={<><Outlet /><Sonner /></>}>
-          <Route path="/for-travelers" element={<ForTravelers />} />
-          <Route path="/ops" element={<OpsAuthProvider><Outlet /></OpsAuthProvider>}>
-            <Route index element={<Navigate to="/ops/dashboard" replace />} />
-            <Route path="setup" element={<OpsSetup />} />
-            <Route path="login" element={<OpsLogin />} />
-            <Route path="accept-invite" element={<OpsAcceptInvite />} />
-            <Route element={<ProtectedOpsRoute><Outlet /></ProtectedOpsRoute>}>
-              <Route path="dashboard" element={<OpsDashboard />} />
-              <Route path="leads" element={<OpsLeads />} />
-              <Route path="leads/:id" element={<OpsLeadDetail />} />
-              <Route path="team" element={<OpsTeamManagement />} />
-            </Route>
-          </Route>
-        </Route>
-        <Route path="*" element={<NotFound />} />
-      </Routes>
+      <Routes>{routeElements}</Routes>
     </Suspense>
   </BrowserRouter>
 );
