@@ -2,6 +2,8 @@ name: Staff invitation compatibility
 on:
   push:
     branches: [codex/verify-staff-access]
+  pull_request:
+    branches: [codex/staff-invitation-continuity]
   workflow_dispatch:
 permissions:
   contents: read
