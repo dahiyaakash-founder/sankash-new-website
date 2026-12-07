@@ -1,5 +1,6 @@
 import SiteLayout from "@/components/SiteLayout";
 import SEOHead from "@/components/SEOHead";
+import { AGENT_SIGNUP_URL } from "@/lib/constants";
 import { Button } from "@/components/ui/button";
 import { Link } from "react-router-dom";
 import { motion } from "framer-motion";
@@ -36,9 +37,11 @@ const Lending = () => {
               and unlock 20% higher sales, 40% better conversion, and 200% more customer queries.
               No Cost EMI is subject to customer eligibility, lender approval, and applicable partner criteria. T&C apply.
             </p>
-            <a href="https://app.sankash.in/agent/onboarding/signup" target="_blank" rel="noopener noreferrer">
-              <Button size="xl" className="gap-2">Get Started <ArrowRight size={18} /></Button>
-            </a>
+            <Button asChild size="xl" className="gap-2">
+              <a href={AGENT_SIGNUP_URL} target="_blank" rel="noopener noreferrer">
+                Get Started <ArrowRight size={18} />
+              </a>
+            </Button>
           </motion.div>
         </div>
       </section>
