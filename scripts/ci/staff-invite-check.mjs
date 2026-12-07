@@ -125,6 +125,23 @@ try {
     return allowed.has(url.origin) || url.protocol === "data:" ? route.continue() : route.abort();
   });
   const page = await context.newPage();
+  // Limit diagnostics to known resource names and status codes; never record URLs,
+  // response bodies, browser logs, emails, session IDs or token-bearing fragments.
+  const requestStates = [];
+  const endpoints = new Map([
+    ["/auth/v1/user", "auth-user"], ["/auth/v1/token", "auth-session"],
+    ["/auth/v1/logout", "auth-logout"], ["/auth/v1/verify", "mail-verify"],
+    ["/auth/v1/recover", "mail-request"], ["/functions/v1/team-management", "staff-management"],
+    ["/rest/v1/rpc/has_role", "role-check"], ["/rest/v1/profiles", "profile"],
+    ["/rest/v1/leads", "leads"],
+  ]);
+  page.on("response", response => {
+    const u = new URL(response.url());
+    const category = endpoints.get(u.pathname);
+    if (category && [api, "http://localhost:54321"].includes(u.origin)) {
+      requestStates.push([category, response.request().method(), response.status()]);
+    }
+  });
   await page.goto(site + "/ops/login");
   await page.getByPlaceholder("you@sankash.in").fill(newStaff.email);
   await page.getByRole("button", {name:"Forgot password?"}).click();
@@ -134,8 +151,36 @@ try {
   await page.getByPlaceholder("Minimum 8 characters").fill(newStaff.password);
   await page.getByPlaceholder("Re-enter password").fill(newStaff.password);
   await page.getByRole("button", {name:/^(Reset Password|Set Password) & Continue$/}).click();
-  await page.waitForURL(site + "/ops/dashboard", {timeout:30000});
-  const created = await signIn(newStaff);
+  const reachedDashboard = await page.waitForURL(
+    url => url.origin === site && url.pathname === "/ops/dashboard",
+    {timeout:30000}
+  ).then(() => true, () => false);
+  const created = await signIn(newStaff).catch(() => null);
+  if (!reachedDashboard || !created) {
+    const path = new URL(page.url()).pathname;
+    const knownPaths = ["/ops/login", "/ops/accept-invite", "/ops/dashboard", "/ops/setup"];
+    const ui = await page.evaluate(() => {
+      const text = document.body?.innerText || "";
+      const categories = {
+        sessionExpired: /session expired|auth session missing|session.*not found/i,
+        linkExpired: /link expired|link opened in wrong browser|link could not be verified/i,
+        passwordRejected: /new password should|password should|passwords do not match|password must be/i,
+        signInFailed: /sign-in could not be completed|invalid login credentials/i,
+        authRateLimit: /too many requests|rate limit/i,
+        recoveryForm: /reset your password|activate sankash ops/i,
+        stillSaving: /saving…/i, preparingAccess: /preparing your access/i,
+        success: /you're all set|password set successfully/i,
+        accessMissing: /crm access is not ready/i,
+        unclassifiedVisibleError: Boolean(document.querySelector("p.text-destructive")),
+      };
+      return Object.entries(categories).filter(([, value]) => value === true || value.test?.(text))
+        .map(([name]) => name);
+    });
+    console.log("Ops setup diagnostics", JSON.stringify({path:knownPaths.includes(path)?path:"other",
+      ui, requests:requestStates, independentPasswordLogin:Boolean(created)}));
+  }
+  assert.ok(reachedDashboard, "Recipient did not reach the Ops dashboard after password setup");
+  assert.ok(created, "Independent new-password login failed");
   assert.deepEqual(await rolesFor(created.user.id, created.access_token), [{role:"team_member"}]);
   assert.deepEqual(await leadIds(created.access_token), []);
   const changed = await request("/rest/v1/leads?id=eq." + unassigned.id, {
