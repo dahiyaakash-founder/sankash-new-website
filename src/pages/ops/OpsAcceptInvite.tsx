@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -36,14 +36,25 @@ const OpsAcceptInvite = () => {
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
   const [isPasswordReset, setIsPasswordReset] = useState(false);
+  const verifiedUserId = useRef<string | null>(null);
 
   useEffect(() => {
     let mounted = true;
     let attempts = 0;
 
-    const markRecoveryReady = () => window.sessionStorage.setItem(INVITE_RECOVERY_FLAG, "ready");
-    const clearRecoveryReady = () => window.sessionStorage.removeItem(INVITE_RECOVERY_FLAG);
-    const hasRecoveryReady = () => window.sessionStorage.getItem(INVITE_RECOVERY_FLAG) === "ready";
+    let rejectedLink = false;
+    let verifyingCallback = false;
+    let sdkRecoveryUserId: string | undefined;
+    const markRecoveryReady = (userId: string) => {
+      verifiedUserId.current = userId;
+      window.sessionStorage.setItem(INVITE_RECOVERY_FLAG, userId);
+    };
+    const clearRecoveryReady = () => {
+      verifiedUserId.current = null;
+      window.sessionStorage.removeItem(INVITE_RECOVERY_FLAG);
+    };
+    const hasRecoveryReady = (userId: string) =>
+      !rejectedLink && window.sessionStorage.getItem(INVITE_RECOVERY_FLAG) === userId;
 
     let el = document.querySelector('meta[name="robots"]') as HTMLMetaElement | null;
     if (!el) {
@@ -55,9 +66,10 @@ const OpsAcceptInvite = () => {
 
     const syncSession = async (sessionOverride?: Awaited<ReturnType<typeof supabase.auth.getSession>>["data"]["session"]) => {
       const session = sessionOverride ?? (await supabase.auth.getSession()).data.session;
-      if (!mounted) return false;
+      if (!mounted || rejectedLink || verifyingCallback) return false;
 
-      if (session?.user && hasRecoveryReady()) {
+      if (session?.user && hasRecoveryReady(session.user.id)) {
+        verifiedUserId.current = session.user.id;
         console.info("[ops-invite] activation session ready", { userId: session.user.id });
         setStatus("set_password");
         return true;
@@ -79,7 +91,7 @@ const OpsAcceptInvite = () => {
         if (profile?.status === "invited" || profile?.status === "active") {
           console.info(`[ops-invite] ${reason}, profile status: ${profile?.status}, showing password form`);
           if (profile?.status === "active") setIsPasswordReset(true);
-          markRecoveryReady();
+          markRecoveryReady(existingSession.user.id);
           return true;
         }
       }
@@ -93,39 +105,30 @@ const OpsAcceptInvite = () => {
       const accessToken = hashParams.get("access_token");
       const refreshToken = hashParams.get("refresh_token");
       const recoveryType = hashParams.get("type") || url.searchParams.get("type");
-      const hasRecoveryParams = Boolean(code || (accessToken && refreshToken) || recoveryType === "recovery");
+      const hasRecoveryParams = Boolean(code || accessToken || refreshToken || recoveryType === "recovery" || recoveryType === "invite");
 
       if (!hasRecoveryParams) {
         await tryExistingSession("no recovery params, checking existing session");
         return;
       }
 
+      verifyingCallback = true;
       try {
         clearRecoveryReady();
-        await supabase.auth.signOut({ scope: "local" });
-
+        // The Auth client may already have adopted the verified email session.
+        // Signing it out here revokes the very session needed to set a password.
         if (code) {
-          const { error } = await supabase.auth.exchangeCodeForSession(code);
-          if (error) {
-            // PKCE code_verifier mismatch (opened in different browser/tab)
-            console.warn("[ops-invite] code exchange failed (likely PKCE mismatch), trying session fallback", error.message);
-            const recovered = await tryExistingSession("PKCE fallback after code exchange failure");
-            if (!recovered) {
-              // Don't dead-end — show re-request form
-              setPkceFailure(true);
-              setErrorMsg("This link was opened in a different browser or app than where you requested it. Request a fresh link below to continue.");
-              setStatus("error");
-              url.searchParams.delete("code");
-              url.searchParams.delete("type");
-              window.history.replaceState({}, "", `${url.pathname}${url.search}`);
-              return;
-            }
-            url.searchParams.delete("code");
-            url.searchParams.delete("type");
-            window.history.replaceState({}, "", `${url.pathname}${url.search}`);
+          // The SDK can finish a PKCE recovery while this lazy route mounts.
+          // Trust that adoption only for the observed recovery event's user.
+          const { data: current } = await supabase.auth.getSession();
+          if (sdkRecoveryUserId && current.session?.user.id === sdkRecoveryUserId &&
+              !new URL(window.location.href).searchParams.has("code")) {
+            markRecoveryReady(sdkRecoveryUserId);
             return;
           }
-          markRecoveryReady();
+          const { data, error } = await supabase.auth.exchangeCodeForSession(code);
+          if (error || !data.session) throw new Error("Invalid or expired setup link");
+          markRecoveryReady(data.session.user.id);
           url.searchParams.delete("code");
           url.searchParams.delete("type");
           window.history.replaceState({}, "", `${url.pathname}${url.search}`);
@@ -133,28 +136,38 @@ const OpsAcceptInvite = () => {
         }
 
         if (accessToken && refreshToken) {
-          const { error } = await supabase.auth.setSession({ access_token: accessToken, refresh_token: refreshToken });
-          if (error) throw error;
-          markRecoveryReady();
+          const { data, error } = await supabase.auth.setSession({ access_token: accessToken, refresh_token: refreshToken });
+          if (error || !data.session) throw new Error("Invalid or expired setup link");
+          markRecoveryReady(data.session.user.id);
           window.history.replaceState({}, "", url.pathname);
           return;
         }
 
-        if (recoveryType === "recovery") {
-          markRecoveryReady();
-        }
+        if (accessToken || refreshToken) throw new Error("Incomplete setup link");
+
+        // A type parameter alone is not a credential. Only the Auth client's
+        // recovery event or a successful exchange can verify this link.
       } catch (error: any) {
+        rejectedLink = true;
+        if (!mounted) return;
+        url.searchParams.delete("code");
+        url.searchParams.delete("type");
+        url.searchParams.set("error", "This setup link could not be verified. Request a fresh link.");
+        window.history.replaceState({}, "", `${url.pathname}${url.search}`);
         console.error("[ops-invite] session bootstrap failed", error);
         clearRecoveryReady();
         setPkceFailure(true);
         setErrorMsg("This link could not be verified. Request a fresh link below, or go back to login and use Forgot password.");
         setStatus("error");
+      } finally {
+        verifyingCallback = false;
       }
     };
 
     const authError = readAuthError();
     if (authError) {
       clearRecoveryReady();
+      setPkceFailure(true);
       setErrorMsg(authError);
       setStatus("error");
       return () => {
@@ -167,6 +180,10 @@ const OpsAcceptInvite = () => {
     });
 
     const timer = window.setInterval(async () => {
+      if (rejectedLink) {
+        window.clearInterval(timer);
+        return;
+      }
       attempts += 1;
       const hasSession = await syncSession();
 
@@ -183,12 +200,16 @@ const OpsAcceptInvite = () => {
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
       console.info("[ops-invite] auth event", { event, hasSession: Boolean(session) });
-      if (event === "PASSWORD_RECOVERY") {
-        markRecoveryReady();
+      if (!mounted || rejectedLink) return;
+      if (event === "PASSWORD_RECOVERY" && session) {
+        sdkRecoveryUserId = session.user.id;
         setIsPasswordReset(true);
+        if (!verifyingCallback) markRecoveryReady(session.user.id);
       }
+      if (verifyingCallback) return;
 
-      if ((event === "SIGNED_IN" || event === "TOKEN_REFRESHED" || event === "PASSWORD_RECOVERY") && session && hasRecoveryReady()) {
+      if ((event === "SIGNED_IN" || event === "TOKEN_REFRESHED" || event === "PASSWORD_RECOVERY") && session && hasRecoveryReady(session.user.id)) {
+        verifiedUserId.current = session.user.id;
         window.clearInterval(timer);
         setStatus("set_password");
       }
@@ -237,7 +258,7 @@ const OpsAcceptInvite = () => {
 
     try {
       const { data: { user } } = await supabase.auth.getUser();
-      if (!user?.email) {
+      if (!user?.email || user.id !== verifiedUserId.current) {
         throw new Error("Session expired. Please go back to login and use Forgot password to get a fresh link.");
       }
 

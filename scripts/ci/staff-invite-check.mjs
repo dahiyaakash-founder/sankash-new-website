@@ -53,10 +53,10 @@ async function fixture(account, role) {
   await insert("user_roles", { user_id: user.id, role });
   return user.id;
 }
-async function mailboxLink() {
+async function mailboxLink(recipient) {
   for (let attempt = 0; attempt < 40; attempt++) {
     const list = await (await fetch(mail + "/api/v1/messages")).json();
-    const hit = list.messages.find(m => m.To.some(to => to.Address === newStaff.email));
+    const hit = list.messages.find(m => m.To.some(to => to.Address === recipient));
     if (hit) {
       const message = await (await fetch(mail + "/api/v1/message/" + encodeURIComponent(hit.ID))).json();
       const hrefs = [...message.HTML.matchAll(/href=["']([^"']+)["']/gi)];
@@ -102,22 +102,7 @@ assert.equal((await signIn(existing)).user.id, memberId);
 assert.deepEqual(await invite(newStaff.email, 200), {success:true});
 console.log("Existing staff session, password, role and assigned lead verified after duplicate invite.");
 
-const server = spawn(process.execPath, [
-  "node_modules/vite/bin/vite.js", "--host", "127.0.0.1", "--port", "3000", "--strictPort",
-], {
-  cwd: repo, stdio: "ignore",
-  env: { ...process.env, VITE_SUPABASE_URL: api, VITE_SUPABASE_PROJECT_ID: "sankash-disposable-staff-test",
-    VITE_SUPABASE_PUBLISHABLE_KEY:env.ANON_KEY },
-});
-let browser;
-try {
-  for (let attempt = 0; ; attempt++) {
-    if (server.exitCode !== null) throw new Error("App dev server exited");
-    if (await fetch(site + "/ops/login").then(r=>r.ok).catch(()=>false)) break;
-    if (attempt >= 60) throw new Error("Local Ops UI did not start");
-    await delay(500);
-  }
-  browser = await chromium.launch();
+async function recoverThroughOps(browser, account, scenario) {
   const context = await browser.newContext({serviceWorkers:"block"});
   const allowed = new Set([site, api, "http://localhost:54321"]);
   await context.route("**/*", route => {
@@ -143,20 +128,20 @@ try {
     }
   });
   await page.goto(site + "/ops/login");
-  await page.getByPlaceholder("you@sankash.in").fill(newStaff.email);
+  await page.getByPlaceholder("you@sankash.in").fill(account.email);
   await page.getByRole("button", {name:"Forgot password?"}).click();
   await page.getByText("Reset link sent.", {exact:false}).waitFor();
-  const link = await mailboxLink();
+  const link = await mailboxLink(account.email);
   await page.goto(link).catch(() => {throw new Error("Could not open the local recipient recovery link");});
-  await page.getByPlaceholder("Minimum 8 characters").fill(newStaff.password);
-  await page.getByPlaceholder("Re-enter password").fill(newStaff.password);
+  await page.getByPlaceholder("Minimum 8 characters").fill(account.password);
+  await page.getByPlaceholder("Re-enter password").fill(account.password);
   await page.getByRole("button", {name:/^(Reset Password|Set Password) & Continue$/}).click();
   const reachedDashboard = await page.waitForURL(
     url => url.origin === site && url.pathname === "/ops/dashboard",
     {timeout:30000}
   ).then(() => true, () => false);
-  const created = await signIn(newStaff).catch(() => null);
-  if (!reachedDashboard || !created) {
+  const session = await signIn(account).catch(() => null);
+  if (!reachedDashboard || !session) {
     const path = new URL(page.url()).pathname;
     const knownPaths = ["/ops/login", "/ops/accept-invite", "/ops/dashboard", "/ops/setup"];
     const ui = await page.evaluate(() => {
@@ -176,11 +161,32 @@ try {
       return Object.entries(categories).filter(([, value]) => value === true || value.test?.(text))
         .map(([name]) => name);
     });
-    console.log("Ops setup diagnostics", JSON.stringify({path:knownPaths.includes(path)?path:"other",
-      ui, requests:requestStates, independentPasswordLogin:Boolean(created)}));
+    console.log("Ops setup diagnostics", JSON.stringify({scenario, path:knownPaths.includes(path)?path:"other",
+      ui, requests:requestStates, independentPasswordLogin:Boolean(session)}));
   }
   assert.ok(reachedDashboard, "Recipient did not reach the Ops dashboard after password setup");
-  assert.ok(created, "Independent new-password login failed");
+  assert.ok(session, "Independent new-password login failed");
+  await context.close();
+  return session;
+}
+
+const server = spawn(process.execPath, [
+  "node_modules/vite/bin/vite.js", "--host", "127.0.0.1", "--port", "3000", "--strictPort",
+], {
+  cwd: repo, stdio: "ignore",
+  env: { ...process.env, VITE_SUPABASE_URL: api, VITE_SUPABASE_PROJECT_ID: "sankash-disposable-staff-test",
+    VITE_SUPABASE_PUBLISHABLE_KEY:env.ANON_KEY },
+});
+let browser;
+try {
+  for (let attempt = 0; ; attempt++) {
+    if (server.exitCode !== null) throw new Error("App dev server exited");
+    if (await fetch(site + "/ops/login").then(r=>r.ok).catch(()=>false)) break;
+    if (attempt >= 60) throw new Error("Local Ops UI did not start");
+    await delay(500);
+  }
+  browser = await chromium.launch();
+  const created = await recoverThroughOps(browser, newStaff, "first staff login");
   assert.deepEqual(await rolesFor(created.user.id, created.access_token), [{role:"team_member"}]);
   assert.deepEqual(await leadIds(created.access_token), []);
   const changed = await request("/rest/v1/leads?id=eq." + unassigned.id, {
@@ -189,7 +195,22 @@ try {
   assert.equal(changed[0].assigned_to, created.user.id);
   assert.deepEqual(await leadIds(created.access_token), [unassigned.id]);
   assert.deepEqual(await leadIds(memberSession.access_token), [ownLead.id]);
-  console.log("Local recovery email received; password set in Ops UI; dashboard, new sign-in and role-scoped lead assignment verified.");
+  console.log("New staff mailbox, first login, dashboard, role and assigned lead verified.");
+
+  // Ordinary password recovery for an existing member is voluntary. Check the
+  // recovered identity and its assignments; only unrelated accounts must retain
+  // their previous sessions across this person's chosen credential change.
+  const recovered = await recoverThroughOps(browser, {email:existing.email, password:password()}, "existing staff recovery");
+  assert.equal(recovered.user.id, memberId);
+  assert.deepEqual(await rolesFor(memberId, recovered.access_token), [{role:"team_member"}]);
+  assert.deepEqual(await leadIds(recovered.access_token), [ownLead.id]);
+  for (const session of [created, adminSession]) {
+    const currentUser = await request("/auth/v1/user", {token:session.access_token});
+    assert.equal(currentUser.id, session.user.id);
+  }
+  assert.deepEqual(await leadIds(created.access_token), [unassigned.id]);
+  assert.deepEqual(await rolesFor(adminSession.user.id, adminSession.access_token), [{role:"admin"}]);
+  console.log("Existing member recovered through a separate inbox and browser context; role, assigned lead, and other staff sessions verified.");
 } finally {
   await browser?.close();
   server.kill();
