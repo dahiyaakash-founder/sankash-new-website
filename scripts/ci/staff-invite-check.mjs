@@ -77,6 +77,10 @@ await fixture(admin, "admin");
 const memberId = await fixture(existing, "team_member");
 const memberSession = await signIn(existing);
 const adminSession = await signIn(admin);
+// The local gateway validates HS256 sessions on this CLI version.
+const algorithm = JSON.parse(Buffer.from(adminSession.access_token.split(".")[0], "base64url")).alg;
+assert.equal(algorithm, "HS256", "The disposable Auth issuer must match its gateway");
+await request("/auth/v1/user", {token: adminSession.access_token});
 const [ownLead, unassigned] = await insert("leads", [
   { full_name: "Existing synthetic lead", assigned_to: memberId },
   { full_name: "New synthetic lead", assigned_to: null },
@@ -86,6 +90,10 @@ assert.deepEqual(await leadIds(memberSession.access_token), [ownLead.id]);
 const invite = (email, expected) => request("/functions/v1/team-management", {
   method: "POST", token: adminSession.access_token, expected,
   body: { action: "invite", full_name: "Synthetic Staff", role: "team_member", email },
+});
+await request("/functions/v1/team-management", {
+  method: "POST", token: memberSession.access_token, expected: 403,
+  body: {action: "invite", full_name: "Synthetic Staff", email: newStaff.email, role: "team_member"},
 });
 await invite(existing.email, 409);
 assert.deepEqual(await rolesFor(memberId, memberSession.access_token), [{role: "team_member"}]);
