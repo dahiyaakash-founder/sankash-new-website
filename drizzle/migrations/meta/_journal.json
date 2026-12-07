@@ -8,6 +8,13 @@
       "when": 1793596844876,
       "tag": "0000_route_inbound_leads_to_shibani",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796641034607,
+      "tag": "0001_restrict_ops_profile_reads",
+      "breakpoints": true
     }
   ]
 }
