@@ -22,7 +22,7 @@ import {
   type EmiType,
   type EmiResult,
 } from "@/lib/emi-calculator";
-import { AGENT_LOGIN_URL } from "@/lib/constants";
+import { AGENT_SIGNUP_URL } from "@/lib/constants";
 import { trackEmiCalculatorView, trackEmiAmountChange } from "@/lib/analytics";
 import { useEffect, useRef } from "react";
 
@@ -294,11 +294,11 @@ const EmiCalculator = () => {
               <p className="text-sm text-muted-foreground leading-relaxed">
                 Offer No Cost EMI at checkout. Sign up to start presenting financing options to your customers.
               </p>
-              <a href={AGENT_LOGIN_URL} target="_blank" rel="noopener noreferrer">
-                <Button size="sm" className="gap-1.5">
-                  Agent Login <ArrowRight size={14} />
-                </Button>
-              </a>
+              <Button asChild size="sm" className="gap-1.5">
+                <a href={AGENT_SIGNUP_URL} target="_blank" rel="noopener noreferrer">
+                  Agent Signup <ArrowRight size={14} />
+                </a>
+              </Button>
             </div>
           </div>
         </div>
