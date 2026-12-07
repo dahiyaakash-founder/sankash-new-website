@@ -36,8 +36,11 @@ async function request(path, { method = "GET", body, token, service = false, exp
     },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
-  assert.equal(response.status, expected, method + " " + path.split("?")[0]);
   const text = await response.text();
+  if (response.status !== expected) {
+    const code = (() => { try { return JSON.parse(text).code || "no code"; } catch { return "no code"; } })();
+    throw new Error(method + " " + path.split("?")[0] + " returned " + response.status + " (" + code + "), expected " + expected);
+  }
   return text ? JSON.parse(text) : null;
 }
 const insert = (table, body) => request("/rest/v1/" + table, { service: true, method: "POST", body, expected: 201 });
@@ -76,7 +79,7 @@ const memberSession = await signIn(existing);
 const adminSession = await signIn(admin);
 const [ownLead, unassigned] = await insert("leads", [
   { full_name: "Existing synthetic lead", assigned_to: memberId },
-  { full_name: "New synthetic lead" },
+  { full_name: "New synthetic lead", assigned_to: null },
 ]);
 assert.deepEqual(await leadIds(memberSession.access_token), [ownLead.id]);
 
