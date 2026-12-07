@@ -5,16 +5,6 @@ const corsHeaders = {
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
 };
 
-/** Generate a readable temporary password like "SanKash-Ab3xK7" */
-function generateTempPassword(): string {
-  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789";
-  let suffix = "";
-  for (let i = 0; i < 6; i++) {
-    suffix += chars[Math.floor(Math.random() * chars.length)];
-  }
-  return `SanKash-${suffix}`;
-}
-
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
@@ -50,48 +40,6 @@ Deno.serve(async (req) => {
 
     const body = await req.json();
     const { action } = body;
-    const ensureInviteState = async ({
-      userId,
-      fullName,
-      role,
-      setActive,
-      supervisorId,
-    }: {
-      userId: string;
-      fullName: string;
-      role: string;
-      setActive?: boolean;
-      supervisorId?: string | null;
-    }) => {
-      await adminClient.from("user_roles").upsert({ user_id: userId, role }, { onConflict: "user_id,role" });
-
-      const { data: existingProfile } = await adminClient
-        .from("profiles")
-        .select("id")
-        .eq("user_id", userId)
-        .maybeSingle();
-
-      const profileData: Record<string, any> = {
-        full_name: fullName,
-        status: setActive ? "active" : "invited",
-      };
-      if (supervisorId !== undefined) {
-        profileData.supervisor_id = supervisorId || null;
-      }
-
-      if (!existingProfile) {
-        await adminClient.from("profiles").insert({ user_id: userId, ...profileData });
-      } else {
-        await adminClient.from("profiles").update(profileData).eq("user_id", userId);
-      }
-
-      await adminClient.auth.admin.updateUserById(userId, {
-        ban_duration: "none",
-        email_confirm: true,
-        user_metadata: { full_name: fullName },
-      });
-    };
-
     // ── ACTIVATE (self-service, no admin check needed) ──
     if (action === "activate") {
       await adminClient.from("profiles").update({ status: "active" }).eq("user_id", caller.id);
@@ -135,39 +83,51 @@ Deno.serve(async (req) => {
         });
       }
 
-      const tempPassword = generateTempPassword();
-
-      // First check if user already exists
-      const { data: existingUsers } = await adminClient.auth.admin.listUsers();
-      const existingUser = existingUsers?.users?.find((u: any) => u.email?.toLowerCase() === email.toLowerCase());
-
-      let userId: string;
-
-      if (existingUser) {
-        userId = existingUser.id;
-        // Update password for existing user
-        await adminClient.auth.admin.updateUserById(userId, { password: tempPassword });
-      } else {
-        const { data: userData, error: createError } = await adminClient.auth.admin.createUser({
-          email,
-          password: tempPassword,
-          email_confirm: true,
-          user_metadata: { full_name },
+      // Only Auth may decide that an address is new. Never attach privileges
+      // or change credentials on an identity that already exists.
+      const { data: created, error: createError } = await adminClient.auth.admin.createUser({
+        email: email.trim(),
+        email_confirm: true,
+        user_metadata: { full_name },
+      });
+      if (createError || !created?.user) {
+        const duplicate = createError?.code === "email_exists" || createError?.code === "user_already_exists";
+        return new Response(JSON.stringify({
+          error: duplicate ? "An account already exists for this address." : "Could not create staff account.",
+        }), {
+          status: duplicate ? 409 : 400,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
         });
-
-        if (createError) {
-          return new Response(JSON.stringify({ error: createError.message }), {
-            status: 400,
-            headers: { ...corsHeaders, "Content-Type": "application/json" },
-          });
-        }
-
-        userId = userData.user.id;
       }
 
-      await ensureInviteState({ userId, fullName: full_name, role, setActive: true, supervisorId: supervisor_id });
+      // Create the profile first and grant access last. A provisioning error
+      // must never be reported to staff as a successful invitation.
+      const userId = created.user.id;
+      try {
+        const { error: profileError } = await adminClient.from("profiles").upsert({
+          user_id: userId,
+          full_name,
+          status: "active",
+          supervisor_id: supervisor_id || null,
+        }, { onConflict: "user_id" });
+        if (profileError) throw profileError;
+        const { error: roleError } = await adminClient.from("user_roles").insert({ user_id: userId, role });
+        if (roleError) throw roleError;
+      } catch {
+        // This ID came only from a successful, create-only Auth call. Auth
+        // deletion cascades roles; profiles have no Auth foreign key.
+        const { error: authCleanupError } = await adminClient.auth.admin.deleteUser(userId);
+        const { error: profileCleanupError } = await adminClient.from("profiles").delete().eq("user_id", userId);
+        if (authCleanupError || profileCleanupError) {
+          console.error("New staff account rollback failed", { userId });
+        }
+        return new Response(JSON.stringify({ error: "Staff provisioning failed. Check the provisioning log before retrying." }), {
+          status: 503,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
 
-      return new Response(JSON.stringify({ success: true, user_id: userId, temp_password: tempPassword }), {
+      return new Response(JSON.stringify({ success: true }), {
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }
@@ -282,50 +242,9 @@ Deno.serve(async (req) => {
       });
     }
 
-    // ── RE-INVITE (resend invite email) ──
     if (action === "reinvite") {
-      const { user_id } = body;
-      if (!user_id) {
-        return new Response(JSON.stringify({ error: "Missing user_id" }), {
-          status: 400,
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
-        });
-      }
-
-      // Get user email
-      const { data: userData, error: getUserError } = await adminClient.auth.admin.getUserById(user_id);
-      if (getUserError || !userData?.user) {
-        return new Response(JSON.stringify({ error: "User not found" }), {
-          status: 404,
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
-        });
-      }
-
-      const tempPassword = generateTempPassword();
-
-      // Reset password
-      await adminClient.auth.admin.updateUserById(user_id, { password: tempPassword });
-
-      const { data: profile } = await adminClient
-        .from("profiles")
-        .select("full_name")
-        .eq("user_id", user_id)
-        .maybeSingle();
-      const { data: roleRow } = await adminClient
-        .from("user_roles")
-        .select("role")
-        .eq("user_id", user_id)
-        .limit(1)
-        .maybeSingle();
-
-      await ensureInviteState({
-        userId: user_id,
-        fullName: profile?.full_name ?? userData.user.user_metadata?.full_name ?? userData.user.email ?? "Team Member",
-        role: roleRow?.role ?? "team_member",
-        setActive: true,
-      });
-
-      return new Response(JSON.stringify({ success: true, temp_password: tempPassword, email: userData.user.email }), {
+      return new Response(JSON.stringify({ error: "Use Forgot password on the Ops login page." }), {
+        status: 410,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }

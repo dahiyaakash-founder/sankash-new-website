@@ -17,6 +17,20 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
 
+function getLoginInstructions() {
+  return `Open ${window.location.origin}/ops/login, enter your work email and select Forgot password? to receive your personal setup or recovery link.`;
+}
+
+const copyLoginInstructions = async () => {
+  const loginInstructions = getLoginInstructions();
+  try {
+    await navigator.clipboard.writeText(loginInstructions);
+    toast.success("Sign-in instructions copied");
+  } catch {
+    toast.info(loginInstructions);
+  }
+};
+
 const roleLabels: Record<string, string> = {
   super_admin: "Super Admin",
   admin: "Admin",
@@ -61,7 +75,7 @@ const OpsTeamManagement = () => {
   const [inviteOpen, setInviteOpen] = useState(false);
   const [inviting, setInviting] = useState(false);
   const [inviteForm, setInviteForm] = useState({ full_name: "", email: "", role: "team_member", supervisor_id: "" });
-  const [credentialsModal, setCredentialsModal] = useState<{ email: string; password: string; name: string } | null>(null);
+  const [showInstructions, setShowInstructions] = useState(false);
   const [expandedSupervisors, setExpandedSupervisors] = useState<Set<string>>(new Set());
 
   useEffect(() => { loadMembers(); }, []);
@@ -130,24 +144,14 @@ const OpsTeamManagement = () => {
         },
       });
       if (res.error) {
-        const msg = typeof res.error === "object" && "message" in res.error
-          ? (res.error as any).message
-          : String(res.error);
-        throw new Error(msg || "Invite failed");
+        const status = res.error.context?.status;
+        if (status === 409) throw new Error("This account already exists. For access recovery, use Forgot password on the Ops login page.");
+        if (status === 503) throw new Error("Staff provisioning needs administrator review.");
+        throw res.error;
       }
-      if (res.data?.error) {
-        const errMsg = res.data.error;
-        if (errMsg.includes("already been registered") || errMsg.includes("duplicate")) {
-          throw new Error(`${inviteForm.email} has already been invited or registered.`);
-        }
-        throw new Error(errMsg);
-      }
+      if (!res.data?.success) throw new Error("Could not create staff account.");
       setInviteOpen(false);
-      setCredentialsModal({
-        email: inviteForm.email,
-        password: res.data?.temp_password ?? "",
-        name: inviteForm.full_name,
-      });
+      setShowInstructions(true);
       setInviteForm({ full_name: "", email: "", role: "team_member", supervisor_id: "" });
       loadMembers();
     } catch (err: any) {
@@ -206,22 +210,6 @@ const OpsTeamManagement = () => {
       loadMembers();
     } catch (err: any) {
       toast.error(err.message || "Failed to reactivate user");
-    }
-  };
-
-  const handleReinvite = async (userId: string) => {
-    try {
-      const res = await supabase.functions.invoke("team-management", {
-        body: { action: "reinvite", user_id: userId },
-      });
-      if (res.data?.error) throw new Error(res.data.error);
-      setCredentialsModal({
-        email: res.data?.email ?? "",
-        password: res.data?.temp_password ?? "",
-        name: "Team Member",
-      });
-    } catch (err: any) {
-      toast.error(err.message || "Failed to re-send invite");
     }
   };
 
@@ -320,12 +308,7 @@ const OpsTeamManagement = () => {
                 <DropdownMenuContent align="end">
                   {!isDisabled && (
                     <>
-                      {isInvited && (
-                        <DropdownMenuItem onClick={() => handleReinvite(m.user_id)}>Re-send Invite</DropdownMenuItem>
-                      )}
-                      {!isInvited && !isYou && (
-                        <DropdownMenuItem onClick={() => handleReinvite(m.user_id)}>Reset Password</DropdownMenuItem>
-                      )}
+                      {!isYou && <DropdownMenuItem onClick={copyLoginInstructions}>Copy sign-in instructions</DropdownMenuItem>}
                       <DropdownMenuItem onClick={() => handleRoleChange(m.user_id, "admin")}>Set as Admin</DropdownMenuItem>
                       <DropdownMenuItem onClick={() => handleRoleChange(m.user_id, "team_supervisor")}>Set as Supervisor</DropdownMenuItem>
                       <DropdownMenuItem onClick={() => handleRoleChange(m.user_id, "team_member")}>Set as Team Member</DropdownMenuItem>
@@ -491,8 +474,7 @@ const OpsTeamManagement = () => {
                             <DropdownMenuContent align="end">
                               {sup.status !== "disabled" && (
                                 <>
-                                  {sup.status === "invited" && <DropdownMenuItem onClick={() => handleReinvite(sup.user_id)}>Re-send Invite</DropdownMenuItem>}
-                                  {sup.status !== "invited" && sup.user_id !== user?.id && <DropdownMenuItem onClick={() => handleReinvite(sup.user_id)}>Reset Password</DropdownMenuItem>}
+                                  {sup.user_id !== user?.id && <DropdownMenuItem onClick={copyLoginInstructions}>Copy sign-in instructions</DropdownMenuItem>}
                                   <DropdownMenuItem onClick={() => handleRoleChange(sup.user_id, "admin")}>Set as Admin</DropdownMenuItem>
                                   <DropdownMenuItem onClick={() => handleRoleChange(sup.user_id, "team_member")}>Set as Team Member</DropdownMenuItem>
                                   <DropdownMenuItem onClick={() => handleDisable(sup.user_id)} className="text-destructive">Disable Access</DropdownMenuItem>
@@ -572,56 +554,18 @@ const OpsTeamManagement = () => {
               </div>
             )}
             <Button onClick={handleInvite} className="w-full" disabled={inviting}>
-              {inviting ? <><Loader2 size={16} className="animate-spin mr-2" /> Sending invite…</> : "Send Invite"}
+              {inviting ? <><Loader2 size={16} className="animate-spin mr-2" /> Creating account…</> : "Create staff account"}
             </Button>
           </div>
         </DialogContent>
       </Dialog>
 
-      {/* Credentials modal */}
-      <Dialog open={!!credentialsModal} onOpenChange={() => setCredentialsModal(null)}>
+      <Dialog open={showInstructions} onOpenChange={setShowInstructions}>
         <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>Temporary Login Credentials</DialogTitle>
-          </DialogHeader>
-          {credentialsModal && (
-            <div className="space-y-4">
-              <p className="text-sm text-muted-foreground">
-                Share these credentials privately with <strong>{credentialsModal.name}</strong>. They can change the password later using Forgot password.
-              </p>
-              <div className="space-y-3 p-4 rounded-xl border bg-muted/30">
-                <div className="space-y-1">
-                  <label className="text-[10px] font-medium text-muted-foreground uppercase tracking-wider">Email</label>
-                  <p className="text-sm font-mono select-all">{credentialsModal.email}</p>
-                </div>
-                <div className="space-y-1">
-                  <label className="text-[10px] font-medium text-muted-foreground uppercase tracking-wider">Temporary Password</label>
-                  <p className="text-sm font-mono font-bold select-all">{credentialsModal.password}</p>
-                </div>
-                <div className="space-y-1">
-                  <label className="text-[10px] font-medium text-muted-foreground uppercase tracking-wider">Login URL</label>
-                  <p className="text-sm font-mono select-all text-primary">https://www.sankash.in/ops/login</p>
-                </div>
-              </div>
-              <div className="flex gap-2">
-                <Button
-                  variant="outline"
-                  className="flex-1"
-                  onClick={async () => {
-                    await navigator.clipboard.writeText(
-                      `SanKash Ops Login Credentials\n\nLogin URL: https://www.sankash.in/ops/login\nEmail: ${credentialsModal.email}\nPassword: ${credentialsModal.password}\n\nPlease change your password after first login using Forgot Password.`
-                    );
-                    toast.success("Credentials copied to clipboard");
-                  }}
-                >
-                  Copy All
-                </Button>
-                <Button className="flex-1" onClick={() => setCredentialsModal(null)}>
-                  Done
-                </Button>
-              </div>
-            </div>
-          )}
+          <DialogHeader><DialogTitle>Staff account created</DialogTitle></DialogHeader>
+          <p className="text-sm text-muted-foreground">Share these sign-in instructions with the new team member.</p>
+          <p className="text-sm">{getLoginInstructions()}</p>
+          <Button onClick={copyLoginInstructions}>Copy sign-in instructions</Button>
         </DialogContent>
       </Dialog>
     </OpsLayout>
