@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { useLocation } from "react-router-dom";
+import { SANKASH_PUBLIC_CONTACT } from "@/lib/constants";
 
 const SITE_URL = "https://www.sankash.in";
 const DEFAULT_OG_IMAGE = `${SITE_URL}/og-image.png`;
@@ -82,6 +83,7 @@ export const organizationSchema = {
   url: "https://www.sankash.in",
   logo: "https://www.sankash.in/apple-touch-icon.png",
   description: "Travel financial infrastructure platform offering lending, insurance, and payments for travel businesses in India.",
+  telephone: SANKASH_PUBLIC_CONTACT.telephone,
   address: {
     "@type": "PostalAddress",
     addressLocality: "Gurugram",
@@ -91,6 +93,7 @@ export const organizationSchema = {
   contactPoint: {
     "@type": "ContactPoint",
     email: "hello@sankash.in",
+    telephone: SANKASH_PUBLIC_CONTACT.telephone,
     contactType: "sales",
   },
 };

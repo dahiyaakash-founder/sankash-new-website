@@ -1,6 +1,6 @@
-# Public contact identity update
+# Public voice and WhatsApp contact update
 
-- [x] Verify obsolete public references and preserve separately designated contacts.
-- [x] Centralize authorized WhatsApp identity and add contact, footer, and agent placements.
-- [x] Run relevant tests and check build diagnostics (57 tests passed; automatic build OK).
-- [x] Inspect mobile accessibility and exact public links at 360, 390, and 1280 pixels; prepare minimal changes for commit without publishing.
+- [x] Confirm voice authorization and audit general public references while preserving protected contacts.
+- [x] Extend the shared contact identity and placements with calling and accurate structured data.
+- [x] Run production build and regression tests; inspect mobile links and external production contact.
+- [x] Prepare verified changes for commit without publishing; production still shows WhatsApp-only contact.
