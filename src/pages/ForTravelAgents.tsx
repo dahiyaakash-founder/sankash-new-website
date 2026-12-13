@@ -23,6 +23,7 @@ import {
 import ItineraryUploader from "@/components/agents/ItineraryUploader";
 import { calculateAllTenures, formatINR } from "@/lib/emi-calculator";
 import { AGENT_SIGNUP_URL, AGENT_LOGIN_URL } from "@/lib/constants";
+import WhatsAppSupportLink from "@/components/WhatsAppSupportLink";
 
 const whyReasons = [
   {
@@ -146,6 +147,7 @@ const ForTravelAgents = () => {
                   </Button>
                 </a>
               </div>
+              <WhatsAppSupportLink sourcePage="for-travel-agents" />
             </motion.div>
 
             <motion.div

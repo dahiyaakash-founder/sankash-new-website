@@ -3,13 +3,13 @@ import { useSearchParams } from "react-router-dom";
 import SiteLayout from "@/components/SiteLayout";
 import { createLeadWithDedup } from "@/lib/leads-service";
 import { trackContactFormSubmit, trackDemoRequestSubmit, trackSupportClick } from "@/lib/analytics";
-import { SANKASH_DOCS_URL } from "@/lib/constants";
+import { SANKASH_DOCS_URL, SANKASH_WHATSAPP_SUPPORT } from "@/lib/constants";
 import SEOHead, { contactPageSchema } from "@/components/SEOHead";
 import { Button } from "@/components/ui/button";
 import { motion } from "framer-motion";
 import {
   Mail,
-  Phone,
+  MessageCircle,
   MapPin,
   ArrowRight,
   FileText,
@@ -386,22 +386,32 @@ const Contact = () => {
               <div className="space-y-4">
                 {[
                   { icon: Mail, label: "Email", value: "hello@sankash.in", href: "mailto:hello@sankash.in" },
-                  { icon: Phone, label: "Phone", value: "+91 9999 000 483", href: "tel:+919999000483" },
+                  { icon: MessageCircle, label: SANKASH_WHATSAPP_SUPPORT.label, value: SANKASH_WHATSAPP_SUPPORT.number, href: SANKASH_WHATSAPP_SUPPORT.url, track: () => trackSupportClick({ source_page: "contact" }) },
                   { icon: Mail, label: "Support", value: "support@sankash.in", href: "mailto:support@sankash.in", track: () => trackSupportClick({ source_page: "contact" }) },
                   { icon: MapPin, label: "Office", value: "Gurugram, Haryana, India", href: undefined },
                 ].map((c) => (
                   <div key={c.label} className="flex items-start gap-3">
                     <div className="w-9 h-9 rounded-lg bg-accent flex items-center justify-center shrink-0">
-                      <c.icon size={16} className="text-accent-foreground" />
+                      <c.icon size={16} aria-hidden="true" className="text-accent-foreground" />
                     </div>
                     <div>
                       <p className="text-xs text-muted-foreground">{c.label}</p>
                       {c.href ? (
-                        <a href={c.href} onClick={() => (c as any).track?.()} className="text-sm font-medium hover:text-primary transition-colors">
+                        <a
+                          href={c.href}
+                          target={c.href === SANKASH_WHATSAPP_SUPPORT.url ? "_blank" : undefined}
+                          rel={c.href === SANKASH_WHATSAPP_SUPPORT.url ? "noopener noreferrer" : undefined}
+                          aria-label={c.href === SANKASH_WHATSAPP_SUPPORT.url ? `${c.label}: ${c.value} (opens in a new tab)` : undefined}
+                          onClick={() => c.track?.()}
+                          className={`text-sm font-medium hover:text-primary transition-colors ${c.href === SANKASH_WHATSAPP_SUPPORT.url ? "inline-flex min-h-11 items-center rounded-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-primary" : ""}`}
+                        >
                           {c.value}
                         </a>
                       ) : (
                         <p className="text-sm font-medium">{c.value}</p>
+                      )}
+                      {c.href === SANKASH_WHATSAPP_SUPPORT.url && (
+                        <p className="text-xs text-muted-foreground leading-relaxed">{SANKASH_WHATSAPP_SUPPORT.hours}</p>
                       )}
                     </div>
                   </div>

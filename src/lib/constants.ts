@@ -23,3 +23,11 @@ export const AGENT_LOGIN_URL = "https://app.sankash.in/agent/auth/login";
 
 /** Agent platform signup */
 export const AGENT_SIGNUP_URL = "https://app.sankash.in/agent/auth/register";
+
+/** Official public partner-support channel; not a voice-call service. */
+export const SANKASH_WHATSAPP_SUPPORT = {
+  label: "WhatsApp support",
+  number: "+91 92893 06006",
+  url: "https://wa.me/919289306006",
+  hours: "Monday–Friday, 10 AM–7 PM IST",
+} as const;

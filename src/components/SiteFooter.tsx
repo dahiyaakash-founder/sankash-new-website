@@ -1,5 +1,6 @@
 import { Link } from "react-router-dom";
 import sankashMark from "@/assets/sankash-mark.png";
+import WhatsAppSupportLink from "@/components/WhatsAppSupportLink";
 
 const footerSections = [
   {
@@ -48,6 +49,7 @@ const SiteFooter = () => {
             <p className="text-[13px] text-primary-foreground/50 leading-relaxed">
               Lending. Insurance. Payments.<br />Built for travel growth.
             </p>
+            <WhatsAppSupportLink sourcePage="footer" onDark />
           </div>
 
           {footerSections.map((section) => (
