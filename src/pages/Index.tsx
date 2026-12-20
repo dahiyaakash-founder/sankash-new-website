@@ -6,14 +6,7 @@ import AgentToolkit from "@/components/home/AgentToolkit";
 import AgentValueProp from "@/components/home/AgentValueProp";
 import SecondaryPaths from "@/components/home/SecondaryPaths";
 import HomepageCTA from "@/components/home/HomepageCTA";
-import AssistantEntryPoint from "@/components/AssistantEntryPoint";
 import StickyMobileCTA from "@/components/home/StickyMobileCTA";
-
-const homepagePrompts = [
-  { label: "Upload a holiday quote", link: "/for-travel-agents" },
-  { label: "Open EMI calculator", link: "/emi-calculator" },
-  { label: "Get integration help", link: "/developers" },
-];
 
 const Index = () => {
   return (
@@ -28,7 +21,6 @@ const Index = () => {
       <AgentToolkit />
       <AgentValueProp />
       <SecondaryPaths />
-      <HomepageCTA />
       <HomepageCTA />
       <StickyMobileCTA />
     </SiteLayout>

@@ -1,3 +1,5 @@
+import { QuickAnswers, TripPass, type ReviewAnswers } from "@/components/journey/QuoteExperience";
+import { HoldReset } from "@/components/journey/Controls";
 /**
  * Advisory-style traveler analysis results — presents extraction as a
  * smart second opinion on a holiday quote, with a light customer-conversion layer.
@@ -23,6 +25,9 @@ import type {
 } from "@/lib/itinerary-analysis-service";
 
 interface Props {
+  answers?: ReviewAnswers;
+  onAnswers?: (v:ReviewAnswers)=>void;
+  captured?: boolean;
   analysis: ItineraryAnalysis | null;
   files: File[];
   onUnlock: () => void;
@@ -568,6 +573,7 @@ function ManualReviewFallback({
 }
 
 function PartialReadableRecovery({
+  analysis, answers, onAnswers, captured,
   files,
   signals,
   questions,
@@ -579,6 +585,10 @@ function PartialReadableRecovery({
   isReanalyzing,
   submitAdditional,
 }: {
+  analysis: ItineraryAnalysis;
+  answers: ReviewAnswers;
+  onAnswers?: (v:ReviewAnswers)=>void;
+  captured?: boolean;
   files: File[];
   signals: string[];
   questions: TravelerQuestion[];
@@ -604,9 +614,7 @@ function PartialReadableRecovery({
             Partial read
           </Pill>
         </div>
-        <button onClick={onReset} className="text-[11px] text-muted-foreground hover:text-foreground transition-colors underline-offset-2 hover:underline">
-          Start over
-        </button>
+        <HoldReset onReset={onReset}>Start over</HoldReset>
       </div>
 
       <div className="bg-muted rounded-lg px-3 py-2 flex items-center gap-2">
@@ -624,7 +632,7 @@ function PartialReadableRecovery({
           <div className="space-y-1">
             <p className="text-sm font-semibold text-foreground">Here’s what we already understood</p>
             <p className="text-xs text-muted-foreground leading-relaxed">
-              We picked up enough trip context to sharpen this review. One more useful detail can help us make the next read much smarter.
+              Check the details below and answer what you can. Your advisor will receive them when you continue.
             </p>
           </div>
         </div>
@@ -638,6 +646,8 @@ function PartialReadableRecovery({
         </div>
       </div>
 
+      <TripPass a={analysis} files={files} partial/>
+
       <motion.div initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.12 }}
         className="border rounded-xl p-3.5 space-y-2">
         <SectionHeader
@@ -645,17 +655,7 @@ function PartialReadableRecovery({
           title={questions.length > 1 ? "Two quick things to sharpen this" : "One quick thing to sharpen this"}
         />
         <div className="space-y-1.5">
-          {questions.map((question, index) => (
-            <div key={question.code ?? index} className="flex items-start gap-2 py-0.5">
-              <ChevronRight size={11} className="text-primary shrink-0 mt-0.5" />
-              <div>
-                <p className="text-[11px] text-foreground leading-relaxed">{question.question}</p>
-                {question.why && (
-                  <p className="text-[10px] text-muted-foreground mt-0.5 leading-relaxed">{question.why}</p>
-                )}
-              </div>
-            </div>
-          ))}
+          <QuickAnswers questions={questions} values={answers} change={onAnswers} submit={onUnlock} locked={captured}/>
         </div>
       </motion.div>
 
@@ -693,23 +693,21 @@ function PartialReadableRecovery({
           ref={addFileRef}
           type="file"
           className="hidden"
-          accept=".pdf,.png,.jpg,.jpeg,.webp"
+          accept=".pdf,.png,.jpg,.jpeg,.doc,.docx"
           multiple
           onChange={(event) => {
             const selected = Array.from(event.target.files ?? []);
-            if (selected.length > 0) setAdditionalFiles((prev) => [...prev, ...selected].slice(0, 5));
+            if (selected.length > 0) setAdditionalFiles((prev) => [...prev, ...selected]);
             if (addFileRef.current) addFileRef.current.value = "";
           }}
         />
       </div>
 
-      <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-1">
-        <Button size="sm" className="gap-1.5" onClick={onUnlock}>
+      <div className="sticky bottom-2 z-10 flex flex-wrap items-center justify-center gap-1 rounded-2xl bg-card/95 border p-1.5 shadow-card">
+        {!captured && <Button size="sm" className="gap-1.5 whitespace-normal h-auto min-h-10" onClick={onUnlock}>
           <Phone size={13} /> Skip this and continue with our team
-        </Button>
-        <Button variant="outline" size="sm" onClick={onReset}>
-          Try with different details
-        </Button>
+        </Button>}
+        <HoldReset onReset={onReset}>Try with different details</HoldReset>
       </div>
     </motion.div>
   );
@@ -860,11 +858,11 @@ function MissingInputs({ inputs, addFileRef, additionalFiles, setAdditionalFiles
           ref={addFileRef}
           type="file"
           className="hidden"
-          accept=".pdf,.png,.jpg,.jpeg,.webp"
+          accept=".pdf,.png,.jpg,.jpeg,.doc,.docx"
           multiple
           onChange={(event) => {
             const selected = Array.from(event.target.files ?? []);
-            if (selected.length > 0) setAdditionalFiles((prev) => [...prev, ...selected].slice(0, 5));
+            if (selected.length > 0) setAdditionalFiles((prev) => [...prev, ...selected]);
             if (addFileRef.current) addFileRef.current.value = "";
           }}
         />
@@ -932,6 +930,7 @@ function CompletenessBar({ score }: { score: number }) {
 
 export default function TravelerAnalysisResults({
   analysis: a,
+  answers = {}, onAnswers, captured,
   files,
   onUnlock,
   onAddMore,
@@ -951,7 +950,7 @@ export default function TravelerAnalysisResults({
 
   const handleAddFiles = (event: React.ChangeEvent<HTMLInputElement>) => {
     const selected = Array.from(event.target.files ?? []);
-    if (selected.length > 0) setAdditionalFiles((prev) => [...prev, ...selected].slice(0, 5));
+    if (selected.length > 0) setAdditionalFiles((prev) => [...prev, ...selected]);
     if (addFileRef.current) addFileRef.current.value = "";
   };
 
@@ -990,7 +989,7 @@ export default function TravelerAnalysisResults({
 
   if (recoveryState.mode === "partial") {
     return (
-      <PartialReadableRecovery
+      <PartialReadableRecovery analysis={a} answers={answers} onAnswers={onAnswers} captured={captured}
         files={files}
         signals={recoveryState.signals}
         questions={recoveryState.questions}
@@ -1021,9 +1020,7 @@ export default function TravelerAnalysisResults({
             {score >= 70 ? "Reviewed" : "Partial"}
           </Pill>
         </div>
-        <button onClick={onReset} className="text-[11px] text-muted-foreground hover:text-foreground transition-colors underline-offset-2 hover:underline">
-          Start over
-        </button>
+        <HoldReset onReset={onReset}>Start over</HoldReset>
       </div>
 
       <div className="bg-muted rounded-lg px-3 py-2 flex items-center gap-2">
@@ -1034,7 +1031,8 @@ export default function TravelerAnalysisResults({
       </div>
 
       <HeroSummary customerConversion={customerConversion} />
-      <TripSnapshot a={a} />
+      <TripPass a={a} files={files}/>
+      <details><summary className="cursor-pointer text-sm font-semibold py-2">View extracted trip details</summary><TripSnapshot a={a}/></details>
       {a.advisory_summary && <OurRead summary={a.advisory_summary} />}
       <KeyInsights insights={insights} />
 

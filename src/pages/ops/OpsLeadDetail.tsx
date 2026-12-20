@@ -1,3 +1,4 @@
+import "@/components/journey/controls.css";
 import { useEffect, useState, useCallback } from "react";
 import { useParams, Link } from "react-router-dom";
 import OpsLayout from "@/components/ops/OpsLayout";
@@ -246,6 +247,11 @@ const OpsLeadDetail = () => {
     ? lead.metadata_json as Record<string, any>
     : null;
 
+  const answers = meta?.traveler_intent_session?.review_answers;
+  const reviewFields = [
+    ["travel_month","When"], ["traveller_mix","Travellers"], ["flights_booked","Flights"],
+    ["budget_vs_resort","Budget or resort"], ["priority_focus","Priority"], ["destination_fixed","Destination"],
+  ].filter(([key])=>typeof answers?.[key]==="string" && answers[key].length<=64);
   const sourceType = lead.lead_source_type;
 
   return (
@@ -428,6 +434,12 @@ const OpsLeadDetail = () => {
             )}
 
             {/* D. Message / source-specific details */}
+            {reviewFields.length > 0 && (
+              <div className="rounded-lg bg-accent/40 p-3 space-y-1">
+                <h3 className="font-medium text-sm">Traveller’s review answers</h3>
+                {reviewFields.map(([key,label])=><p key={key} className="text-xs break-words">{label} · {answers[key]}</p>)}
+              </div>
+            )}
             {lead.message && (
               <div className="border rounded-xl bg-card p-5 space-y-2">
                 <h2 className="text-sm font-heading font-semibold">Message</h2>
@@ -483,7 +495,7 @@ const OpsLeadDetail = () => {
                   <div className="space-y-3">
                     <div className="flex gap-2">
                       <Textarea value={newNote} onChange={(e) => setNewNote(e.target.value)} placeholder="Add an internal note…" rows={2} className="text-sm flex-1 min-h-[60px]" />
-                      <Button size="sm" onClick={handleAddNote} disabled={addingNote || !newNote.trim()} className="self-end gap-1">
+                      <Button size="sm" onClick={handleAddNote} disabled={addingNote || !newNote.trim()} className={addingNote ? "self-end gap-1 sk-busy" : "self-end gap-1 sk-press"}>
                         {addingNote ? <Loader2 size={13} className="animate-spin" /> : <Send size={13} />}
                       </Button>
                     </div>
@@ -611,7 +623,7 @@ const OpsLeadDetail = () => {
                 <label className="text-xs text-muted-foreground">Quick summary</label>
                 <Textarea value={notes} onChange={(e) => setNotes(e.target.value)} rows={3} className="text-sm" placeholder="Quick summary…" />
               </div>
-              <Button onClick={handleSave} className="w-full" disabled={saving}>
+              <Button onClick={handleSave} className={saving ? "w-full sk-busy" : "w-full sk-press"} disabled={saving}>
                 {saving ? <Loader2 size={14} className="animate-spin mr-2" /> : null}
                 Save changes
               </Button>

@@ -263,6 +263,25 @@ describe("traveler quote review fallback", () => {
     });
   });
 
+  it("only attaches optional trip answers when the traveller sends their details",async()=>{
+    triggerItineraryAnalysisMock.mockResolvedValue(makeAnalysis({
+      duration_nights:4,duration_days:5,inclusions_text:"Male airport transfers, resort stay",parsing_confidence:"low",
+    }));
+    const {container}=render(<TravelerQuoteUploader/>);
+    const file=new File(["%PDF-1.4"], "maldives-itinerary.pdf",{type:"application/pdf"});
+    fireEvent.change(container.querySelector('input[type="file"]')!,{target:{files:[file]}});
+    fireEvent.click(screen.getByText(/review my trip/i));
+    fireEvent.click(await screen.findByText("Flexible"));
+    fireEvent.click(screen.getByText(/Continue with my answers/));
+    expect(captureTravelerContactMock).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByPlaceholderText("Full name"),{target:{value:"Test Traveller"}});
+    fireEvent.change(screen.getByPlaceholderText("10-digit mobile"),{target:{value:"9876543210"}});
+    fireEvent.submit(screen.getByPlaceholderText("Full name").closest("form")!);
+    await waitFor(()=>expect(captureTravelerContactMock).toHaveBeenCalledWith(expect.objectContaining({
+      intent_snapshot:expect.objectContaining({review_answers:{travel_month:"Flexible"}}),
+    })));
+  });
+
   it("requires mobile capture before re-analyzing extra files after the first useful readback", async () => {
     triggerItineraryAnalysisMock.mockResolvedValue(
       makeAnalysis({
@@ -307,5 +326,12 @@ describe("traveler quote review fallback", () => {
     expect(await screen.findByText("Refine this trip with our team")).toBeInTheDocument();
     expect(triggerItineraryAnalysisMock).toHaveBeenCalledTimes(1);
     expect(uploadLeadAttachmentMock).toHaveBeenCalledTimes(1);
+    fireEvent.change(screen.getByPlaceholderText("Full name"), {target:{value:"Test Traveller"}});
+    fireEvent.change(screen.getByPlaceholderText("10-digit mobile"), {target:{value:"9876543210"}});
+    fireEvent.submit(screen.getByPlaceholderText("Full name").closest("form")!);
+    await waitFor(()=>expect(triggerItineraryAnalysisMock).toHaveBeenCalledTimes(2));
+    expect(captureTravelerContactMock).toHaveBeenCalledTimes(1);
+    expect(triggerItineraryAnalysisMock.mock.calls[1][0].files.map((item:{file_name:string})=>item.file_name))
+      .toEqual(["maldives-itinerary.pdf","travel-dates.png"]);
   });
 });

@@ -1,3 +1,5 @@
+import { Glide, Squash, JourneyProgress } from "@/components/journey/Controls";
+import { readPicks, TripDiscovery, DestinationPicker, Suitcase } from "@/components/journey/Planner";
 import { useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
@@ -196,6 +198,25 @@ function VersionCard({
   );
 }
 
+function TripComparison({synthesis}: {synthesis: ReturnType<typeof buildTripEngine>["synthesis"]}) {
+  const options = [
+    {name:"Closest fit", version:synthesis.realistic_version, reason:"Closest to what you described."},
+    {name:"Upgrade", version:synthesis.upgraded_version, reason:"Better hotel and key experiences."},
+    {name:"Rebalance", version:synthesis.rebalance_version, reason:"More value where it matters most."},
+  ].filter(option=>option.version);
+  const [selected, choose] = useState("Closest fit");
+  const active = options.find(option=>option.name===selected) ?? options[0];
+  if(!active?.version) return null;
+  return <div className="space-y-3">
+    <p className="text-xs font-semibold">Compare trip ideas · indicative only</p>
+    {options.length>1 && <Glide label="Trip comparison" current={active.name} select={v=>choose(v)}
+      options={options.map(({name})=>[name,name] as const)}/>}
+    <div className="sk-reveal" key={active.name}>
+      <VersionCard version={active.version} whyFits={active.reason} isRecommended={active.name==="Closest fit"}/>
+    </div>
+  </div>;
+}
+
 function buildSaveNote(engine: ReturnType<typeof buildTripEngine>, isDuplicate: boolean) {
   const prefix = isDuplicate
     ? "We found an earlier trip shape from you and updated it."
@@ -219,8 +240,12 @@ export default function TravelerBuildTripFlow({
   onGoToQuoteReview: () => void;
   onGoToEmi: () => void;
 }) {
-  const [step, setStep] = useState(1);
-  const [brief, setBrief] = useState<BuildTripBrief>(BUILD_TRIP_DEFAULTS);
+  const [shared, setShared] = useState(() => readPicks(typeof window === "undefined" ? "" : window.location.hash));
+  const [step, setStep] = useState(shared ? 2 : 1);
+  const [brief, setBrief] = useState<BuildTripBrief>(() => shared ? {
+    ...BUILD_TRIP_DEFAULTS, start_mode: "destination_discovery", entry_mode: "no",
+    shortlisted_destinations: shared.reply,
+  } : BUILD_TRIP_DEFAULTS);
   const [preferences, setPreferences] = useState<TravelerPreferences>({});
   const [inspirationFiles, setInspirationFiles] = useState<File[]>([]);
   const [saving, setSaving] = useState(false);
@@ -274,6 +299,7 @@ export default function TravelerBuildTripFlow({
     setRefining(false);
     setRefinementAnswers({});
     setStep(1);
+    setShared(null);
     setBrief(BUILD_TRIP_DEFAULTS);
     setPreferences({});
     setInspirationFiles([]);
@@ -641,12 +667,10 @@ export default function TravelerBuildTripFlow({
         )}
       </div>
 
-      {/* Progress */}
-      <div className="flex gap-2">
-        {[1, 2, 3, 4].map((item) => (
-          <div key={item} className={`h-1 flex-1 rounded-full transition-colors ${item <= step ? "bg-primary" : "bg-muted"}`} />
-        ))}
-      </div>
+      <Suitcase step={step} items={[
+        brief.destination_in_mind, ...brief.shortlisted_destinations, brief.holiday_style,
+        brief.traveler_mix, brief.tentative_month_or_dates, ...brief.priorities,
+      ]}/>
 
       {/* STEP 1: Start mode */}
       {step === 1 && (
@@ -660,6 +684,9 @@ export default function TravelerBuildTripFlow({
                   type="button"
                   onClick={() => setBrief((prev) => ({
                     ...prev,
+                    ...(prev.start_mode !== option.value ? {
+                      destination_in_mind: "", shortlisted_destinations: [], holiday_style: "",
+                    } : {}),
                     start_mode: option.value,
                     entry_mode: mapStartModeToLegacyEntryMode(option.value),
                   }))}
@@ -689,15 +716,8 @@ export default function TravelerBuildTripFlow({
         <div className="space-y-4">
           {brief.start_mode === "known_destination" && (
             <>
-              <div className="space-y-1.5">
-                <label className="text-xs font-medium text-foreground">Where are you going?</label>
-                <Input
-                  placeholder="e.g. Bali, Vietnam, Kashmir"
-                  value={brief.destination_in_mind}
-                  onChange={(event) => setBrief((prev) => ({ ...prev, destination_in_mind: event.target.value }))}
-                  className="text-sm"
-                />
-              </div>
+              <DestinationPicker value={brief.destination_in_mind}
+                change={value=>setBrief(prev=>({...prev,destination_in_mind:value}))}/>
               <div className="space-y-2">
                 <p className="text-xs font-medium text-foreground">Who is travelling?</p>
                 <div className="flex flex-wrap gap-2">
@@ -720,6 +740,9 @@ export default function TravelerBuildTripFlow({
 
           {brief.start_mode === "destination_discovery" && (
             <>
+              <TripDiscovery picks={brief.shortlisted_destinations}
+                other={shared?.original ?? []}
+                change={picks=>setBrief(prev=>({...prev,shortlisted_destinations:picks}))}/>
               <div className="space-y-2">
                 <p className="text-xs font-medium text-foreground">What kind of holiday are you leaning toward?</p>
                 <div className="flex flex-wrap gap-2">
@@ -851,6 +874,14 @@ export default function TravelerBuildTripFlow({
             </div>
           </div>
 
+          <div className="grid gap-1">
+            <p className="text-xs font-medium">Your preferences</p>
+            {["better_hotel","easy_payment"].map(key=>
+              <Squash key={key} label={key==="better_hotel"?"Prioritise a better stay":"Explore easier payments"}
+                active={brief.priorities.includes(key)}
+                change={()=>togglePriority(key)}/>)}
+            {brief.priorities.length>=3 && <p className="text-xs">Up to 3 priorities. You can change these on the next step.</p>}
+          </div>
           {/* Grouped: timing + logistics */}
           <div className="space-y-3">
             <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Timing & logistics</p>
@@ -1060,27 +1091,14 @@ export default function TravelerBuildTripFlow({
             )}
           </div>
 
-          {/* Version cards inline */}
-          {engine.render_contract.show_versions && (
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {engine.synthesis.realistic_version && (
-                <VersionCard version={engine.synthesis.realistic_version} isRecommended whyFits="Closest to what you described." />
-              )}
-              {engine.synthesis.upgraded_version && (
-                <VersionCard version={engine.synthesis.upgraded_version} whyFits="Better hotel and key experiences." />
-              )}
-              {engine.synthesis.rebalance_version && (
-                <VersionCard version={engine.synthesis.rebalance_version} whyFits="More value where it matters most." />
-              )}
-            </div>
-          )}
+          {engine.render_contract.show_versions && <TripComparison synthesis={engine.synthesis}/>}
 
-          {/* Actions */}
+          {saving && <JourneyProgress label="Saving your trip direction…"/>}
           <div className="flex gap-2 flex-wrap">
-            <Button variant="outline" onClick={() => setStep(3)}>Back</Button>
-            <Button className="gap-2" disabled={!canSubmit} onClick={handleSubmit}>
+            <Button variant="outline" disabled={saving} onClick={() => setStep(3)}>Back</Button>
+            <Button className={saving ? "sk-busy gap-2" : "sk-press gap-2"} disabled={!canSubmit} onClick={handleSubmit}>
               {saving ? <Loader2 size={15} className="animate-spin" /> : <Sparkles size={15} />}
-              Shape this trip
+              {saving ? "Saving…" : "Shape this trip"}
             </Button>
           </div>
         </div>
