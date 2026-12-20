@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import React from "react";
 
 const {
+  captureTripContact,
   saveAgentQuoteReviewLead,
   createLeadWithDedup,
   uploadLeadAttachment,
@@ -11,6 +12,7 @@ const {
   toastSuccess,
   toastError,
 } = vi.hoisted(() => ({
+  captureTripContact: vi.fn(),
   saveAgentQuoteReviewLead: vi.fn(),
   createLeadWithDedup: vi.fn(),
   uploadLeadAttachment: vi.fn(),
@@ -36,7 +38,12 @@ vi.mock("@/lib/insurance-rules", () => ({
   })),
 }));
 
+vi.mock("@/lib/traveler-contact-service", () => ({
+  captureTravelerContact: captureTripContact,
+}));
+
 vi.mock("@/lib/analytics", () => ({
+  trackEvent: vi.fn(),
   trackAgentQuoteUpload: vi.fn(),
   trackQuoteAnalysisRequested: vi.fn(),
   trackItineraryUploadSuccess: vi.fn(),
@@ -92,6 +99,7 @@ import BuildMyTrip from "@/components/travelers/BuildMyTrip";
 describe("agent itinerary upload and build-my-trip submission", () => {
   beforeEach(() => {
     vi.useRealTimers();
+    captureTripContact.mockReset();
     saveAgentQuoteReviewLead.mockReset();
     createLeadWithDedup.mockReset();
     uploadLeadAttachment.mockReset();
@@ -179,5 +187,25 @@ describe("agent itinerary upload and build-my-trip submission", () => {
 
     expect(await screen.findByText("Trip direction saved")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /Talk to us/i })).toHaveAttribute("href", "/contact");
-  });
+    fireEvent.click(screen.getByText("Ask for a price check"));
+    fireEvent.click(screen.getByText("Skip"));
+    expect(captureTripContact).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText("Ask for a price check"));
+    fireEvent.change(screen.getByLabelText("Your name"), {target:{value:"Test traveller"}});
+    fireEvent.change(screen.getByLabelText("Mobile number"), {target:{value:"1234"}});
+    fireEvent.click(screen.getByText("Request a call"));
+    expect(captureTripContact).not.toHaveBeenCalled();
+    captureTripContact.mockRejectedValueOnce(new Error("Failed")).mockResolvedValueOnce({ success:true });
+    fireEvent.change(screen.getByLabelText("Mobile number"), {target:{value:"+91 98765 43210"}});
+    fireEvent.click(screen.getByText("Request a call"));
+    expect(await screen.findByText(/couldn’t confirm the callback/)).toBeInTheDocument();
+    expect(screen.queryByText(/Callback requested/)).toBeNull();
+    fireEvent.click(screen.getByText("Request a call"));
+    expect(await screen.findByText(/Callback requested/)).toBeInTheDocument();
+    expect(captureTripContact).toHaveBeenLastCalledWith(expect.objectContaining({
+      lead_id:"lead-build-trip", mobile_number:"9876543210",
+      intent_snapshot:expect.objectContaining({requested_action:"trip_pricing_callback"}),
+    }));
+    expect(createLeadWithDedup).toHaveBeenCalledTimes(1);
+  }, 10000);
 });

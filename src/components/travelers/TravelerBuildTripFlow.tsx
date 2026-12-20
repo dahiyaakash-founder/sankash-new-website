@@ -1,3 +1,4 @@
+import TripPricingRequest from "@/components/journey/TripPricingRequest";
 import { Glide, Squash, JourneyProgress } from "@/components/journey/Controls";
 import { readPicks, TripDiscovery, DestinationPicker, Suitcase } from "@/components/journey/Planner";
 import { useMemo, useRef, useState } from "react";
@@ -14,7 +15,6 @@ import {
   Sparkles,
   Wallet,
   MapPin,
-  Link2,
   ImagePlus,
   Lightbulb,
   PlaneTakeoff,
@@ -22,8 +22,6 @@ import {
   MessageCircle,
   Star,
   TrendingUp,
-  Shield,
-  Zap,
 } from "lucide-react";
 import { toast } from "sonner";
 import { createLeadWithDedup } from "@/lib/leads-service";
@@ -250,6 +248,8 @@ export default function TravelerBuildTripFlow({
   const [inspirationFiles, setInspirationFiles] = useState<File[]>([]);
   const [saving, setSaving] = useState(false);
   const [submitted, setSubmitted] = useState(false);
+  const [freshLeadId, setFreshLeadId] = useState<string | null>(null);
+  const [callbackStatus, setCallbackStatus] = useState<"idle" | "saving" | "saved">("idle");
   const [savedEngine, setSavedEngine] = useState<ReturnType<typeof buildTripEngine> | null>(null);
   const [saveNote, setSaveNote] = useState<string | null>(null);
   const [refining, setRefining] = useState(false);
@@ -293,6 +293,8 @@ export default function TravelerBuildTripFlow({
   };
 
   const resetFlow = () => {
+    setFreshLeadId(null);
+    setCallbackStatus("idle");
     setSubmitted(false);
     setSavedEngine(null);
     setSaveNote(null);
@@ -395,6 +397,8 @@ export default function TravelerBuildTripFlow({
 
       void refreshLeadTripIntelligence(lead.id, "build_trip_created").catch(() => {});
 
+      setFreshLeadId(!isDuplicate && !lead.mobile_number && !lead.email ? lead.id : null);
+      setCallbackStatus("idle");
       setSavedEngine(engine);
       setSubmitted(true);
       setSaveNote(buildSaveNote(engine, isDuplicate));
@@ -471,6 +475,11 @@ export default function TravelerBuildTripFlow({
             {saveNote && <p className="text-xs text-muted-foreground mt-2 italic">{saveNote}</p>}
           </div>
         </div>
+
+        {freshLeadId && (
+          <TripPricingRequest key={freshLeadId} leadId={freshLeadId} fileCount={inspirationFiles.length}
+            status={callbackStatus} onStatus={setCallbackStatus} />
+        )}
 
         {/* Trip Direction + Bookable Read */}
         <div className="grid gap-3">
@@ -600,29 +609,9 @@ export default function TravelerBuildTripFlow({
           )}
         </div>
 
-        {/* Future-ready: booking readiness placeholder */}
-        <div className="rounded-xl border border-dashed border-primary/20 p-4 space-y-2">
-          <p className="text-xs font-semibold text-primary uppercase tracking-wider">Ready when you are</p>
-          <div className="grid grid-cols-3 gap-2 text-center">
-            <div className="space-y-1">
-              <PlaneTakeoff size={16} className="mx-auto text-muted-foreground" />
-              <p className="text-[10px] text-muted-foreground">Flights from —</p>
-            </div>
-            <div className="space-y-1">
-              <Shield size={16} className="mx-auto text-muted-foreground" />
-              <p className="text-[10px] text-muted-foreground">Hotels from —</p>
-            </div>
-            <div className="space-y-1">
-              <Zap size={16} className="mx-auto text-muted-foreground" />
-              <p className="text-[10px] text-muted-foreground">EMI from —</p>
-            </div>
-          </div>
-          <p className="text-[10px] text-muted-foreground text-center">Live pricing will appear here once supplier matching is active.</p>
-        </div>
-
         {/* Actions */}
         <div className="flex flex-col sm:flex-row gap-2">
-          <Button className="gap-2" onClick={handleTighten}>
+          <Button className="gap-2" onClick={handleTighten} disabled={callbackStatus === "saving"}>
             <Sparkles size={15} /> Tighten this trip direction
           </Button>
           <Button
@@ -640,7 +629,7 @@ export default function TravelerBuildTripFlow({
               <MessageCircle size={15} /> Talk to us
             </Link>
           </Button>
-          <Button variant="ghost" className="gap-2 text-muted-foreground" onClick={resetFlow}>
+          <Button variant="ghost" className="gap-2 text-muted-foreground" onClick={resetFlow} disabled={callbackStatus === "saving"}>
             <RotateCcw size={15} /> Build another trip
           </Button>
         </div>
