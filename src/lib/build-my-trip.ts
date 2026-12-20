@@ -36,6 +36,10 @@ export interface BuildTripBrief {
   inspiration_dump_text: string;
 }
 
+export function hasDiscoveryChoice(brief: BuildTripBrief) {
+  return Boolean(brief.holiday_style.trim() || brief.shortlisted_destinations.some(place => place.trim()));
+}
+
 export interface BuildTripDestinationSignal {
   destination: string;
   confidence: BuildTripConfidence;
@@ -1604,7 +1608,7 @@ function buildRenderContract(params: {
 
   const hasAnyInput = Boolean(
     brief.destination_in_mind.trim()
-      || brief.holiday_style
+      || hasDiscoveryChoice(brief)
       || brief.inspiration_dump_text.trim()
       || inspirationInputs.length > 0,
   );

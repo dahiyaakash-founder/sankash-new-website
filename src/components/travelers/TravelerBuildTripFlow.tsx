@@ -36,6 +36,7 @@ import {
   BUILD_TRIP_DEFAULTS,
   buildInspirationInputsFromText,
   buildTripEngine,
+  hasDiscoveryChoice,
   type BuildTripBrief,
   type BuildTripConfidence,
   type BuildTripStartMode,
@@ -276,7 +277,7 @@ export default function TravelerBuildTripFlow({
   const canContinueStep2 = brief.start_mode === "known_destination"
     ? Boolean(brief.destination_in_mind.trim())
     : brief.start_mode === "destination_discovery"
-      ? Boolean(brief.holiday_style || brief.shortlisted_destinations.length > 0)
+      ? hasDiscoveryChoice(brief)
       : Boolean(brief.inspiration_dump_text.trim() || inspirationFiles.length > 0);
   const canContinueStep3 = canContinueStep2;
   const canSubmit = !saving && engine.render_contract.allow_save;
@@ -734,6 +735,7 @@ export default function TravelerBuildTripFlow({
                 change={picks=>setBrief(prev=>({...prev,shortlisted_destinations:picks}))}/>
               <div className="space-y-2">
                 <p className="text-xs font-medium text-foreground">What kind of holiday are you leaning toward?</p>
+                <p className="text-xs text-muted-foreground">Pick a place above or a holiday style below. Either is enough.</p>
                 <div className="flex flex-wrap gap-2">
                   {HOLIDAY_STYLES.map((option) => (
                     <button
@@ -1083,12 +1085,21 @@ export default function TravelerBuildTripFlow({
           {engine.render_contract.show_versions && <TripComparison synthesis={engine.synthesis}/>}
 
           {saving && <JourneyProgress label="Saving your trip direction…"/>}
+          {!engine.render_contract.allow_save && (
+            <p role="status" className="text-sm text-muted-foreground">
+              Add a destination, holiday style or travel idea to continue.
+            </p>
+          )}
           <div className="flex gap-2 flex-wrap">
             <Button variant="outline" disabled={saving} onClick={() => setStep(3)}>Back</Button>
-            <Button className={saving ? "sk-busy gap-2" : "sk-press gap-2"} disabled={!canSubmit} onClick={handleSubmit}>
-              {saving ? <Loader2 size={15} className="animate-spin" /> : <Sparkles size={15} />}
-              {saving ? "Saving…" : "Shape this trip"}
-            </Button>
+            {engine.render_contract.allow_save ? (
+              <Button className={saving ? "sk-busy gap-2" : "sk-press gap-2"} disabled={!canSubmit} onClick={handleSubmit}>
+                {saving ? <Loader2 size={15} className="animate-spin" /> : <Sparkles size={15} />}
+                {saving ? "Saving…" : "Shape this trip"}
+              </Button>
+            ) : (
+              <Button type="button" onClick={() => setStep(2)}>Edit trip details</Button>
+            )}
           </div>
         </div>
       )}

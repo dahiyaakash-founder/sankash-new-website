@@ -149,6 +149,40 @@ describe("agent itinerary upload and build-my-trip submission", () => {
     expect(await screen.findByText("Review request saved")).toBeInTheDocument();
   }, 10000);
 
+  it("shapes a Maldives shortlist without forcing a second holiday style choice", async () => {
+    createLeadWithDedup.mockResolvedValue({ lead: { id: "trip-shortlist" }, isDuplicate: false });
+    refreshLeadTripIntelligence.mockResolvedValue(undefined);
+    render(<MemoryRouter><BuildMyTrip /></MemoryRouter>);
+
+    fireEvent.click(screen.getByText("Help me choose"));
+    fireEvent.click(screen.getByText("Next"));
+    expect(screen.getByText("Next")).toBeDisabled();
+    fireEvent.click(screen.getByLabelText("Maldives"));
+    fireEvent.click(screen.getByRole("button", { name: /^couple$/i }));
+    fireEvent.click(screen.getByText("Next"));
+    fireEvent.change(screen.getByPlaceholderText(/When\? e.g./), { target: { value: "Next 1–2 months" } });
+    fireEvent.click(screen.getByRole("button", { name: /^See /i }));
+    fireEvent.click(screen.getByRole("button", { name: /^relaxation$/i }));
+    fireEvent.change(screen.getByPlaceholderText(/sunset hotel/), { target: { value: "Vjk" } });
+
+    const shape = screen.getByText("Shape this trip");
+    expect(shape).toBeEnabled();
+    fireEvent.click(shape);
+    expect(await screen.findByText("Trip direction saved")).toBeInTheDocument();
+    expect(createLeadWithDedup).toHaveBeenCalledTimes(1);
+    expect(createLeadWithDedup.mock.calls[0][0]).toMatchObject({
+      destination_type: "Maldives",
+      metadata_json: {
+        build_trip_brief: {
+          shortlisted_destinations: ["Maldives"], holiday_style: "", traveler_mix: "couple",
+          tentative_month_or_dates: "Next 1–2 months", priorities: ["relaxation"], notes: "Vjk",
+        },
+      },
+    });
+    expect(screen.getByText("Ask for a price check")).toBeInTheDocument();
+    expect(captureTripContact).not.toHaveBeenCalled();
+  }, 10000);
+
   it("stores build-my-trip leads under itinerary_upload and gives the submitted state a live talk-to-us path", async () => {
     createLeadWithDedup.mockResolvedValue({
       lead: { id: "lead-build-trip" },
