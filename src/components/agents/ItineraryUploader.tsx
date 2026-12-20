@@ -36,7 +36,7 @@ import {
   sampleAcceptedFiles,
   type ValidationErrorType,
 } from "@/lib/upload-validation";
-import { getAgentInsuranceInsight, type InsuranceInsight } from "@/lib/insurance-rules";
+import { JourneyProgress } from "@/components/journey/Controls";
 import {
   trackAgentQuoteUpload,
   trackQuoteAnalysisRequested,
@@ -46,52 +46,48 @@ import {
 } from "@/lib/analytics";
 import { saveAgentQuoteReviewLead, type AgentQuoteReviewConfidence } from "@/lib/agent-quote-review-service";
 
-type Stage = "upload" | "validating" | "analyzing" | "results-medium" | "results-high" | "error";
+type Stage = "upload" | "validating" | "results-medium" | "results-high" | "error";
 
 /** Agent-specific insight cards — sales-led, commercial, never quote-weakening */
-function buildAgentInsights(insurance: InsuranceInsight) {
+function buildAgentInsights() {
   return [
     {
       icon: CreditCard,
-      label: "No Cost EMI can be offered on this itinerary",
-      detail: "6-month No Cost EMI can increase conversion and ticket size",
+      label: "Compare instalment options",
+      detail: "Check available terms and fees for the traveller",
     },
     {
       icon: Shield,
-      label: insurance.headline,
-      detail: insurance.detail,
+      label: "Check protection requirements",
+      detail: "Review destination rules, policy terms and exclusions",
     },
     {
       icon: Wallet,
-      label: "1.5% payment gateway charges can be waived on this itinerary",
-      detail: "Collect digitally with direct settlement to the agent",
+      label: "Compare payment methods",
+      detail: "Confirm fees and settlement timing",
     },
     {
       icon: ClipboardCheck,
-      label: "This itinerary is ready for commercial activation",
+      label: "Request a commercial review",
       detail: "Login to unlock EMI fit, protection fit, and payment activation",
     },
   ];
 }
 
 const mediumConfidenceBullets = [
-  "Travel quote or itinerary detected",
-  "No Cost EMI and protection options available",
+  "File selected for review",
+  "Check EMI and protection options",
   "Login to unlock full commercial review",
 ];
 
 const gatedInsights = [
-  { label: "No Cost EMI options & tenure breakdown", detail: "3 lender options · 6-month No Cost EMI" },
+  { label: "No Cost EMI options & tenure breakdown", detail: "Check lender eligibility and terms" },
   { label: "Protection products with revenue share", detail: "Cancellation + medical + baggage cover" },
-  { label: "Settlement & collection plan", detail: "T+1 payout · 1.5% PG waiver · auto-reconciliation" },
+  { label: "Settlement & collection plan", detail: "Settlement terms and reconciliation" },
   { label: "Full commercial activation plan", detail: "Finance fit, protection fit, and payment activation" },
 ];
 
 const AGENT_LOGIN_URL = "https://app.sankash.in/agent/auth/login";
-
-function wait(ms: number) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
 
 const ItineraryUploader = () => {
   const [stage, setStage] = useState<Stage>("upload");
@@ -103,7 +99,6 @@ const ItineraryUploader = () => {
   const [errorBody, setErrorBody] = useState("");
   const [errorType, setErrorType] = useState<ValidationErrorType | null>(null);
   const [showSamples, setShowSamples] = useState(false);
-  const [insuranceInsight, setInsuranceInsight] = useState<InsuranceInsight | null>(null);
   const [showLeadForm, setShowLeadForm] = useState(false);
   const [leadSubmitted, setLeadSubmitted] = useState(false);
   const [leadSubmitting, setLeadSubmitting] = useState(false);
@@ -124,7 +119,7 @@ const ItineraryUploader = () => {
     });
   }, []);
 
-  const handleFile = useCallback((file: File) => {
+  const handleFile = useCallback(async (file: File) => {
     const validation = validateFile(file);
     if (!validation.valid) {
       setFileName(file.name);
@@ -140,37 +135,27 @@ const ItineraryUploader = () => {
     trackAgentQuoteUpload({ file_uploaded: true });
     setStage("validating");
 
-    setTimeout(async () => {
-      const result = assessTravelConfidence(file.name);
-
-      if (result.confidence === "invalid") {
-        setErrorTitle("This file does not look like a holiday quote or itinerary");
-        setErrorBody(
-          "Upload a holiday quotation, itinerary, booking summary, or package PDF / image that includes destination, travel dates, travellers, or pricing."
-        );
-        setErrorType("not-travel");
-        setStage("error");
-        return;
-      }
-
-      setInsuranceInsight(getAgentInsuranceInsight(file.name));
-      setStage("analyzing");
-      trackQuoteAnalysisRequested({ audience_type: "agent" });
-      const normalizedConfidence = result.confidence === "high" ? "high" : "medium";
-      setReviewConfidence(normalizedConfidence);
-      try {
-        await wait(2200);
-
-        const finalStage = result.confidence === "high" ? "results-high" : "results-medium";
-        setStage(finalStage);
-      } catch (error) {
-        console.error("Agent itinerary save failed:", error);
-        setErrorTitle("We couldn't save this itinerary");
-        setErrorBody("The quote did not reach our review system. Please upload it again.");
-        setErrorType(null);
-        setStage("error");
-      }
-    }, 800);
+    try {
+      // Check local readability without submitting a lead or reading the whole file.
+      await file.slice(0, 16).arrayBuffer?.();
+    } catch {
+      setErrorTitle("We couldn’t open this file");
+      setErrorBody("Try downloading the document to this device and select it again.");
+      setErrorType(null);
+      setStage("error");
+      return;
+    }
+    const result = assessTravelConfidence(file.name);
+    if (result.confidence === "invalid") {
+      setErrorTitle("This file does not look like a holiday quote or itinerary");
+      setErrorBody("Check the file name and choose a quotation, itinerary or booking summary.");
+      setErrorType("not-travel");
+      setStage("error");
+      return;
+    }
+    const confidence = result.confidence === "high" ? "high" : "medium";
+    setReviewConfidence(confidence);
+    setStage(confidence === "high" ? "results-high" : "results-medium");
   }, []);
 
   const handleDrop = useCallback(
@@ -200,7 +185,6 @@ const ItineraryUploader = () => {
     setErrorBody("");
     setErrorType(null);
     setShowSamples(false);
-    setInsuranceInsight(null);
     setShowLeadForm(false);
     setLeadSubmitted(false);
     setLeadSubmitting(false);
@@ -240,6 +224,7 @@ const ItineraryUploader = () => {
     setLeadError(null);
 
     try {
+      trackQuoteAnalysisRequested({ audience_type: "agent" });
       await saveAgentQuoteReviewLead(uploadedFile, reviewConfidence, {
         full_name: fullName,
         mobile_number: phone || null,
@@ -323,42 +308,8 @@ const ItineraryUploader = () => {
           </motion.div>
         )}
 
-        {/* ── Validating / Analyzing ── */}
-        {(stage === "validating" || stage === "analyzing") && (
-          <motion.div
-            key="analyzing"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.3 }}
-            className="p-6"
-          >
-            <div className="flex items-center gap-2 text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-6">
-              <FileText size={14} className="text-primary" />
-              {stage === "validating" ? "Checking Document" : "Reviewing Itinerary"}
-            </div>
-            <div className="flex flex-col items-center justify-center py-8 space-y-4">
-              <Loader2 size={32} className="text-primary animate-spin" />
-              <div className="text-center">
-                <p className="font-heading font-bold text-foreground">
-                  {stage === "validating" ? "Checking your document…" : "Running commercial review…"}
-                </p>
-                <p className="text-xs text-muted-foreground mt-1 truncate max-w-[240px]">
-                  {fileName}
-                </p>
-              </div>
-              <div className="flex gap-1.5 mt-2">
-                {[0, 1, 2, 3].map((i) => (
-                  <motion.div
-                    key={i}
-                    className="w-8 h-1 rounded-full bg-primary/20"
-                    animate={{ backgroundColor: ["hsl(189 99% 35% / 0.2)", "hsl(189 99% 35% / 0.7)", "hsl(189 99% 35% / 0.2)"] }}
-                    transition={{ duration: 1.2, repeat: Infinity, delay: i * 0.25 }}
-                  />
-                ))}
-              </div>
-            </div>
-          </motion.div>
+        {stage === "validating" && (
+          <div key="validating" className="p-6"><JourneyProgress label="Checking your file…"/></div>
         )}
 
         {/* ── Error ── */}
@@ -475,10 +426,10 @@ const ItineraryUploader = () => {
             <div className="space-y-3">
               <div>
                 <p className="font-heading font-bold text-sm text-foreground mb-1">
-                  This looks like a travel itinerary
+                  Your file is ready to submit
                 </p>
                 <p className="text-xs text-muted-foreground leading-relaxed">
-                  We've spotted travel signals worth reviewing. Add your details to unlock the full commercial review for this itinerary.
+                  This preview checks the file name and format only. Add your details to request a review of the contents.
                 </p>
               </div>
 
@@ -548,12 +499,12 @@ const ItineraryUploader = () => {
               </span>
             </div>
 
-            {/* What we found — agent commercial cards, mobile-friendly */}
+            <p className="text-xs text-muted-foreground">This preview checks the file name and format only. Submit your quote to request a review of its contents.</p>
             <div className="space-y-2">
               <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">
-                Opportunities Identified
+                What to check
               </p>
-              {buildAgentInsights(insuranceInsight ?? { headline: "Protection products may be relevant", detail: "Attach travel protection to increase ancillary revenue on this itinerary" }).map((insight, i) => {
+              {buildAgentInsights().map((insight, i) => {
                 const Icon = insight.icon;
                 return (
                   <motion.div
@@ -654,7 +605,7 @@ const ItineraryUploader = () => {
                   Unlock the full commercial review
                 </DialogTitle>
                 <DialogDescription className="text-xs mt-1.5 leading-relaxed">
-                  Add your details so this quote becomes a real review request linked to your agent workflow — not anonymous intent.
+                  Tell us how to reach you about this quote.
                 </DialogDescription>
                 <ul className="mt-3 space-y-1.5">
                   <li className="flex items-start gap-2 text-[12px] text-foreground">
@@ -667,7 +618,7 @@ const ItineraryUploader = () => {
                   </li>
                   <li className="flex items-start gap-2 text-[12px] text-foreground">
                     <CheckCircle2 size={13} className="text-primary shrink-0 mt-0.5" />
-                    <span>Reviewed by a SanKash commercial advisor</span>
+                    <span>Request a review from a SanKash commercial advisor</span>
                   </li>
                 </ul>
               </div>
@@ -738,7 +689,7 @@ const ItineraryUploader = () => {
                 <p className="text-[11px] text-muted-foreground">
                   Mobile or email required. We use it to attach this review to your workflow — not for marketing.
                 </p>
-                <Button type="submit" size="lg" className="w-full gap-2 h-12" disabled={leadSubmitting}>
+                <Button type="submit" size="lg" className={leadSubmitting ? "w-full gap-2 h-12 sk-busy" : "w-full gap-2 h-12 sk-press"} disabled={leadSubmitting}>
                   {leadSubmitting ? (
                     <><Loader2 size={14} className="animate-spin" /> Saving…</>
                   ) : (

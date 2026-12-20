@@ -21,7 +21,7 @@ import {
   Calculator,
 } from "lucide-react";
 import ItineraryUploader from "@/components/agents/ItineraryUploader";
-import { calculateAllTenures, formatINR } from "@/lib/emi-calculator";
+import TravelCalculator from "@/components/journey/TravelCalculator";
 import { AGENT_SIGNUP_URL, AGENT_LOGIN_URL } from "@/lib/constants";
 import WhatsAppSupportLink from "@/components/WhatsAppSupportLink";
 
@@ -79,8 +79,7 @@ const pillars = [
   { icon: CreditCard, title: "Payments", outcome: "Collect faster. Settle T+1. Auto-reconciliation." },
 ];
 
-// Sample EMI for agent display — ₹85,000 trip
-const sampleEmiResults = calculateAllTenures(85000).filter(r => [3, 6, 9, 12, 18, 24].includes(r.tenure));
+
 
 const agentFaqs = [
   {
@@ -192,7 +191,7 @@ const ForTravelAgents = () => {
       </section>
 
       {/* EMI & Sales Tool — agent-specific */}
-      <section className="py-8 md:py-14 bg-section-alt">
+      <section id="agent-emi" className="py-8 md:py-14 bg-section-alt scroll-mt-20">
         <div className="container">
           <div className="grid lg:grid-cols-2 gap-6 lg:gap-8 items-start">
             <motion.div
@@ -209,7 +208,7 @@ const ForTravelAgents = () => {
                 Check EMI for your customer
               </h2>
               <p className="text-muted-foreground leading-relaxed">
-                Show your customer what their trip could cost per month. Use SanKash's indicative EMI calculator to present 3, 6, 9, 12, 18, and 24‑month options during the sales conversation.
+                Compare a package and an upgrade side by side. Preview the monthly difference, fees and total cost before you share an estimate with your customer on WhatsApp.
               </p>
               <div className="flex flex-col gap-3 sm:flex-row">
                 <Link to="/emi-calculator" className="w-full sm:w-auto">
@@ -229,36 +228,7 @@ const ForTravelAgents = () => {
               viewport={{ once: true }}
               transition={{ duration: 0.5, delay: 0.1 }}
             >
-              <div className="bg-card rounded-2xl border shadow-card p-4 sm:p-5 space-y-3">
-                <div className="flex items-center gap-2 text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-                  <CreditCard size={14} className="text-primary" />
-                  Indicative EMI · ₹85,000 trip
-                </div>
-                <div className="space-y-2">
-                  {sampleEmiResults.map((emi) => (
-                    <div
-                      key={emi.tenure}
-                      className="flex items-center justify-between p-3 rounded-xl bg-accent/40 border border-border/50"
-                    >
-                      <div>
-                        <p className="font-heading font-bold text-foreground text-sm">
-                          {formatINR(emi.monthlyEmi)}
-                          <span className="text-muted-foreground font-normal text-xs"> /month</span>
-                        </p>
-                        <p className="text-[11px] text-muted-foreground">{emi.tenure} months</p>
-                      </div>
-                      <span className={`text-[10px] font-semibold px-2.5 py-1 rounded-full ${
-                        emi.emiType === "no_cost" ? "bg-primary/10 text-primary" : "bg-muted text-muted-foreground"
-                      }`}>
-                        {emi.emiType === "no_cost" ? "No Cost EMI" : "Standard EMI"}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-                <p className="text-[10px] text-muted-foreground text-center">
-                  Indicative amounts only. Final offers depend on lender approval, trip value, customer profile, and applicable fees. No Cost EMI is subject to eligibility and lender approval. T&C apply.
-                </p>
-              </div>
+              <TravelCalculator kind="agent"/>
             </motion.div>
           </div>
         </div>

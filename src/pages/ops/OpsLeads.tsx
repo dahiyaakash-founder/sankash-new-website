@@ -1,3 +1,5 @@
+import "./journey-leads.css";
+import "@/components/journey/controls.css";
 import { useEffect, useState, useCallback } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import OpsLayout from "@/components/ops/OpsLayout";
@@ -9,7 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Loader2, Download, Search, ChevronLeft, ChevronRight, Inbox, Upload, FileDown, Trash2 } from "lucide-react";
+import { Download, Search, ChevronLeft, ChevronRight, Inbox, Upload, FileDown, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { format } from "date-fns";
 import LeadImportModal from "@/components/ops/LeadImportModal";
@@ -269,7 +271,7 @@ const OpsLeads = () => {
         <div className="flex items-center justify-between flex-wrap gap-3">
           <h1 className="text-xl font-heading font-bold">Leads</h1>
           <Tabs value={activeTab} onValueChange={(v) => { setActiveTab(v as "main" | "anon"); setPage(1); setSelected(new Set()); }} className="ml-4">
-            <TabsList className="h-8">
+            <TabsList className="h-9 sk-lead-tabs" data-selected={activeTab}>
               <TabsTrigger value="main" className="text-xs h-7 px-3">Main Leads <span className="ml-1.5 text-muted-foreground">{mainCount}</span></TabsTrigger>
               <TabsTrigger value="anon" className="text-xs h-7 px-3">Anonymous <span className="ml-1.5 text-muted-foreground">{anonCount}</span></TabsTrigger>
             </TabsList>
@@ -333,10 +335,10 @@ const OpsLeads = () => {
 
         {/* Filters */}
         <div className="flex flex-wrap gap-3 items-center">
-          <div className="relative flex-1 min-w-[200px] max-w-sm">
+          <div className="sk-lead-search relative flex-1 min-w-[200px] max-w-sm">
             <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
             <Input
-              placeholder="Search name, email, company, phone…"
+              aria-label="Search leads" placeholder="Search name, email, company, phone…"
               value={search}
               onChange={(e) => { setSearch(e.target.value); setPage(1); }}
               className="pl-9 h-9 text-sm"
@@ -344,28 +346,28 @@ const OpsLeads = () => {
           </div>
           <Select value={statusFilter || "__all__"} onValueChange={(v) => { setStatusFilter(v === "__all__" ? "" : v as LeadStatus); setPage(1); setActivePreset(""); }}>
             <SelectTrigger className="w-[140px] h-9 text-xs"><SelectValue placeholder="Status" /></SelectTrigger>
-            <SelectContent>
+            <SelectContent className="sk-lead-menu">
               <SelectItem value="__all__">All statuses</SelectItem>
               {STATUS_OPTIONS.map((s) => <SelectItem key={s.value} value={s.value}>{s.label}</SelectItem>)}
             </SelectContent>
           </Select>
           <Select value={sourceFilter || "__all__"} onValueChange={(v) => { setSourceFilter(v === "__all__" ? "" : v as LeadSourceType); setPage(1); setActivePreset(""); }}>
             <SelectTrigger className="w-[140px] h-9 text-xs"><SelectValue placeholder="Source" /></SelectTrigger>
-            <SelectContent>
+            <SelectContent className="sk-lead-menu">
               <SelectItem value="__all__">All sources</SelectItem>
               {SOURCE_OPTIONS.map((s) => <SelectItem key={s.value} value={s.value}>{s.label}</SelectItem>)}
             </SelectContent>
           </Select>
           <Select value={audienceFilter || "__all__"} onValueChange={(v) => { setAudienceFilter(v === "__all__" ? "" : v as AudienceType); setPage(1); setActivePreset(""); }}>
             <SelectTrigger className="w-[130px] h-9 text-xs"><SelectValue placeholder="Audience" /></SelectTrigger>
-            <SelectContent>
+            <SelectContent className="sk-lead-menu">
               <SelectItem value="__all__">All audiences</SelectItem>
               {AUDIENCE_OPTIONS.map((s) => <SelectItem key={s.value} value={s.value}>{s.label}</SelectItem>)}
             </SelectContent>
           </Select>
           <Select value={priorityFilter || "__all__"} onValueChange={(v) => { setPriorityFilter(v === "__all__" ? "" : v as LeadPriority); setPage(1); setActivePreset(""); }}>
             <SelectTrigger className="w-[120px] h-9 text-xs"><SelectValue placeholder="Priority" /></SelectTrigger>
-            <SelectContent>
+            <SelectContent className="sk-lead-menu">
               <SelectItem value="__all__">All priorities</SelectItem>
               {PRIORITY_OPTIONS.map((s) => <SelectItem key={s.value} value={s.value}>{s.label}</SelectItem>)}
             </SelectContent>
@@ -395,7 +397,12 @@ const OpsLeads = () => {
               </thead>
               <tbody>
                 {loading && (
-                  <tr><td colSpan={11} className="px-4 py-12 text-center"><Loader2 className="animate-spin text-primary mx-auto" size={20} /></td></tr>
+                  <tr><td colSpan={11} className="px-4 py-4">
+                    <div className="sk-skeleton" role="status">
+                      <span className="sr-only">Loading leads…</span>
+                      <i/><i/><i/><i/>
+                    </div>
+                  </td></tr>
                 )}
                 {!loading && leads.length === 0 && (
                   <tr>
@@ -427,7 +434,7 @@ const OpsLeads = () => {
                       <div className="flex items-center gap-1.5">
                         <span className="text-xs text-foreground">{format(new Date(lead.created_at), "dd MMM yy")}</span>
                         {isFreshToday && (
-                          <span className="text-[9px] font-semibold uppercase tracking-wide px-1.5 py-0.5 rounded-full bg-primary/15 text-primary">New today</span>
+                          <span className="sk-fresh text-[9px] font-semibold uppercase tracking-wide px-1.5 py-0.5 rounded-full bg-primary/15 text-primary">New today</span>
                         )}
                         {isFreshWeek && (
                           <span className="text-[9px] font-semibold uppercase tracking-wide px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800">Untouched</span>
@@ -478,7 +485,7 @@ const OpsLeads = () => {
                           <SelectTrigger className="h-7 text-xs w-[130px] border-dashed">
                             <SelectValue />
                           </SelectTrigger>
-                          <SelectContent>
+                          <SelectContent className="sk-lead-menu">
                             <SelectItem value="__unassigned__">Unassigned</SelectItem>
                             {assignableMembers.map((m) => (
                               <SelectItem key={m.user_id} value={m.user_id}>

@@ -1,0 +1,41 @@
+.sk-hero{background:radial-gradient(ellipse at 83% 55%,#ceeeee,transparent 53%),linear-gradient(100deg,#fcfcf8,#ecf9fa);border-top:2px solid #0095a9;color:#004b5c}
+.sk-hero-inner{display:grid;grid-template-columns:1.25fr 1fr;gap:clamp(32px,6vw,108px);align-items:center;padding-block:clamp(48px,5vw,88px)}
+.sk-brand-label,.sk-folio{display:inline-flex;align-items:center;gap:9px;font-weight:700;font-size:11px;letter-spacing:.14em;text-transform:uppercase}
+.sk-brand-label span{width:8px;height:8px;background:#008e8a;box-shadow:0 0 0 4px #d1eeee;border-radius:100%;margin-left:4px}
+.sk-intro h1,.sk-location strong,.sk-fare .sk-money{font-family:"Space Grotesk",sans-serif;font-weight:750;letter-spacing:-.045em}
+.sk-intro h1{font-size:clamp(42px,4.6vw,70px);line-height:1.055;margin-block:20px 22px;max-width:10.8em}
+.sk-intro em{display:block;color:#007f93;font-style:normal}
+.sk-intro>p{font-size:clamp(16px,1.4vw,19px);line-height:1.58;max-width:30em;color:#43616a}
+.sk-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:27px 0 16px;max-width:555px}
+.sk-actions a{display:flex;align-items:center;gap:11px;padding:16px 14px;font-weight:700;font-size:14px;background:white;border:1px solid #bedadc;box-shadow:0 9px 22px -16px #00445352}
+.sk-actions a:first-child{background:#00556a;border-color:#00556a;color:white}
+.sk-actions a:first-child svg{color:#fff450}
+.sk-actions svg:last-child{margin-left:auto}
+.sk-actions small{display:block;font-size:12px;font-weight:450;margin-top:3px;opacity:.91}
+.sk-actions a:hover{box-shadow:0 13px 23px -12px #00455354}
+.sk-business{display:flex;flex-wrap:wrap;column-gap:24px;font-size:13px;color:#45636a}
+.sk-business a{padding-block:8px}
+.sk-business b{color:#00556a}
+.sk-postcard{width:100%;max-width:465px;justify-self:center;background:white;color:#004458;border-radius:27px;box-shadow:0 20px 70px -27px #08475863;padding:9px;overflow:hidden;touch-action:pan-y pinch-zoom;position:relative}
+.sk-cover{position:relative;isolation:isolate;aspect-ratio:1.27;background:#00556a;overflow:hidden;border-radius:19px}
+.sk-cover:after,.sk-cover img{position:absolute;inset:0;height:100%;width:100%;object-fit:cover;z-index:-1}
+.sk-cover:after{content:"";background:linear-gradient(180deg,#00263725,transparent 35%,#002838c9)}
+.sk-cover img{animation:sk-arrive .34s ease-out}
+.sk-folio{position:absolute;top:15px;left:15px;background:#023c4ade;color:white;border-radius:25px;padding:8px 13px;font-size:10px}
+.sk-arrows{display:flex;gap:7px;position:absolute;right:14px;top:12px}
+.sk-arrows button{border-radius:50%;height:40px;width:40px;display:grid;place-items:center;background:#ffffffee;color:#004758}
+.sk-arrows button:hover{background:#fff450}
+.sk-location{position:absolute;bottom:22px;left:22px;color:white;animation:sk-appear .28s ease-out}
+.sk-location strong{font-size:clamp(32px,3.7vw,54px);line-height:1.1}
+.sk-location p{font-size:13px;letter-spacing:.025em}
+.sk-route{position:relative;border-bottom:2px dashed #cce0df;margin:19px 17px 12px}
+.sk-route svg{position:absolute;transform:translate(-50%,-48%) rotate(45deg);color:#007e90;background:white;animation:sk-flyin .33s ease-out}
+.sk-fare{padding:4px 17px 15px;font-size:13px;color:#45636b}
+.sk-fare .sk-money{font-size:34px;line-height:1.4;color:#003f53}
+.sk-fare a{display:flex;align-items:center;justify-content:center;gap:5px;min-height:42px;padding-inline:15px;border-radius:99px;color:#003b44;background:#fff450;font-weight:750}
+.sk-fare small{font-size:11px;display:block;margin-top:4px}
+@keyframes sk-arrive{from{opacity:.55;transform:scale(1.035)}}
+@keyframes sk-flyin{from{transform:translate(-160%,-48%) rotate(45deg)}}
+@media(min-width:840px) and (max-width:1080px){.sk-actions a{padding:13px 10px;font-size:13px}.sk-actions svg:last-child{display:none}.sk-business{column-gap:15px}}
+@media(max-width:839px){.sk-hero-inner{grid-template-columns:1fr;max-width:570px;padding-block:35px;gap:20px}.sk-intro h1{font-size:clamp(35px,8vw,47px);margin-block:12px 14px}.sk-intro>p{font-size:15px}.sk-actions{margin:21px 0 9px}.sk-cover{aspect-ratio:1.65}.sk-location{bottom:14px;left:15px}.sk-business{justify-content:space-between;font-size:12px;column-gap:8px}}
+@media(max-width:510px){.sk-actions{gap:8px}.sk-actions a{display:grid;grid-template-columns:1fr auto;padding:12px;gap:6px;font-size:clamp(12px,3.35vw,14px)}.sk-actions span{grid-row:2;grid-column:1/3}.sk-actions small{font-size:11px}.sk-fare{padding:3px 9px 10px;font-size:12px}.sk-fare .sk-money{font-size:28px}.sk-folio{left:10px;top:12px;font-size:9px}.sk-fare a{padding-inline:11px}.sk-location p{font-size:11px}}

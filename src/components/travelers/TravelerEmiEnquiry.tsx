@@ -21,9 +21,12 @@ const BUDGET_OPTIONS = [
   { value: "above_5l", label: "Above ₹5,00,000" },
 ];
 
-const TravelerEmiEnquiry = () => {
+const TravelerEmiEnquiry = ({requested}:{requested?:number}) => {
   const [destination, setDestination] = useState("");
   const [budget, setBudget] = useState("");
+  React.useEffect(()=>{
+    if (requested) setBudget(requested <= 100000 ? "50k_1l" : requested <= 200000 ? "1l_2l" : "2l_5l");
+  },[requested]);
   const [travelMonth, setTravelMonth] = useState("");
   const [mobile, setMobile] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -92,7 +95,7 @@ const TravelerEmiEnquiry = () => {
 
   if (submitted) {
     return (
-      <div className="rounded-2xl border bg-card shadow-card p-6 text-center space-y-3">
+      <div role="status" className="sk-reveal rounded-2xl border bg-card shadow-card p-6 text-center space-y-3">
         <div className="w-12 h-12 rounded-full bg-brand-green/10 flex items-center justify-center mx-auto">
           <CheckCircle2 size={24} className="text-brand-green" />
         </div>
@@ -211,7 +214,7 @@ const TravelerEmiEnquiry = () => {
         </div>
       </div>
 
-      <Button type="submit" size="lg" className="w-full gap-2" disabled={!canSubmit}>
+      <Button type="submit" size="lg" className={submitting ? "w-full gap-2 sk-busy" : "w-full gap-2"} disabled={!canSubmit}>
         {submitting ? (
           <>
             <Loader2 size={16} className="animate-spin" /> Submitting...

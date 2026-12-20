@@ -1,3 +1,4 @@
+import { magnetic } from "./journey/Controls";
 import { useEffect, useState } from "react";
 import sankashLogo from "@/assets/sankash-logo-primary.png";
 import { Link, useLocation } from "react-router-dom";
@@ -141,7 +142,7 @@ const SiteNavbar = () => {
           </div>
 
           <div className="hidden md:flex items-center gap-2">
-            <a href={AGENT_SIGNUP_URL} target="_blank" rel="noopener noreferrer" onClick={() => trackAgentSignupClick({ cta_location: "navbar" })}>
+            <a className="sk-pull" onPointerMove={magnetic} href={AGENT_SIGNUP_URL} target="_blank" rel="noopener noreferrer" onClick={() => trackAgentSignupClick({ cta_location: "navbar" })}>
               <Button variant="ghost" size="sm" className="text-[13px] text-muted-foreground hover:text-foreground">
                 Agent Signup
               </Button>

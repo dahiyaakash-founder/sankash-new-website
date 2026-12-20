@@ -22,7 +22,7 @@ const HomepageCTA = () => {
             SanKash has you covered.
           </p>
           <div className="flex flex-col sm:flex-row justify-center gap-3 pt-2">
-            <Link to="/for-travelers">
+            <Link to="/for-travelers#emi-section">
               <Button size="lg" className="bg-primary text-primary-foreground hover:bg-primary/90 gap-2 text-sm font-semibold">
                 Check Holiday EMI <ArrowRight size={16} />
               </Button>

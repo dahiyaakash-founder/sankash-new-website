@@ -21,6 +21,8 @@ import {
   Star,
   Compass,
 } from "lucide-react";
+import TravelCalculator from "@/components/journey/TravelCalculator";
+import { validTrip } from "@/lib/travel-estimates";
 import TravelerQuoteUploader from "@/components/travelers/TravelerQuoteUploader";
 import TravelerEmiEnquiry from "@/components/travelers/TravelerEmiEnquiry";
 import BuildMyTrip from "@/components/travelers/BuildMyTrip";
@@ -34,18 +36,6 @@ const howItWorks = [
   { num: "04", icon: BadgeCheck, label: "Get finance-ready to book", desc: "Pre-qualify for holiday financing so you're prepared when you decide." },
 ];
 
-import { calculateEmi, formatINR as fmtINR } from "@/lib/emi-calculator";
-
-function computeEmiExamples(amount: number) {
-  const e3 = calculateEmi(amount, 3, "no_cost");
-  const e6 = calculateEmi(amount, 6, "no_cost");
-  const e12 = calculateEmi(amount, 12, "standard");
-  return [
-    { tenure: "3 months", monthly: fmtINR(e3.monthlyEmi), total: fmtINR(e3.totalPayable), tag: "No Cost EMI" },
-    { tenure: "6 months", monthly: fmtINR(e6.monthlyEmi), total: fmtINR(e6.totalPayable), tag: "No Cost EMI" },
-    { tenure: "12 months", monthly: fmtINR(e12.monthlyEmi), total: fmtINR(e12.totalPayable), tag: "Most popular" },
-  ];
-}
 
 const whyReasons = [
   {
@@ -102,25 +92,24 @@ const faqs = [
 ];
 
 const ForTravelers = () => {
-  const { hash } = useLocation();
+  const { hash, state } = useLocation();
   const uploaderRef = React.useRef<HTMLDivElement>(null);
   const emiSectionRef = React.useRef<HTMLDivElement>(null);
   const buildTripRef = React.useRef<HTMLDivElement>(null);
-  const [emiAmount, setEmiAmount] = React.useState(85000);
-  const emiExamples = React.useMemo(() => computeEmiExamples(emiAmount), [emiAmount]);
+  const [requested, setRequested] = React.useState<number>(() => hash==="#emi-enquiry" && validTrip(state?.estimateAmount) ? state.estimateAmount : undefined);
 
   React.useLayoutEffect(() => {
     // The browser may look for a fragment before this lazy route has mounted.
-    if (["#quote-upload-section", "#emi-section", "#build-trip-section"].includes(hash)) {
-      document.getElementById(hash.slice(1))?.scrollIntoView({ block: "start" });
+    if (hash.startsWith("#pick=")) {
+      document.getElementById("shortlist")?.scrollIntoView({ block: "start" });
+    }
+    if (["#quote-upload-section", "#emi-section", "#build-trip-section", "#emi-enquiry"].includes(hash)) {
+      const section = document.getElementById(hash.slice(1));
+      const mobileTarget = window.matchMedia("(max-width: 1023px)").matches
+        ? section?.querySelector<HTMLElement>("[data-trip-action]") : null;
+      (mobileTarget ?? section)?.scrollIntoView({block:"start"});
     }
   }, [hash]);
-
-  const handleEmiAmountChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const raw = e.target.value.replace(/[^0-9]/g, "");
-    const num = parseInt(raw || "0", 10);
-    if (num <= 500000) setEmiAmount(num);
-  };
 
   const scrollToUploader = (ctaLocation = "traveler_page_final_cta") => {
     markTravelerIntentSignal("opened_upload_section");
@@ -317,7 +306,7 @@ const ForTravelers = () => {
               viewport={{ once: true }}
               transition={{ duration: 0.5, delay: 0.1 }}
             >
-              <BuildMyTrip />
+              <div className="scroll-mt-24" id="shortlist" data-trip-action><BuildMyTrip key={hash.startsWith("#pick=") ? hash : "trip"}/></div>
             </motion.div>
           </div>
         </div>
@@ -365,7 +354,7 @@ const ForTravelers = () => {
               viewport={{ once: true }}
               transition={{ duration: 0.5, delay: 0.1 }}
             >
-              <TravelerQuoteUploader />
+              <div className="scroll-mt-24" data-trip-action><TravelerQuoteUploader /></div>
             </motion.div>
           </div>
         </div>
@@ -374,7 +363,7 @@ const ForTravelers = () => {
       {/* ── EMI & Affordability ── */}
       <section id="emi-section" ref={emiSectionRef} className="scroll-mt-14 lg:scroll-mt-16 py-10 md:py-20 bg-section-alt">
         <div className="container">
-          <div className="grid lg:grid-cols-2 gap-10 items-center">
+          <div className="grid lg:grid-cols-2 gap-10 items-start">
             <motion.div
               initial={{ opacity: 0, x: -16 }}
               whileInView={{ opacity: 1, x: 0 }}
@@ -389,7 +378,7 @@ const ForTravelers = () => {
                 What does your holiday actually cost per month?
               </h2>
               <p className="text-muted-foreground leading-relaxed">
-                Enter any trip amount and instantly see monthly payment options. No Cost EMI on 3 and 6-month plans. 
+                Compare examples from ₹50,000 to ₹5 lakh. Explore No Cost EMI for 3 or 6 months.
                 Standard EMI for longer tenures. Checking doesn't affect your credit score.
               </p>
               <p className="text-[11px] text-muted-foreground/70">
@@ -403,43 +392,11 @@ const ForTravelers = () => {
               viewport={{ once: true }}
               transition={{ duration: 0.5, delay: 0.1 }}
             >
-              <div className="bg-card rounded-2xl border shadow-card p-5 space-y-3">
-                <div className="flex items-center gap-2 text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-                  <CreditCard size={14} className="text-primary" />
-                  <span>Indicative EMI for a ₹</span>
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    value={emiAmount > 0 ? emiAmount.toLocaleString("en-IN") : ""}
-                    onChange={handleEmiAmountChange}
-                    className="w-[80px] bg-accent/60 border border-border rounded px-1.5 py-0.5 text-xs font-bold text-foreground text-center focus:outline-none focus:ring-1 focus:ring-primary"
-                  />
-                  <span>trip</span>
-                </div>
-                <div className="space-y-2.5">
-                  {emiExamples.map((emi) => (
-                    <div
-                      key={emi.tenure}
-                      className="flex items-center justify-between p-3 rounded-xl bg-accent/40 border border-border/50"
-                    >
-                      <div>
-                        <p className="font-heading font-bold text-foreground text-sm">
-                          {emi.monthly}
-                          <span className="text-muted-foreground font-normal text-xs"> /month</span>
-                        </p>
-                        <p className="text-[11px] text-muted-foreground">{emi.tenure}</p>
-                      </div>
-                      {emi.tag && (
-                        <span className="text-[10px] font-semibold bg-primary/10 text-primary px-2.5 py-1 rounded-full">
-                          {emi.tag}
-                        </span>
-                      )}
-                    </div>
-                  ))}
-                </div>
-                <p className="text-[10px] text-muted-foreground text-center">
-                  * Indicative amounts. Final options depend on lender approval, trip details, and agent terms.
-                </p>
+              <div className="scroll-mt-24" data-trip-action>
+              <TravelCalculator kind="traveler" onEnquire={value=>{
+                setRequested(value);
+                document.getElementById("emi-form")?.scrollIntoView({block:"start"});
+              }}/>
               </div>
             </motion.div>
           </div>
@@ -447,7 +404,7 @@ const ForTravelers = () => {
       </section>
 
       {/* ── EMI Enquiry — no quote path ── */}
-      <section className="py-10 md:py-20">
+      <section id="emi-enquiry" className="scroll-mt-16 py-10 md:py-20">
         <div className="container">
           <div className="grid lg:grid-cols-2 gap-8 lg:gap-12 items-start">
             <motion.div
@@ -488,7 +445,7 @@ const ForTravelers = () => {
               viewport={{ once: true }}
               transition={{ duration: 0.5, delay: 0.1 }}
             >
-              <TravelerEmiEnquiry />
+              <div className="scroll-mt-24" id="emi-form" data-trip-action><TravelerEmiEnquiry requested={requested} /></div>
             </motion.div>
           </div>
         </div>
