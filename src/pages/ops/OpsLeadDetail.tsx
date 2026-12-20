@@ -434,6 +434,12 @@ const OpsLeadDetail = () => {
             )}
 
             {/* D. Message / source-specific details */}
+            {meta?.public_entry_path === "build_my_trip" &&
+              meta?.traveler_intent_session?.requested_action === "trip_pricing_callback" && lead.mobile_number && (
+                <div className="rounded-lg bg-accent p-3 text-sm font-semibold">
+                  Call requested · Check prices for this saved trip
+                </div>
+              )}
             {reviewFields.length > 0 && (
               <div className="rounded-lg bg-accent/40 p-3 space-y-1">
                 <h3 className="font-medium text-sm">Traveller’s review answers</h3>
