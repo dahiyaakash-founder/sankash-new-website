@@ -1,3 +1,5 @@
+import { getTripAccess } from "../_shared/trip-authority.ts";
+import { failure } from "../_shared/trip-access.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.4";
 import { deriveItineraryIntelligence } from "../_shared/itinerary-intelligence.ts";
 import {
@@ -120,10 +122,10 @@ async function processLeadJob(supabaseAdmin: any, leadId: string) {
       activity: activity ?? [],
     });
 
-    await Promise.all([
-      supabaseAdmin.rpc("rebuild_trip_destination_benchmarks").catch(() => {}),
-      supabaseAdmin.rpc("rebuild_trip_hotel_frequency").catch(() => {}),
-      supabaseAdmin.rpc("rebuild_trip_similar_cases").catch(() => {}),
+    await Promise.allSettled([
+      supabaseAdmin.rpc("rebuild_trip_destination_benchmarks"),
+      supabaseAdmin.rpc("rebuild_trip_hotel_frequency"),
+      supabaseAdmin.rpc("rebuild_trip_similar_cases"),
     ]);
 
     const [
@@ -411,12 +413,16 @@ Deno.serve(async (req) => {
     return new Response("ok", { headers: corsHeaders });
   }
 
+  if (req.method !== "POST") return failure(corsHeaders, 405);
+
   try {
-    const body = (await req.json().catch(() => ({}))) as ProcessRequest;
+    const body = (req.body === null ? {} : await req.json().catch(() => null)) as ProcessRequest;
+    const access = await getTripAccess(req, body, "enrich");
+    if (!access) return failure(corsHeaders);
     const supabaseAdmin = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
 
-    const leadIds = body.lead_id
-      ? [body.lead_id]
+    const leadIds = access.kind !== "queue"
+      ? [access.leadId]
       : (
         await supabaseAdmin
           .from("trip_post_analysis_enrichment_queue")
@@ -438,7 +444,7 @@ Deno.serve(async (req) => {
     });
   } catch (error) {
     console.error("process-trip-post-analysis error:", error);
-    return new Response(JSON.stringify({ error: (error as Error).message }), {
+    return new Response(JSON.stringify({ error: "We could not complete your request. Please try again." }), {
       status: 500,
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });

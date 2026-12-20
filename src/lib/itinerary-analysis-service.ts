@@ -1,3 +1,4 @@
+import { withReviewSession } from "./trip-review-session";
 /**
  * Itinerary analysis service — triggers AI extraction + advisory and fetches results.
  * Traveler-side UI should consume the normalized output from this boundary layer
@@ -436,7 +437,7 @@ export async function triggerItineraryAnalysis(params: {
   audience_type?: string;
 }): Promise<ItineraryAnalysis> {
   const { data, error } = await supabase.functions.invoke("analyze-itinerary", {
-    body: params,
+    body: withReviewSession(params),
   });
   if (error) throw error;
   if (data?.error) throw new Error(data.error);

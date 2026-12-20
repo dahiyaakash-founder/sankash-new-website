@@ -26,7 +26,6 @@ const LinkRedirect = lazy(() => import("./pages/LinkRedirect"));
 
 // Ops pages — lazy loaded
 const OpsLogin = lazy(() => import("./pages/ops/OpsLogin"));
-const OpsSetup = lazy(() => import("./pages/ops/OpsSetup"));
 const OpsDashboard = lazy(() => import("./pages/ops/OpsDashboard"));
 const OpsLeads = lazy(() => import("./pages/ops/OpsLeads"));
 const OpsLeadDetail = lazy(() => import("./pages/ops/OpsLeadDetail"));
@@ -108,7 +107,7 @@ export const routeElements = (
       <Route path="/for-travelers" element={<ForTravelers />} />
       <Route path="/ops" element={<OpsAuthProvider><Outlet /></OpsAuthProvider>}>
         <Route index element={<Navigate to="/ops/dashboard" replace />} />
-        <Route path="setup" element={<OpsSetup />} />
+        <Route path="setup" element={<Navigate to="/ops/login" replace />} />
         <Route path="login" element={<OpsLogin />} />
         <Route path="accept-invite" element={<OpsAcceptInvite />} />
         <Route element={<ProtectedOpsRoute><Outlet /></ProtectedOpsRoute>}>

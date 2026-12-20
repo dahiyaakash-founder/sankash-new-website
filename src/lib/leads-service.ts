@@ -3,6 +3,7 @@
  * Used by both website forms (anon insert) and ops dashboard (authenticated CRUD).
  */
 import { supabase } from "@/integrations/supabase/client";
+import { pageSubmissionScope, saveReviewSession } from "./trip-review-session";
 import type { Database } from "@/integrations/supabase/types";
 
 type LeadInsert = Database["public"]["Tables"]["leads"]["Insert"];
@@ -62,6 +63,8 @@ function normalizeLeadDedupResponse(result: unknown, lead: LeadInsert): { lead: 
   if (!leadId) {
     throw new Error("Lead submission did not return a lead id.");
   }
+
+  if (result.is_duplicate === false) saveReviewSession(leadId, result.review_token);
 
   return {
     lead: { ...lead, id: leadId, assigned_to: (typeof result.assigned_to === "string" ? result.assigned_to : null) ?? lead.assigned_to ?? null } as LeadRow,
@@ -151,8 +154,8 @@ export async function createLead(lead: LeadInsert) {
 }
 
 /**
- * Create a lead with 24-hour duplicate suppression.
- * Uses a SECURITY DEFINER database function to bypass RLS for dedup checks.
+ * Identical form retries can be collapsed within this page session.
+ * The backend supplies a separate, private receipt for a new trip.
  */
 export async function createLeadWithDedup(lead: LeadInsert): Promise<{ lead: LeadRow; isDuplicate: boolean }> {
   const { data, error } = await supabase.rpc("upsert_lead_with_dedup" as any, {
@@ -174,7 +177,10 @@ export async function createLeadWithDedup(lead: LeadInsert): Promise<{ lead: Lea
     _insurance_flag: lead.insurance_flag ?? false,
     _pg_flag: lead.pg_flag ?? false,
     _website_url: lead.website_url ?? null,
-    _metadata_json: lead.metadata_json ?? {},
+    _metadata_json: {
+      ...(isRecord(lead.metadata_json) ? lead.metadata_json : {}),
+      __submission_scope: pageSubmissionScope(),
+    },
   } as any);
 
   if (error) throw error;
@@ -352,8 +358,8 @@ export async function addStatusHistory(leadId: string, oldStatus: string | null,
 
 /** Upload a quote file to storage */
 export async function uploadQuoteFile(file: File) {
-  const ext = file.name.split(".").pop();
-  const path = `${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`;
+  const ext = file.name.match(/\.([a-zA-Z0-9]{1,12})$/)?.[1] ?? "bin";
+  const path = `${crypto.randomUUID()}.${ext}`;
   const { error } = await supabase.storage.from("quote-files").upload(path, file);
   if (error) throw error;
   const { data } = supabase.storage.from("quote-files").getPublicUrl(path);

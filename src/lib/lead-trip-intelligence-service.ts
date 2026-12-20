@@ -1,3 +1,4 @@
+import { withReviewSession } from "./trip-review-session";
 import { supabase } from "@/integrations/supabase/client";
 
 export type LeadClassification = "sales_lead" | "research_lead" | "noise";
@@ -230,7 +231,7 @@ export async function fetchLeadTripIntelligence(leadId: string): Promise<{
 
 export async function refreshLeadTripIntelligence(leadId: string, reason = "manual_refresh") {
   const { data, error } = await supabase.functions.invoke("refresh-trip-intelligence", {
-    body: { lead_id: leadId, reason },
+    body: withReviewSession({ lead_id: leadId, reason }),
   });
   if (error) throw error;
   if (data?.error) throw new Error(data.error);

@@ -1,3 +1,4 @@
+import { withReviewSession } from "./trip-review-session";
 import { supabase } from "@/integrations/supabase/client";
 
 interface CaptureTravelerContactParams {
@@ -39,7 +40,7 @@ function normalizeCaptureTravelerContactResponse(data: unknown): CaptureTraveler
 
 export async function captureTravelerContact(params: CaptureTravelerContactParams): Promise<CaptureTravelerContactResponse> {
   const { data, error } = await supabase.functions.invoke("capture-traveler-contact", {
-    body: params,
+    body: withReviewSession(params),
   });
 
   if (error) throw error;

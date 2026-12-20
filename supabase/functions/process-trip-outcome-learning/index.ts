@@ -1,3 +1,5 @@
+import { getTripAccess } from "../_shared/trip-authority.ts";
+import { failure } from "../_shared/trip-access.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.4";
 import {
   buildLeadOutcomeSnapshot,
@@ -185,12 +187,16 @@ Deno.serve(async (req) => {
     return new Response("ok", { headers: corsHeaders });
   }
 
+  if (req.method !== "POST") return failure(corsHeaders, 405);
+
   try {
-    const body = (await req.json().catch(() => ({}))) as ProcessRequest;
+    const body = (req.body === null ? {} : await req.json().catch(() => null)) as ProcessRequest;
+    const access = await getTripAccess(req, body, "outcome");
+    if (!access) return failure(corsHeaders);
     const supabaseAdmin = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
 
-    const leadIds = body.lead_id
-      ? [body.lead_id]
+    const leadIds = access.kind !== "queue"
+      ? [access.leadId]
       : (
         await supabaseAdmin
           .from("trip_outcome_learning_queue")
@@ -212,7 +218,7 @@ Deno.serve(async (req) => {
     });
   } catch (error) {
     console.error("process-trip-outcome-learning error:", error);
-    return new Response(JSON.stringify({ error: (error as Error).message }), {
+    return new Response(JSON.stringify({ error: "We could not complete your request. Please try again." }), {
       status: 500,
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });

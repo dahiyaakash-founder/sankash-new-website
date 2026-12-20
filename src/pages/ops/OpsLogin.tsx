@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { Navigate, Link, useLocation } from "react-router-dom";
+import { Navigate, useLocation } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useAuth } from "@/hooks/use-auth";
@@ -13,14 +13,10 @@ const OpsLogin = () => {
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
-  const [noAdmin, setNoAdmin] = useState(false);
   const [resetting, setResetting] = useState(false);
   const [resetSent, setResetSent] = useState(false);
 
   useEffect(() => {
-    supabase.rpc("admin_exists").then(({ data }) => {
-      if (!data) setNoAdmin(true);
-    });
     // Noindex for internal ops pages
     let el = document.querySelector('meta[name="robots"]') as HTMLMetaElement | null;
     if (!el) { el = document.createElement("meta"); el.setAttribute("name", "robots"); document.head.appendChild(el); }
@@ -89,14 +85,6 @@ const OpsLogin = () => {
           <h1 className="text-2xl font-heading font-bold text-foreground">SanKash Ops</h1>
           <p className="text-sm text-muted-foreground">Internal team dashboard</p>
         </div>
-        {noAdmin && (
-          <div className="rounded-xl border border-primary/20 bg-primary/5 p-4 text-center space-y-2">
-            <p className="text-sm text-foreground font-medium">No admin account exists yet</p>
-            <Link to="/ops/setup">
-              <Button variant="outline-primary" size="sm">Set up first admin</Button>
-            </Link>
-          </div>
-        )}
         <form onSubmit={handleSubmit} className="space-y-4 p-6 rounded-2xl border bg-card">
           <div className="space-y-1.5">
             <label className="text-xs font-medium">Email</label>
