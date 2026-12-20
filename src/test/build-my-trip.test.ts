@@ -1,7 +1,23 @@
 import { describe, expect, it } from "vitest";
+import { places } from "@/components/journey/places";
 import { BUILD_TRIP_DEFAULTS, buildInspirationInputsFromText, buildTripEngine } from "@/lib/build-my-trip";
 
 describe("build-my-trip engine", () => {
+  it.each(places)("allows a shortlisted $name without optional fields", ({ name }) => {
+    const engine = buildTripEngine({
+      brief: { ...BUILD_TRIP_DEFAULTS, start_mode: "destination_discovery", shortlisted_destinations: [name] },
+    });
+    expect(engine.synthesis.destination_shortlist).toContain(name);
+    expect(engine.render_contract.allow_save).toBe(true);
+  });
+
+  it("keeps discovery blocked if the only pick is blank", () => {
+    const engine = buildTripEngine({
+      brief: { ...BUILD_TRIP_DEFAULTS, start_mode: "destination_discovery", shortlisted_destinations: ["  "], traveler_mix: "couple" },
+    });
+    expect(engine.render_contract.allow_save).toBe(false);
+  });
+
   it("keeps weak link-only inspiration useful with a next-step prompt", () => {
     const brief = {
       ...BUILD_TRIP_DEFAULTS,
