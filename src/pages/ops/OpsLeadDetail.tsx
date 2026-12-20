@@ -501,7 +501,7 @@ const OpsLeadDetail = () => {
                   <div className="space-y-3">
                     <div className="flex gap-2">
                       <Textarea value={newNote} onChange={(e) => setNewNote(e.target.value)} placeholder="Add an internal note…" rows={2} className="text-sm flex-1 min-h-[60px]" />
-                      <Button size="sm" onClick={handleAddNote} disabled={addingNote || !newNote.trim()} className={addingNote ? "self-end gap-1 sk-busy" : "self-end gap-1 sk-press"}>
+                      <Button size="sm" aria-label="Add note" onClick={handleAddNote} disabled={addingNote || !newNote.trim()} className={addingNote ? "self-end gap-1 sk-busy" : "self-end gap-1 sk-press"}>
                         {addingNote ? <Loader2 size={13} className="animate-spin" /> : <Send size={13} />}
                       </Button>
                     </div>

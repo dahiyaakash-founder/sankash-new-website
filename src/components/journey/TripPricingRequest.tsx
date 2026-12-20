@@ -1,5 +1,6 @@
 import { useId, useState, type FormEvent } from "react";
 import { CheckCircle2, Phone } from "lucide-react";
+import { indianMobile } from "@/lib/indian-mobile";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { trackEvent } from "@/lib/analytics";
@@ -24,8 +25,8 @@ export default function TripPricingRequest({ leadId, fileCount, status, onStatus
   async function request(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (status !== "idle") return;
-    const number = mobile.replace(/[ ()-]/g, "").replace(/^(?:[+]?91|0)(?=\d{10}$)/, "");
-    if (!name.trim() || !/^[6-9]\d{9}$/.test(number)) {
+    const number = indianMobile(mobile);
+    if (!name.trim() || !number) {
       setError("Add your name and a valid 10-digit Indian mobile number.");
       return;
     }

@@ -55,6 +55,7 @@ vi.mock("@/lib/leads-service", () => ({
 
 vi.mock("@/lib/attachments-service", () => ({
   uploadLeadAttachment: uploadLeadAttachmentMock,
+  getAttachmentUrl: (path: string) => "https://example.invalid/" + path,
 }));
 
 vi.mock("@/lib/activity-service", () => ({
@@ -282,6 +283,41 @@ describe("traveler quote review fallback", () => {
     })));
   });
 
+  it("reviews every attachment in the selected order with its own URL", async () => {
+    uploadLeadAttachmentMock.mockImplementationOnce(async () => ({ storage_path: "second.pdf" }))
+      .mockImplementationOnce(async () => ({ storage_path: "first.pdf" }));
+    triggerItineraryAnalysisMock.mockResolvedValue(null);
+    const { container } = render(<TravelerQuoteUploader />);
+    const files = ["first.pdf", "second.pdf"].map(name => new File(["quote"], name, { type: "application/pdf" }));
+    fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files } });
+    fireEvent.click(screen.getByLabelText("Move file 2 earlier"));
+    fireEvent.click(screen.getByText("Review my trip"));
+    await waitFor(() => expect(triggerItineraryAnalysisMock).toHaveBeenCalledTimes(1));
+    expect(triggerItineraryAnalysisMock.mock.calls[0][0].files).toEqual([
+      { file_name: "second.pdf", file_url: "https://example.invalid/second.pdf" },
+      { file_name: "first.pdf", file_url: "https://example.invalid/first.pdf" },
+    ]);
+  });
+
+  it("accepts a manual callback even when storage keeps failing", async () => {
+    uploadQuoteFileMock.mockRejectedValue(new Error("offline"));
+    const { container } = render(<TravelerQuoteUploader />);
+    fireEvent.change(container.querySelector('input[type="file"]')!, {
+      target: { files: [new File(["quote"], "summary.pdf", { type: "application/pdf" })] },
+    });
+    fireEvent.click(screen.getByText("Review my trip"));
+    fireEvent.click(await screen.findByText("Continue with our team"));
+    fireEvent.change(screen.getByPlaceholderText("Full name"), { target: { value: "QA Traveller" } });
+    fireEvent.change(screen.getByPlaceholderText("10-digit mobile"), { target: { value: "+91 98765 43210" } });
+    fireEvent.click(screen.getByText("Continue on WhatsApp"));
+    expect(await screen.findByText(/The file did not upload/)).toBeInTheDocument();
+    expect(createLeadWithDedupMock).toHaveBeenCalledWith(expect.objectContaining({
+      mobile_number: "9876543210", quote_file_url: null,
+      metadata_json: expect.objectContaining({ request_trip_documents: true }),
+    }));
+    expect(createLeadWithDedupMock).toHaveBeenCalledTimes(1);
+  });
+
   it("requires mobile capture before re-analyzing extra files after the first useful readback", async () => {
     triggerItineraryAnalysisMock.mockResolvedValue(
       makeAnalysis({
@@ -326,11 +362,16 @@ describe("traveler quote review fallback", () => {
     expect(await screen.findByText("Refine this trip with our team")).toBeInTheDocument();
     expect(triggerItineraryAnalysisMock).toHaveBeenCalledTimes(1);
     expect(uploadLeadAttachmentMock).toHaveBeenCalledTimes(1);
-    fireEvent.change(screen.getByPlaceholderText("Full name"), {target:{value:"Test Traveller"}});
+    fireEvent.click(screen.getByRole("button", {name: "Close"}));
+    expect(captureTravelerContactMock).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", {name: /re-analyze/i}));
+    fireEvent.change(await screen.findByPlaceholderText("Full name"), {target:{value:"Test Traveller"}});
     fireEvent.change(screen.getByPlaceholderText("10-digit mobile"), {target:{value:"9876543210"}});
     fireEvent.submit(screen.getByPlaceholderText("Full name").closest("form")!);
     await waitFor(()=>expect(triggerItineraryAnalysisMock).toHaveBeenCalledTimes(2));
     expect(captureTravelerContactMock).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText(/Review requested/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", {name: /request full review|re-analyze/i})).toBeNull();
     expect(triggerItineraryAnalysisMock.mock.calls[1][0].files.map((item:{file_name:string})=>item.file_name))
       .toEqual(["maldives-itinerary.pdf","travel-dates.png"]);
   });

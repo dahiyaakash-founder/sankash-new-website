@@ -1,6 +1,6 @@
 import "./journey-leads.css";
 import "@/components/journey/controls.css";
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useRef } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import OpsLayout from "@/components/ops/OpsLayout";
 import { fetchLeads, fetchTeamMembers, updateLead, leadsToCSV, type LeadRow, type LeadStatus, type LeadSourceType, type AudienceType, type LeadPriority, type TeamMember } from "@/lib/leads-service";
@@ -33,6 +33,7 @@ const STATUS_OPTIONS: { value: LeadStatus; label: string }[] = [
 const SOURCE_OPTIONS: { value: LeadSourceType; label: string }[] = [
   { value: "contact_form", label: "Contact Form" },
   { value: "traveler_quote_unlock", label: "Traveler Quote" },
+  { value: "traveler_emi_enquiry", label: "Traveler EMI" },
   { value: "agent_quote_review", label: "Agent Quote" },
   { value: "sandbox_access_request", label: "Sandbox" },
   { value: "production_access_request", label: "Production" },
@@ -150,8 +151,12 @@ const OpsLeads = () => {
     }
   };
   const canExport = role === "super_admin" || role === "admin";
+  const latestRequest = useRef(0);
+  const [loadError, setLoadError] = useState(false);
   const load = useCallback(async () => {
+    const request = ++latestRequest.current;
     setLoading(true);
+    setLoadError(false);
     try {
       const isAnon = activeTab === "anon";
       const res = await fetchLeads({
@@ -168,12 +173,17 @@ const OpsLeads = () => {
         page,
         pageSize: PAGE_SIZE,
       });
+      if (request !== latestRequest.current) return;
       setLeads(res.data);
       setTotal(res.count);
     } catch {
-      // fail silently
+      if (request !== latestRequest.current) return;
+      setLoadError(true);
+      setLeads([]);
+      setTotal(0);
+    } finally {
+      if (request === latestRequest.current) setLoading(false);
     }
-    setLoading(false);
   }, [search, statusFilter, sourceFilter, audienceFilter, priorityFilter, specialFilter, page, user?.id, activeTab]);
 
   // Fetch tab counts (lightweight head-only queries)
@@ -189,7 +199,9 @@ const OpsLeads = () => {
   }, []);
 
   // Intake summary counts (Received On / created_at), adapted to active bucket
+  const latestCounts = useRef(0);
   const loadIntakeCounts = useCallback(async () => {
+    const request = ++latestCounts.current;
     try {
       const startOfToday = new Date(); startOfToday.setHours(0, 0, 0, 0);
       const startOfYesterday = new Date(startOfToday); startOfYesterday.setDate(startOfYesterday.getDate() - 1);
@@ -206,6 +218,7 @@ const OpsLeads = () => {
         buildBase().gte("created_at", startOfYesterday.toISOString()).lt("created_at", startOfToday.toISOString()),
         buildBase().gte("created_at", startOf7.toISOString()),
       ]);
+      if (request !== latestCounts.current) return;
       setIntakeCounts({
         today: todayRes.count ?? 0,
         yesterday: yestRes.count ?? 0,
@@ -214,7 +227,10 @@ const OpsLeads = () => {
     } catch {}
   }, [activeTab]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    setSelected(new Set());
+    load();
+  }, [load]);
   useEffect(() => { loadCounts(); }, [loadCounts]);
   useEffect(() => { loadIntakeCounts(); }, [loadIntakeCounts]);
 
@@ -276,7 +292,7 @@ const OpsLeads = () => {
               <TabsTrigger value="anon" className="text-xs h-7 px-3">Anonymous <span className="ml-1.5 text-muted-foreground">{anonCount}</span></TabsTrigger>
             </TabsList>
           </Tabs>
-           <div className="flex items-center gap-2">
+           <div className="flex items-center gap-2 flex-wrap">
             {selected.size > 0 && canDelete && (
               <Button variant="destructive" size="sm" onClick={() => setDeleteOpen(true)} className="gap-1.5 text-xs">
                 <Trash2 size={14} /> Delete ({selected.size})
@@ -381,7 +397,7 @@ const OpsLeads = () => {
               <thead>
                 <tr className="border-b bg-muted/50">
                   <th className="px-3 py-2.5 w-8">
-                    <input type="checkbox" checked={selected.size === leads.length && leads.length > 0} onChange={toggleSelectAll} className="rounded" />
+                    <input type="checkbox" aria-label="Select all visible leads" checked={selected.size === leads.length && leads.length > 0} onChange={toggleSelectAll} className="rounded" />
                   </th>
                   <th className="text-left px-3 py-2.5 text-xs font-medium text-muted-foreground whitespace-nowrap">Received On</th>
                   <th className="text-left px-3 py-2.5 text-xs font-medium text-muted-foreground whitespace-nowrap">Updated On</th>
@@ -404,7 +420,13 @@ const OpsLeads = () => {
                     </div>
                   </td></tr>
                 )}
-                {!loading && leads.length === 0 && (
+                {!loading && loadError && (
+                  <tr><td colSpan={11} className="p-4">
+                    <span role="alert">Couldn’t load leads. </span>
+                    <Button size="sm" variant="outline" onClick={load}>Retry</Button>
+                  </td></tr>
+                )}
+                {!loading && !loadError && leads.length === 0 && (
                   <tr>
                     <td colSpan={11} className="px-4 py-16 text-center">
                       <div className="flex flex-col items-center gap-2">
@@ -428,7 +450,8 @@ const OpsLeads = () => {
                     onClick={() => navigate(`/ops/leads/${lead.id}`)}
                   >
                     <td className={`px-3 py-2.5 ${isFreshToday ? "border-l-2 border-l-primary" : ""}`} onClick={(e) => { e.stopPropagation(); toggleSelect(lead.id); }}>
-                      <input type="checkbox" checked={selected.has(lead.id)} onChange={() => toggleSelect(lead.id)} className="rounded" />
+                      <input type="checkbox" aria-label={`Select ${lead.full_name}`} checked={selected.has(lead.id)}
+                        onClick={e => e.stopPropagation()} onChange={() => toggleSelect(lead.id)} className="rounded" />
                     </td>
                     <td className="px-3 py-2.5 whitespace-nowrap">
                       <div className="flex items-center gap-1.5">

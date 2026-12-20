@@ -1,4 +1,6 @@
 import React, { useRef, useState } from "react";
+import { indianMobile } from "@/lib/indian-mobile";
+import { formatINR } from "@/lib/emi-calculator";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -21,16 +23,24 @@ const BUDGET_OPTIONS = [
   { value: "above_5l", label: "Above ₹5,00,000" },
 ];
 
-const TravelerEmiEnquiry = ({requested}:{requested?:number}) => {
+const rangeFor = (amount: number) => amount <= 100000 ? "50k_1l" : amount <= 200000 ? "1l_2l" : "2l_5l";
+
+const TravelerEmiEnquiry = ({requested, requestId}:{requested?:number; requestId?:number}) => {
   const [destination, setDestination] = useState("");
   const [budget, setBudget] = useState("");
-  React.useEffect(()=>{
-    if (requested) setBudget(requested <= 100000 ? "50k_1l" : requested <= 200000 ? "1l_2l" : "2l_5l");
-  },[requested]);
+  const [error, setError] = useState("");
+  const amount = requested && budget === rangeFor(requested) ? requested : undefined;
   const [travelMonth, setTravelMonth] = useState("");
   const [mobile, setMobile] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState(false);
+  React.useEffect(() => {
+    if (requested) {
+      setBudget(rangeFor(requested));
+      setSubmitted(false);
+      setError("");
+    }
+  }, [requested, requestId]);
   // Measurement only: the form is always visible, so "open" = first interaction.
   const formOpenTracked = useRef(false);
 
@@ -44,29 +54,31 @@ const TravelerEmiEnquiry = ({requested}:{requested?:number}) => {
     });
   };
 
-  const mobileValid = /^[6-9]\d{9}$/.test(mobile.replace(/\s/g, ""));
+  const mobileValid = indianMobile(mobile);
   const canSubmit = destination.trim() && budget && travelMonth && mobileValid && !submitting;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!canSubmit) return;
+    if (!canSubmit || !mobileValid) return;
+    setError("");
 
     setSubmitting(true);
     try {
       const budgetLabel = BUDGET_OPTIONS.find(b => b.value === budget)?.label ?? budget;
       await createLeadWithDedup({
         full_name: "Traveler Enquiry",
-        mobile_number: mobile.replace(/\s/g, ""),
+        mobile_number: mobileValid,
         audience_type: "traveler",
         lead_source_page: "/for-travelers",
         lead_source_type: "traveler_emi_enquiry" as any,
         emi_flag: true,
         destination_type: destination.trim(),
-        message: `Holiday EMI enquiry: ${destination.trim()}, budget ${budgetLabel}, travel month ${travelMonth}`,
+        message: `Holiday EMI enquiry: ${destination.trim()}, budget ${budgetLabel}, travel month ${travelMonth}` + (amount ? `, selected trip ${formatINR(amount)}` : ""),
         metadata_json: {
           enquiry_destination: destination.trim(),
           enquiry_budget: budget,
           enquiry_budget_label: budgetLabel,
+          ...(amount ? { enquiry_trip_amount: amount } : {}),
           enquiry_travel_month: travelMonth,
         },
       });
@@ -79,10 +91,12 @@ const TravelerEmiEnquiry = ({requested}:{requested?:number}) => {
       });
 
       setSubmitted(true);
+      setMobile("");
+      setDestination("");
+      setTravelMonth("");
       toast.success("Enquiry submitted! We'll reach out shortly.");
-    } catch (err: any) {
-      const msg = err?.message || "Something went wrong. Please try again.";
-      toast.error(msg);
+    } catch {
+      setError("We couldn’t confirm your enquiry. Your details are still here. Please try again.");
       trackLeadFormError({
         form_context: "traveler_emi_enquiry",
         error_type: "submission_failed",
@@ -109,7 +123,7 @@ const TravelerEmiEnquiry = ({requested}:{requested?:number}) => {
           onClick={() => {
             setSubmitted(false);
             setDestination("");
-            setBudget("");
+            setBudget(requested ? rangeFor(requested) : "");
             setTravelMonth("");
             setMobile("");
           }}
@@ -123,18 +137,19 @@ const TravelerEmiEnquiry = ({requested}:{requested?:number}) => {
   return (
     <form
       onSubmit={handleSubmit}
+      data-clarity-mask="true"
       onFocusCapture={handleFormEngaged}
       className="rounded-2xl border bg-card shadow-card p-5 space-y-4"
     >
       <div className="space-y-1">
         <p className="text-xs font-semibold text-primary uppercase tracking-widest">
-          No quote yet?
+          {amount ? "Trip estimate" : "No quote yet?"}
         </p>
         <h3 className="font-heading font-bold text-foreground text-base sm:text-lg leading-snug">
-          Planning a holiday? Check EMI options first.
+          {amount ? "Ask about EMI for " + formatINR(amount) : "Planning a holiday? Check EMI options first."}
         </h3>
         <p className="text-xs text-muted-foreground">
-          Tell us where you want to go — we'll show you what it could cost per month.
+          Share your destination and travel month so our team can call you about EMI options.
         </p>
       </div>
 
@@ -196,7 +211,8 @@ const TravelerEmiEnquiry = ({requested}:{requested?:number}) => {
             inputMode="numeric"
             placeholder="10-digit mobile number"
             value={mobile}
-            onChange={(e) => setMobile(e.target.value.replace(/[^0-9\s]/g, "").slice(0, 10))}
+            autoComplete="tel"
+            onChange={(e) => setMobile(e.target.value)}
             onBlur={() => {
               if (mobile.length > 0 && !mobileValid) {
                 trackLeadFormError({
@@ -206,7 +222,7 @@ const TravelerEmiEnquiry = ({requested}:{requested?:number}) => {
                 });
               }
             }}
-            maxLength={10}
+            maxLength={24}
           />
           {mobile.length > 0 && !mobileValid && (
             <p className="text-[11px] text-destructive">Enter a valid 10-digit mobile number</p>
@@ -214,6 +230,13 @@ const TravelerEmiEnquiry = ({requested}:{requested?:number}) => {
         </div>
       </div>
 
+      {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
+      {!canSubmit && !submitting && <p role="status" className="text-xs text-muted-foreground">
+        To continue, add {[
+          !destination.trim() && "your destination", !budget && "a budget",
+          !travelMonth && "a travel month", !mobileValid && "a valid mobile number",
+        ].filter(Boolean).join(", ")}.
+      </p>}
       <Button type="submit" size="lg" className={submitting ? "w-full gap-2 sk-busy" : "w-full gap-2"} disabled={!canSubmit}>
         {submitting ? (
           <>
