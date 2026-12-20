@@ -47,9 +47,45 @@ describe("Holiday estimate", () => {
     expect(screen.queryByText("Preview & share")).toBeNull();
   });
 
+  it("shows both totals at the point of comparison and routes the chosen amount", () => {
+    const enquire = vi.fn();
+    render(<TravelCalculator kind="traveler" onEnquire={enquire}/>);
+    fireEvent.click(screen.getByRole("switch", {name:"Compare a package upgrade"}));
+    const upgrade = screen.getByRole("textbox", {name:"Upgrade price"});
+    const compare = screen.getByRole("button", {name:"Compare packages"});
+    fireEvent.click(compare);
+    expect(upgrade).toHaveFocus();
+    expect(upgrade).toHaveAttribute("aria-invalid", "true");
+    fireEvent.change(upgrade, {target:{value:"₹1,00,000"}});
+    expect(screen.getByRole("status")).toHaveTextContent("₹2,500 more per month");
+    fireEvent.click(compare);
+    const card = screen.getByRole("region", {name:"Package comparison"});
+    expect(card.parentElement).toHaveFocus();
+    for (const price of ["₹14,167","₹16,667","₹87,125","₹1,02,500","₹15,375 more in total"]) {
+      expect(card).toHaveTextContent(price);
+    }
+    fireEvent.click(screen.getByText("Check against my monthly budget"));
+    fireEvent.change(screen.getByRole("textbox",{name:"Monthly budget"}),{ target:{value:"15000"} });
+    expect(card).toHaveTextContent("₹833 under");
+    expect(card).toHaveTextContent("₹1,667 over");
+    fireEvent.click(screen.getByText("Ask about ₹1,00,000"));
+    expect(enquire).toHaveBeenLastCalledWith(100000);
+    fireEvent.click(screen.getByText("Ask about ₹85,000"));
+    expect(enquire).toHaveBeenLastCalledWith(85000);
+    fireEvent.change(upgrade,{target:{value:"85000"}});
+    expect(screen.queryByRole("table")).toBeNull();
+    expect(screen.queryByText("Share estimate")).toBeNull();
+    fireEvent.change(screen.getByRole("textbox",{name:"Trip amount"}),{target:{value:"500000"}});
+    fireEvent.click(compare);
+    expect(screen.getByRole("textbox",{name:"Trip amount"})).toHaveFocus();
+    expect(screen.getByText(/is the maximum/)).toBeVisible();
+  });
+
   it("opens an agent preview with both totals and exact calculator link",async()=>{
     render(<TravelCalculator kind="agent" hash="#plan=85000-6-97000"/>);
-    expect(screen.getByText(/₹2,000 more per month/)).toHaveTextContent("₹12,300 more in total");
+    const comparison = screen.getByRole("region", { name: "Package comparison" });
+    expect(comparison).toHaveTextContent("₹2,000 more per month");
+    expect(comparison).toHaveTextContent("₹12,300 more in total");
     fireEvent.click(screen.getByRole("button",{name:"Preview & share"}));
     const link=await screen.findByRole("link",{name:"Open in WhatsApp"});
     const message=new URL(link.getAttribute("href")!).searchParams.get("text");

@@ -3,7 +3,8 @@
  * Agent outputs must remain sales-enabling and must not weaken the quote.
  * Never say "your quote has room for reduction" or suggest lower pricing.
  */
-import { useState, useCallback } from "react";
+import { indianMobile } from "@/lib/indian-mobile";
+import { useState, useCallback, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Button } from "@/components/ui/button";
 import {
@@ -90,6 +91,7 @@ const gatedInsights = [
 const AGENT_LOGIN_URL = "https://app.sankash.in/agent/auth/login";
 
 const ItineraryUploader = () => {
+  const browse = useRef<HTMLInputElement>(null);
   const [stage, setStage] = useState<Stage>("upload");
   const [uploadedFile, setUploadedFile] = useState<File | null>(null);
   const [reviewConfidence, setReviewConfidence] = useState<AgentQuoteReviewConfidence | null>(null);
@@ -197,6 +199,7 @@ const ItineraryUploader = () => {
 
   const handleLeadSubmit = useCallback(async (event: React.FormEvent) => {
     event.preventDefault();
+    if (leadSubmitting) return;
     if (!uploadedFile || !reviewConfidence) {
       setLeadError("Please upload the quote again before continuing.");
       trackLeadFormError({ form_context: "agent_quote_review", error_type: "missing_quote_file", audience_type: "agent" });
@@ -204,7 +207,7 @@ const ItineraryUploader = () => {
     }
 
     const fullName = leadName.trim();
-    const phone = leadPhone.trim();
+    const phone = indianMobile(leadPhone);
     const email = leadEmail.trim();
     const company = companyName.trim();
 
@@ -214,8 +217,12 @@ const ItineraryUploader = () => {
       return;
     }
 
+    if (leadPhone.trim() && !phone) {
+      setLeadError("Enter a 10-digit Indian mobile number, or clear the number and use your email.");
+      return;
+    }
     if (!phone && !email) {
-      setLeadError("Share a mobile number or email so we can treat this as a real review request.");
+      setLeadError("Share a mobile number or email so our team can follow up.");
       trackLeadFormError({ form_context: "agent_quote_review", error_type: "missing_contact_method", audience_type: "agent" });
       return;
     }
@@ -241,23 +248,22 @@ const ItineraryUploader = () => {
       });
     } catch (error) {
       console.error("Agent itinerary save failed:", error);
-      setLeadError(error instanceof Error ? error.message : "We couldn't save this review request. Please try again.");
+      setLeadError("We couldn’t confirm the request. Your details are still here. Please try again.");
       trackLeadFormError({ form_context: "agent_quote_review", error_type: "submission_failed", audience_type: "agent" });
     } finally {
       setLeadSubmitting(false);
     }
-  }, [companyName, leadEmail, leadName, leadPhone, reviewConfidence, uploadedFile]);
+  }, [companyName, leadEmail, leadName, leadPhone, leadSubmitting, reviewConfidence, uploadedFile]);
 
   return (
     <div className="bg-card rounded-2xl border shadow-card overflow-hidden">
-      <AnimatePresence mode="wait">
+      {/* Transitions must not delay a fast result or a retry. */}
         {/* ── Upload ── */}
         {stage === "upload" && (
           <motion.div
             key="upload"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
             transition={{ duration: 0.3 }}
             className="p-6"
           >
@@ -290,12 +296,14 @@ const ItineraryUploader = () => {
                 </p>
               </div>
               <input
+                ref={browse}
                 type="file"
                 className="hidden"
                 accept=".pdf,.png,.jpg,.jpeg,.doc,.docx"
                 onChange={handleInputChange}
               />
-              <Button variant="outline" size="sm" className="mt-1 pointer-events-none">
+              <Button type="button" variant="outline" size="sm" className="mt-1"
+                onClick={e => {e.preventDefault(); browse.current?.click();}}>
                 Browse Files
               </Button>
             </label>
@@ -318,7 +326,6 @@ const ItineraryUploader = () => {
             key="error"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
             transition={{ duration: 0.3 }}
             className="p-6"
           >
@@ -398,7 +405,6 @@ const ItineraryUploader = () => {
             key="results-medium"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
             transition={{ duration: 0.3 }}
             className="p-6 space-y-4"
           >
@@ -474,7 +480,6 @@ const ItineraryUploader = () => {
             key="results-high"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
             transition={{ duration: 0.3 }}
             className="p-6 space-y-4"
           >
@@ -564,10 +569,8 @@ const ItineraryUploader = () => {
             </div>
           </motion.div>
         )}
-      </AnimatePresence>
-
-      <Dialog open={showLeadForm} onOpenChange={setShowLeadForm}>
-        <DialogContent className="sm:max-w-md p-0 overflow-hidden">
+      <Dialog open={showLeadForm} onOpenChange={open => { if (!leadSubmitting) setShowLeadForm(open); }}>
+        <DialogContent className="sm:max-w-md p-0 max-h-[90dvh] overflow-y-auto">
           {leadSubmitted ? (
             <div className="p-6">
               <div className="flex flex-col items-center py-4 space-y-3 text-center">
@@ -622,7 +625,7 @@ const ItineraryUploader = () => {
                   </li>
                 </ul>
               </div>
-              <form onSubmit={handleLeadSubmit} className="px-6 py-5 space-y-3.5">
+              <form data-clarity-mask="true" onSubmit={handleLeadSubmit} className="px-6 py-5 space-y-3.5">
                 <div className="space-y-1.5">
                   <label htmlFor="a-lead-name" className="text-xs font-semibold text-foreground">
                     Full name <span className="text-destructive">*</span>
@@ -685,7 +688,7 @@ const ItineraryUploader = () => {
                     className="h-11"
                   />
                 </div>
-                {leadError && <p className="text-xs text-destructive font-medium">{leadError}</p>}
+                {leadError && <p role="alert" className="text-xs text-destructive font-medium">{leadError}</p>}
                 <p className="text-[11px] text-muted-foreground">
                   Mobile or email required. We use it to attach this review to your workflow — not for marketing.
                 </p>

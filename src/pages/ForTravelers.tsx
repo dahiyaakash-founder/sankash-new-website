@@ -96,6 +96,7 @@ const ForTravelers = () => {
   const uploaderRef = React.useRef<HTMLDivElement>(null);
   const emiSectionRef = React.useRef<HTMLDivElement>(null);
   const buildTripRef = React.useRef<HTMLDivElement>(null);
+  const [requestId, setRequestId] = React.useState(0);
   const [requested, setRequested] = React.useState<number>(() => hash==="#emi-enquiry" && validTrip(state?.estimateAmount) ? state.estimateAmount : undefined);
 
   React.useLayoutEffect(() => {
@@ -111,21 +112,28 @@ const ForTravelers = () => {
     }
   }, [hash]);
 
+  const goToAction = (ref: React.RefObject<HTMLElement>) => {
+    const section = ref.current;
+    const target = window.matchMedia("(max-width: 1023px)").matches
+      ? section?.querySelector<HTMLElement>("[data-trip-action]") : null;
+    (target ?? section)?.scrollIntoView({block: "start"});
+  };
+
   const scrollToUploader = (ctaLocation = "traveler_page_final_cta") => {
     markTravelerIntentSignal("opened_upload_section");
     trackTravelerPathClick({ traveler_path: "review_quote", cta_location: ctaLocation });
-    uploaderRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+    goToAction(uploaderRef);
   };
 
   const scrollToEmi = (ctaLocation = "traveler_page_final_cta") => {
     trackTravelerPathClick({ traveler_path: "check_emi", cta_location: ctaLocation });
-    emiSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    goToAction(emiSectionRef);
   };
 
   const scrollToBuildTrip = (ctaLocation = "traveler_page_final_cta") => {
     markTravelerIntentSignal("opened_build_trip_section");
     trackTravelerPathClick({ traveler_path: "build_trip", cta_location: ctaLocation });
-    buildTripRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+    goToAction(buildTripRef);
   };
 
   React.useEffect(() => {
@@ -395,6 +403,7 @@ const ForTravelers = () => {
               <div className="scroll-mt-24" data-trip-action>
               <TravelCalculator kind="traveler" onEnquire={value=>{
                 setRequested(value);
+                setRequestId(id => id + 1);
                 document.getElementById("emi-form")?.scrollIntoView({block:"start"});
               }}/>
               </div>
@@ -445,7 +454,7 @@ const ForTravelers = () => {
               viewport={{ once: true }}
               transition={{ duration: 0.5, delay: 0.1 }}
             >
-              <div className="scroll-mt-24" id="emi-form" data-trip-action><TravelerEmiEnquiry requested={requested} /></div>
+              <div className="scroll-mt-24" id="emi-form" data-trip-action><TravelerEmiEnquiry requested={requested} requestId={requestId} /></div>
             </motion.div>
           </div>
         </div>

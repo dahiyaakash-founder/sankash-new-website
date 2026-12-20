@@ -26,3 +26,7 @@
 .sk-search:focus-within>div:first-of-type{width:100%}
 @media(max-width:480px){.sk-postcards{grid-template-columns:repeat(2,minmax(0,1fr))}.sk-postcards button{min-height:108px}}
 @media(prefers-reduced-motion:reduce){.sk-search>div{transition:none!important}}
+.sk-planner-step{overflow-wrap:anywhere}
+.sk-planner-step button:not(.sk-postcards button){white-space:normal;height:auto;min-height:38px}
+.sk-planner-step:focus{outline:none}
+.sk-planner-step:focus-visible{outline:2px solid #008094;outline-offset:2px}

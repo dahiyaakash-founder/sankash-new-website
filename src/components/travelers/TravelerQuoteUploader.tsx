@@ -1,3 +1,4 @@
+import { indianMobile } from "@/lib/indian-mobile";
 import { FileDeck, type ReviewAnswers } from "@/components/journey/QuoteExperience";
 import { JourneyProgress } from "@/components/journey/Controls";
 import type { FileInput } from "@/lib/itinerary-analysis-service";
@@ -6,7 +7,7 @@ import type { FileInput } from "@/lib/itinerary-analysis-service";
  * All files are processed together as one itinerary session via the unified vision pipeline.
  * Results are shown via TravelerAnalysisResults with partial extraction support.
  */
-import { useState, useCallback, useRef, useMemo } from "react";
+import { useState, useCallback, useRef, useMemo, useLayoutEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Button } from "@/components/ui/button";
 import {
@@ -82,6 +83,17 @@ const TravelerQuoteUploader = () => {
   const [readyCount,setReadyCount] = useState<number>();
   const [reviewAnswers,setReviewAnswers] = useState<ReviewAnswers>({});
   const [notice,setNotice] = useState("");
+  const review = useRef<HTMLDivElement>(null);
+  const alertRef = useRef<HTMLParagraphElement>(null);
+  const [reviewRevision, setReviewRevision] = useState(0);
+  useLayoutEffect(() => {
+    if (notice) {
+      alertRef.current?.scrollIntoView?.({ block: "center" });
+    } else if (stage === "results" || stage === "error") {
+      review.current?.scrollIntoView?.({ block: "start" });
+    }
+  }, [stage, notice, reviewRevision]);
+  const [needsDocuments, setNeedsDocuments] = useState(false);
   const sources = useRef<FileInput[]>([]);
   const [currentLeadId, setCurrentLeadId] = useState<string | null>(null);
   const [contactCaptured, setContactCaptured] = useState(false);
@@ -138,7 +150,7 @@ const TravelerQuoteUploader = () => {
 
     try {
       const { createLeadWithDedup, uploadQuoteFile } = await import("@/lib/leads-service");
-      const { uploadLeadAttachment } = await import("@/lib/attachments-service");
+      const { uploadLeadAttachment, getAttachmentUrl } = await import("@/lib/attachments-service");
       const { logLeadCreated } = await import("@/lib/activity-service");
       const { triggerItineraryAnalysis } = await import("@/lib/itinerary-analysis-service");
 
@@ -182,11 +194,7 @@ const TravelerQuoteUploader = () => {
         const file = files[i];
         try {
           const attachment = await uploadLeadAttachment(file, lead.id, { sourceType: "itinerary_upload" });
-          // Get the public URL for the attachment
-          const { data: urlData } = await import("@/integrations/supabase/client").then(m =>
-            m.supabase.storage.from("lead-attachments").getPublicUrl(attachment.storage_path)
-          );
-          fileInputs.push({ file_url: urlData.publicUrl, file_name: file.name });
+          fileInputs.push({ file_url: getAttachmentUrl(attachment.storage_path), file_name: file.name });
           accepted.push(file);
         } catch (err) {
           console.warn(`Failed to upload file ${i + 1}:`, err);
@@ -257,6 +265,7 @@ const TravelerQuoteUploader = () => {
 
   const reset = () => {
     setStage("upload");
+    setNeedsDocuments(false);
     setFiles([]);
     setErrorTitle("");
     setErrorBody("");
@@ -288,9 +297,8 @@ const TravelerQuoteUploader = () => {
     setIsReanalyzing(true);
     markTravelerIntentSignal("added_more_files");
     try {
-      const { uploadLeadAttachment } = await import("@/lib/attachments-service");
+      const { uploadLeadAttachment, getAttachmentUrl } = await import("@/lib/attachments-service");
       const { triggerItineraryAnalysis } = await import("@/lib/itinerary-analysis-service");
-      const { supabase } = await import("@/integrations/supabase/client");
 
       const fileInputs: { file_url: string; file_name: string }[] = [];
 
@@ -299,8 +307,7 @@ const TravelerQuoteUploader = () => {
       for (const file of newFiles) {
         try {
           const attachment = await uploadLeadAttachment(file, currentLeadId, { sourceType: "itinerary_upload" });
-          const { data: urlData } = supabase.storage.from("lead-attachments").getPublicUrl(attachment.storage_path);
-          fileInputs.push({ file_url: urlData.publicUrl, file_name: file.name });
+          fileInputs.push({ file_url: getAttachmentUrl(attachment.storage_path), file_name: file.name });
           accepted.push(file);
         } catch (err) {
           console.warn("Failed to upload additional file:", err);
@@ -319,6 +326,7 @@ const TravelerQuoteUploader = () => {
       sources.current = combined;
       if(accepted.length!==newFiles.length) setNotice("A page could not be read. Check your review before continuing.");
       setAnalysisResult(result);
+      setReviewRevision(n => n + 1);
       setFiles(prev => [...prev, ...accepted]);
     } catch {
       setNotice("Your previous review is still here. Please try adding your files again.");
@@ -349,21 +357,12 @@ const TravelerQuoteUploader = () => {
   const [leadError, setLeadError] = useState<string | null>(null);
   const [phoneError, setPhoneError] = useState<string | null>(null);
 
-  const validateIndianMobile = (raw: string): { valid: boolean; normalized: string; error?: string } => {
-    const stripped = raw.replace(/[\s\-().]+/g, "");
-    let digits = stripped.replace(/[^0-9]/g, "");
-    if (digits.startsWith("91") && digits.length > 10) digits = digits.slice(2);
-    if (digits.startsWith("0") && digits.length === 11) digits = digits.slice(1);
-    if (digits.length !== 10) return { valid: false, normalized: digits, error: "Enter a valid 10-digit Indian mobile number" };
-    if (!/^[6-9]/.test(digits)) return { valid: false, normalized: digits, error: "Indian mobile numbers start with 6, 7, 8, or 9" };
-    return { valid: true, normalized: digits };
-  };
-
   const handleLeadSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if(leadSubmitting) return;
     const analyticsFormContext = LEAD_FORM_CONTEXT_MAP[leadCaptureContext] ?? "traveler_quote_unlock";
     if (!leadName.trim() || !leadPhone.trim()) {
+      setLeadError("Enter your name and mobile number to continue.");
       trackLeadFormError({
         form_context: analyticsFormContext,
         error_type: !leadName.trim() ? "missing_name" : "missing_mobile",
@@ -371,9 +370,9 @@ const TravelerQuoteUploader = () => {
       });
       return;
     }
-    const phoneValidation = validateIndianMobile(leadPhone);
-    if (!phoneValidation.valid) {
-      setPhoneError(phoneValidation.error!);
+    const normalizedPhone = indianMobile(leadPhone);
+    if (!normalizedPhone) {
+      setPhoneError("Enter a valid 10-digit Indian mobile number.");
       trackLeadFormError({
         form_context: analyticsFormContext,
         error_type: "invalid_mobile",
@@ -394,7 +393,7 @@ const TravelerQuoteUploader = () => {
         await captureTravelerContact({
           lead_id: currentLeadId,
           full_name: leadName.trim(),
-          mobile_number: phoneValidation.normalized,
+          mobile_number: normalizedPhone,
           email: leadEmail.trim() || null,
           intent_snapshot: {
             ...buildTravelerIntentSnapshot({
@@ -425,21 +424,25 @@ const TravelerQuoteUploader = () => {
 
       let quoteFileUrl: string | null = null;
       if (files.length > 0) {
-        const uploaded = await uploadQuoteFile(files[0]);
-        quoteFileUrl = uploaded.url;
+        // Manual review is also offered after an upload failure. A repeat
+        // failure must not strand someone who has asked for a callback.
+        const uploaded = await uploadQuoteFile(files[0]).catch(() => null);
+        quoteFileUrl = uploaded?.url ?? null;
       }
 
       const { lead, isDuplicate } = await createLeadWithDedup({
         full_name: leadName.trim(),
-        mobile_number: phoneValidation.normalized,
+        mobile_number: normalizedPhone,
         email: leadEmail.trim() || null,
         lead_source_page: "for-travelers",
         lead_source_type: "traveler_quote_unlock",
         audience_type: "traveler",
         quote_file_name: files.map(f => f.name).join(", "),
         quote_file_url: quoteFileUrl,
+        ...(!quoteFileUrl && files.length ? { message: "Please request the trip documents during the callback. File upload failed." } : {}),
         metadata_json: {
           confidence: analysisResult?.parsing_confidence ?? "medium",
+          ...(!quoteFileUrl && files.length ? { request_trip_documents: true } : {}),
           anonymous_intent: false,
           lead_capture_classification: "actionable_lead",
           requires_mobile_for_next_step: false,
@@ -451,13 +454,14 @@ const TravelerQuoteUploader = () => {
         },
       });
 
-      if (files.length > 0 && lead?.id) {
+      if (files.length > 0 && quoteFileUrl && lead?.id) {
         for (const file of files) {
           await uploadLeadAttachment(file, lead.id, { sourceType: "traveler_quote_unlock" }).catch(() => {});
         }
         if (!isDuplicate) await logLeadCreated(lead.id, "for-travelers").catch(() => {});
       }
 
+      setNeedsDocuments(!quoteFileUrl && files.length > 0);
       setContactCaptured(true);
       trackTravelerUnlockSubmit({
         form_context: analyticsFormContext,
@@ -511,12 +515,12 @@ const TravelerQuoteUploader = () => {
       case "unlock_review":
       default:
         return {
-          eyebrow: "Unlock full review",
+          eyebrow: "Request full review",
           title: leadSubmitted ? "Your full review is on the way" : "Get your full trip review",
           description: leadSubmitted
             ? "Your details are in. We'll send the full review on WhatsApp shortly."
             : "Add your mobile to unlock the full review, continue on WhatsApp, and see EMI options if they fit.",
-          button: "Unlock my full review",
+          button: "Request my full review",
           benefits: [
             "See the full trip review, not just a preview",
             "Continue the conversation on WhatsApp",
@@ -528,16 +532,15 @@ const TravelerQuoteUploader = () => {
 
   return (
     <>
-      {notice && <p role="alert" className="rounded-lg p-3 mb-2 bg-amber-50 text-amber-900 text-sm">{notice}</p>}
-      <div className="bg-card rounded-2xl border shadow-card overflow-clip">
-        <AnimatePresence mode="wait">
+      {notice && <p ref={alertRef} role="alert" className="rounded-lg p-3 mb-2 bg-amber-50 text-amber-900 text-sm">{notice}</p>}
+      <div ref={review} className="scroll-mt-24 bg-card rounded-2xl border shadow-card overflow-clip">
+        {/* Transitions must not delay a fast result or a retry. */}
           {/* ── Upload ── */}
           {stage === "upload" && (
             <motion.div
               key="upload"
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
               transition={{ duration: 0.3 }}
               className="p-6"
             >
@@ -617,7 +620,6 @@ const TravelerQuoteUploader = () => {
               key="analyzing"
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
               transition={{ duration: 0.3 }}
               className="p-6"
             >
@@ -632,12 +634,18 @@ const TravelerQuoteUploader = () => {
           )}
 
           {/* ── Error ── */}
-          {stage === "error" && (
+          {stage === "error" && contactCaptured && (
+            <div className="p-6 space-y-3">
+              <p role="status" className="text-sm font-semibold">Review requested. Your contact details are saved.</p>
+              {needsDocuments && <p className="text-xs">Please share your trip files when our team gets in touch.</p>}
+              <Button variant="outline" size="sm" onClick={reset}>Start a new review</Button>
+            </div>
+          )}
+          {stage === "error" && !contactCaptured && (
             <motion.div
               key="error"
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
               transition={{ duration: 0.3 }}
               className="p-6"
             >
@@ -667,7 +675,7 @@ const TravelerQuoteUploader = () => {
                       <Phone size={13} /> Continue with our team
                     </Button>
                   )}
-                  <Button variant="outline" size="sm" onClick={reset}>
+                  <Button variant="outline" size="sm" onClick={files.length ? () => setStage("upload") : reset}>
                     Try again
                   </Button>
                   <button
@@ -721,7 +729,6 @@ const TravelerQuoteUploader = () => {
               isReanalyzing={isReanalyzing}
             />
           )}
-        </AnimatePresence>
       </div>
 
       {/* Lead capture modal */}
@@ -740,7 +747,7 @@ const TravelerQuoteUploader = () => {
                 <div className="space-y-1">
                   <DialogTitle className="font-heading text-base">{leadCaptureCopy.title}</DialogTitle>
                   <p className="text-sm text-muted-foreground max-w-xs">
-                    {leadCaptureCopy.description}
+                    {needsDocuments ? "Your contact details are saved. The file did not upload. Please share it when our team gets in touch." : leadCaptureCopy.description}
                   </p>
                 </div>
                 <Button variant="outline" size="sm" onClick={() => { setShowLeadForm(false); setLeadSubmitted(false); }}>
@@ -769,7 +776,7 @@ const TravelerQuoteUploader = () => {
                   ))}
                 </ul>
               </div>
-              <form onSubmit={handleLeadSubmit} className="px-6 py-5 space-y-3.5">
+              <form data-clarity-mask="true" onSubmit={handleLeadSubmit} className="px-6 py-5 space-y-3.5">
                 <div className="space-y-1.5">
                   <label htmlFor="t-lead-name" className="text-xs font-semibold text-foreground">
                     Your name <span className="text-destructive">*</span>
@@ -798,7 +805,7 @@ const TravelerQuoteUploader = () => {
                     value={leadPhone}
                     onChange={(e) => { setLeadPhone(e.target.value); if (phoneError) setPhoneError(null); }}
                     required
-                    maxLength={15}
+                    maxLength={24}
                     className={`h-11 ${phoneError ? "border-destructive" : ""}`}
                   />
                   {phoneError ? (
@@ -822,7 +829,7 @@ const TravelerQuoteUploader = () => {
                     className="h-11"
                   />
                 </div>
-                {leadError && <p className="text-xs text-destructive font-medium">{leadError}</p>}
+                {leadError && <p role="alert" className="text-xs text-destructive font-medium">{leadError}</p>}
                 <Button type="submit" size="lg" className={leadSubmitting?"sk-busy w-full gap-2 h-12":"w-full gap-2 h-12"} disabled={leadSubmitting}>
                   {leadSubmitting ? (
                     <><Loader2 size={14} className="animate-spin" /> Submitting…</>

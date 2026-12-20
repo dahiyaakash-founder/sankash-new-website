@@ -94,6 +94,7 @@ vi.mock("framer-motion", () => {
 });
 
 import ItineraryUploader from "@/components/agents/ItineraryUploader";
+import TravelerEmiEnquiry from "@/components/travelers/TravelerEmiEnquiry";
 import BuildMyTrip from "@/components/travelers/BuildMyTrip";
 
 describe("agent itinerary upload and build-my-trip submission", () => {
@@ -130,6 +131,12 @@ describe("agent itinerary upload and build-my-trip submission", () => {
     expect(await screen.findByText(/share a mobile number or email/i)).toBeInTheDocument();
     expect(saveAgentQuoteReviewLead).not.toHaveBeenCalled();
 
+    const phone = screen.getByPlaceholderText("10-digit mobile");
+    fireEvent.change(phone, {target:{value:"123"}});
+    fireEvent.click(screen.getByRole("button", {name:/unlock full review/i}));
+    expect(await screen.findByRole("alert")).toHaveTextContent("10-digit Indian mobile number");
+    expect(saveAgentQuoteReviewLead).not.toHaveBeenCalled();
+    fireEvent.change(phone, {target:{value:""}});
     fireEvent.change(screen.getByPlaceholderText("you@agency.com"), {
       target: { value: "akash@agency.com" },
     });
@@ -149,6 +156,19 @@ describe("agent itinerary upload and build-my-trip submission", () => {
     expect(await screen.findByText("Review request saved")).toBeInTheDocument();
   }, 10000);
 
+  it("keeps the selected upgrade and recognises pasted mobile numbers", async () => {
+    const {rerender} = render(<TravelerEmiEnquiry requested={85000}/>);
+    rerender(<TravelerEmiEnquiry requested={112000}/>);
+    expect(screen.getByText("Ask about EMI for ₹1,12,000")).toBeInTheDocument();
+    expect(screen.getByText(/To continue/)).toHaveTextContent("a valid mobile number");
+    const mobile = screen.getByPlaceholderText("10-digit mobile number");
+    fireEvent.change(mobile,{target:{value:"+91 98765 43210"}});
+    expect(screen.getByText(/To continue/)).not.toHaveTextContent("a valid mobile number");
+    fireEvent.change(mobile,{target:{value:"+91 98765 43210 1"}});
+    expect(screen.getByText(/To continue/)).toHaveTextContent("a valid mobile number");
+    expect(createLeadWithDedup).not.toHaveBeenCalled();
+  });
+
   it("shapes a Maldives shortlist without forcing a second holiday style choice", async () => {
     createLeadWithDedup.mockResolvedValue({ lead: { id: "trip-shortlist" }, isDuplicate: false });
     refreshLeadTripIntelligence.mockResolvedValue(undefined);
@@ -165,6 +185,7 @@ describe("agent itinerary upload and build-my-trip submission", () => {
     fireEvent.click(screen.getByRole("button", { name: /^relaxation$/i }));
     fireEvent.change(screen.getByPlaceholderText(/sunset hotel/), { target: { value: "Vjk" } });
 
+    expect(screen.getByText("Add a budget to compare trip ideas")).toBeInTheDocument();
     const shape = screen.getByText("Shape this trip");
     expect(shape).toBeEnabled();
     fireEvent.click(shape);
@@ -182,6 +203,28 @@ describe("agent itinerary upload and build-my-trip submission", () => {
     expect(screen.getByText("Ask for a price check")).toBeInTheDocument();
     expect(captureTripContact).not.toHaveBeenCalled();
   }, 10000);
+
+  it("keeps an already saved plan actionable if one inspiration file fails", async () => {
+    createLeadWithDedup.mockResolvedValue({ lead: { id: "plan" }, isDuplicate: false });
+    refreshLeadTripIntelligence.mockResolvedValue(undefined);
+    uploadLeadAttachment.mockRejectedValueOnce(new Error("offline")).mockResolvedValue({});
+    const { container } = render(<MemoryRouter><BuildMyTrip /></MemoryRouter>);
+    fireEvent.click(screen.getByText("Inspiration dump"));
+    fireEvent.click(screen.getByText("Next"));
+    fireEvent.change(screen.getByPlaceholderText(/One line each/), {target: {value: "Beach resort in Bali"}});
+    const input = container.querySelector('input[type="file"]')!;
+    for (const name of ["first.pdf", "second.pdf", "third.pdf"]) {
+      fireEvent.change(input, {target: {files: [new File(["trip"], name, {type:"application/pdf"})]}});
+    }
+    fireEvent.click(screen.getByLabelText("Remove second.pdf"));
+    fireEvent.click(screen.getByText("Next"));
+    fireEvent.click(screen.getByRole("button", { name: /^See /i }));
+    fireEvent.click(screen.getByText("Shape this trip"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("1 of 2 files could not upload");
+    expect(uploadLeadAttachment.mock.calls.map(([file]) => file.name)).toEqual(["first.pdf", "third.pdf"]);
+    expect(createLeadWithDedup).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("Ask for a price check")).toBeEnabled();
+  });
 
   it("stores build-my-trip leads under itinerary_upload and gives the submitted state a live talk-to-us path", async () => {
     createLeadWithDedup.mockResolvedValue({

@@ -1,7 +1,7 @@
 import TripPricingRequest from "@/components/journey/TripPricingRequest";
 import { Glide, Squash, JourneyProgress } from "@/components/journey/Controls";
 import { readPicks, TripDiscovery, DestinationPicker, Suitcase } from "@/components/journey/Planner";
-import { useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -25,6 +25,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { createLeadWithDedup } from "@/lib/leads-service";
+import { validateFile } from "@/lib/upload-validation";
 import { uploadLeadAttachment } from "@/lib/attachments-service";
 import { refreshLeadTripIntelligence } from "@/lib/lead-trip-intelligence-service";
 import { buildTravelerIntentSnapshot, markTravelerIntentSignal } from "@/lib/traveler-intent-session";
@@ -221,7 +222,7 @@ function buildSaveNote(engine: ReturnType<typeof buildTripEngine>, isDuplicate: 
     ? "We found an earlier trip shape from you and updated it."
     : "We saved this trip direction.";
 
-  if (engine.signals.input_strength === "strong") {
+  if (engine.signals.input_strength === "strong" && engine.synthesis.realistic_version) {
     return `${prefix} You already have enough signal for a realistic version, a stronger version, and a clearer EMI direction.`;
   }
 
@@ -247,6 +248,8 @@ export default function TravelerBuildTripFlow({
   } : BUILD_TRIP_DEFAULTS);
   const [preferences, setPreferences] = useState<TravelerPreferences>({});
   const [inspirationFiles, setInspirationFiles] = useState<File[]>([]);
+  const [fileWarning, setFileWarning] = useState("");
+  const [failedUploads, setFailedUploads] = useState(0);
   const [saving, setSaving] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const [freshLeadId, setFreshLeadId] = useState<string | null>(null);
@@ -256,6 +259,18 @@ export default function TravelerBuildTripFlow({
   const [refining, setRefining] = useState(false);
   const [refinementAnswers, setRefinementAnswers] = useState<Record<string, string>>({});
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [saveError, setSaveError] = useState(false);
+  const panel = useRef<HTMLDivElement>(null);
+  const screen = submitted ? (refining ? "refine" : "saved") : step;
+  const lastScreen = useRef(screen);
+
+  // A long review can be several phone screens tall. Keep the next step in view.
+  useLayoutEffect(() => {
+    if (lastScreen.current === screen) return;
+    lastScreen.current = screen;
+    panel.current?.focus({ preventScroll: true });
+    panel.current?.scrollIntoView?.({ block: "start" });
+  }, [screen]);
 
   const derivedInspirationInputs = useMemo<TravelerInspirationInput[]>(() => {
     const dumpInputs = buildInspirationInputsFromText(brief.inspiration_dump_text);
@@ -281,9 +296,10 @@ export default function TravelerBuildTripFlow({
       : Boolean(brief.inspiration_dump_text.trim() || inspirationFiles.length > 0);
   const canContinueStep3 = canContinueStep2;
   const canSubmit = !saving && engine.render_contract.allow_save;
-  const step3ContinueLabel = engine.render_contract.state === "structured_recommendation"
+  const canCompareIdeas = engine.render_contract.show_versions && !!engine.synthesis.realistic_version;
+  const step3ContinueLabel = canCompareIdeas
     ? "See trip versions"
-    : engine.render_contract.state === "trip_direction"
+    : engine.render_contract.state === "trip_direction" || engine.render_contract.state === "structured_recommendation"
       ? "See trip direction"
       : "See next useful question";
 
@@ -306,6 +322,8 @@ export default function TravelerBuildTripFlow({
     setBrief(BUILD_TRIP_DEFAULTS);
     setPreferences({});
     setInspirationFiles([]);
+    setFileWarning("");
+    setFailedUploads(0);
   };
 
   const togglePriority = (value: string) => {
@@ -334,8 +352,18 @@ export default function TravelerBuildTripFlow({
   };
 
   const handleInspirationFiles = (files: FileList | null) => {
-    const nextFiles = Array.from(files ?? []).slice(0, 4);
-    setInspirationFiles(nextFiles);
+    const nextFiles = Array.from(files ?? []);
+    if (!nextFiles.length) return;
+    if (inspirationFiles.length + nextFiles.length > 4) {
+      setFileWarning("Choose up to four files in total. Remove a file to make room.");
+      return;
+    }
+    if (nextFiles.some(file => !/\.(pdf|png|jpe?g)$/i.test(file.name) || !validateFile(file).valid)) {
+      setFileWarning("Choose a readable JPG, PNG or PDF up to 10 MB.");
+      return;
+    }
+    setFileWarning("");
+    setInspirationFiles(prev => [...prev, ...nextFiles]);
   };
 
   const handleTighten = () => {
@@ -343,13 +371,13 @@ export default function TravelerBuildTripFlow({
   };
 
   const applyRefinement = () => {
-    const newPriorities = [...brief.priorities];
+    const newPriorities: string[] = [];
     Object.values(refinementAnswers).forEach((val) => {
       if (val && !newPriorities.includes(val) && val !== "balanced" && val !== "mix") {
-        newPriorities.push(val);
+        newPriorities.push(val === "activities" ? "sightseeing" : val);
       }
     });
-    setBrief((prev) => ({ ...prev, priorities: newPriorities.slice(0, 5) }));
+    setBrief((prev) => ({ ...prev, priorities: [...new Set([...newPriorities, ...prev.priorities])].slice(0, 3) }));
     setRefining(false);
     setSubmitted(false);
     setSavedEngine(null);
@@ -359,6 +387,7 @@ export default function TravelerBuildTripFlow({
 
   const handleSubmit = async () => {
     if (!canSubmit) return;
+    setSaveError(false);
     setSaving(true);
     setSaveNote(null);
     markTravelerIntentSignal("submitted_build_trip_brief");
@@ -390,11 +419,11 @@ export default function TravelerBuildTripFlow({
         } as any,
       });
 
-      if (inspirationFiles.length > 0) {
-        await Promise.all(
-          inspirationFiles.map((file) => uploadLeadAttachment(file, lead.id, { sourceType: "trip_inspiration" })),
-        );
-      }
+      // The plan was already saved. A failed attachment must not create a second plan.
+      const uploads = await Promise.allSettled(
+        inspirationFiles.map(file => uploadLeadAttachment(file, lead.id, { sourceType: "trip_inspiration" })),
+      );
+      setFailedUploads(uploads.filter(result => result.status === "rejected").length);
 
       void refreshLeadTripIntelligence(lead.id, "build_trip_created").catch(() => {});
 
@@ -404,8 +433,8 @@ export default function TravelerBuildTripFlow({
       setSubmitted(true);
       setSaveNote(buildSaveNote(engine, isDuplicate));
       toast.success(isDuplicate ? "Trip direction updated" : "Trip direction saved");
-    } catch (error: any) {
-      toast.error(error?.message ?? "Could not save your trip direction");
+    } catch {
+      setSaveError(true);
     } finally {
       setSaving(false);
     }
@@ -418,7 +447,7 @@ export default function TravelerBuildTripFlow({
     // Refinement sub-state
     if (refining) {
       return (
-        <div className="rounded-2xl border bg-card shadow-card p-5 space-y-5">
+        <div ref={panel} tabIndex={-1} className="sk-planner-step scroll-mt-24 rounded-2xl border bg-card shadow-card p-5 space-y-5">
           <div className="space-y-1">
             <p className="text-xs font-semibold text-primary uppercase tracking-widest">Tighten trip direction</p>
             <h3 className="font-heading font-bold text-foreground text-base sm:text-lg">
@@ -463,7 +492,7 @@ export default function TravelerBuildTripFlow({
     }
 
     return (
-      <div className="rounded-2xl border bg-card shadow-card p-5 space-y-5">
+      <div ref={panel} tabIndex={-1} className="sk-planner-step scroll-mt-24 rounded-2xl border bg-card shadow-card p-5 space-y-5">
         {/* Header */}
         <div className="flex items-start gap-3">
           <div className="w-11 h-11 rounded-xl bg-primary/10 flex items-center justify-center shrink-0">
@@ -477,8 +506,11 @@ export default function TravelerBuildTripFlow({
           </div>
         </div>
 
+        {failedUploads > 0 && <p role="alert" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
+          Your plan is saved. {failedUploads} of {inspirationFiles.length} files could not upload. Please share the missing files when you speak with our team.
+        </p>}
         {freshLeadId && (
-          <TripPricingRequest key={freshLeadId} leadId={freshLeadId} fileCount={inspirationFiles.length}
+          <TripPricingRequest key={freshLeadId} leadId={freshLeadId} fileCount={inspirationFiles.length - failedUploads}
             status={callbackStatus} onStatus={setCallbackStatus} />
         )}
 
@@ -543,7 +575,7 @@ export default function TravelerBuildTripFlow({
         )}
 
         {/* Version Cards */}
-        {result.render_contract.show_versions && (
+        {result.render_contract.show_versions && result.synthesis.realistic_version && (
           <div className="space-y-3">
             <p className="text-xs font-semibold text-foreground uppercase tracking-wider">Your trip versions</p>
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -640,7 +672,7 @@ export default function TravelerBuildTripFlow({
 
   // ── INPUT FLOW ──
   return (
-    <div className="rounded-2xl border bg-card shadow-card p-5 space-y-5">
+    <div ref={panel} tabIndex={-1} className="sk-planner-step scroll-mt-24 rounded-2xl border bg-card shadow-card p-5 space-y-5">
       {/* Header */}
       <div className="space-y-1.5">
         <p className="text-xs font-semibold text-primary uppercase tracking-widest">Build my trip</p>
@@ -672,14 +704,17 @@ export default function TravelerBuildTripFlow({
                 <button
                   key={option.value}
                   type="button"
-                  onClick={() => setBrief((prev) => ({
-                    ...prev,
-                    ...(prev.start_mode !== option.value ? {
+                  onClick={() => {
+                    if (brief.start_mode === option.value) return;
+                    setInspirationFiles([]);
+                    setFileWarning("");
+                    setBrief(prev => ({
+                      ...prev, inspiration_dump_text: "",
                       destination_in_mind: "", shortlisted_destinations: [], holiday_style: "",
-                    } : {}),
-                    start_mode: option.value,
-                    entry_mode: mapStartModeToLegacyEntryMode(option.value),
-                  }))}
+                      start_mode: option.value,
+                      entry_mode: mapStartModeToLegacyEntryMode(option.value),
+                    }));
+                  }}
                   className={`rounded-xl border p-3.5 text-left transition-all flex items-start gap-3 ${
                     brief.start_mode === option.value ? "border-primary bg-primary/5 shadow-sm" : "border-border hover:border-primary/40"
                   }`}
@@ -790,7 +825,7 @@ export default function TravelerBuildTripFlow({
               <div className="rounded-xl border border-dashed p-3 flex items-center justify-between gap-3">
                 <div>
                   <p className="text-xs font-medium text-foreground">Screenshots or PDFs</p>
-                  <p className="text-[11px] text-muted-foreground">Optional — add reels, saves, or trip notes.</p>
+                  <p className="text-[11px] text-muted-foreground">Up to 4 JPGs, PNGs or PDFs, 10 MB each.</p>
                 </div>
                 <Button type="button" variant="outline" size="sm" className="gap-1.5 shrink-0" onClick={() => fileInputRef.current?.click()}>
                   <ImagePlus size={14} />
@@ -799,16 +834,21 @@ export default function TravelerBuildTripFlow({
                 <input
                   ref={fileInputRef}
                   type="file"
-                  accept="image/*,.pdf"
+                  accept=".jpg,.jpeg,.png,.pdf"
                   multiple
                   className="hidden"
-                  onChange={(event) => handleInspirationFiles(event.target.files)}
+                  onChange={event => { handleInspirationFiles(event.target.files); event.target.value = ""; }}
                 />
               </div>
+              {fileWarning && <p role="alert" className="text-sm text-destructive">{fileWarning}</p>}
               {inspirationFiles.length > 0 && (
                 <div className="flex flex-wrap gap-2">
-                  {inspirationFiles.map((file) => (
-                    <Badge key={file.name} variant="outline" className="text-[11px]">{file.name}</Badge>
+                  {inspirationFiles.map((file, index) => (
+                    <button key={file.name + index} type="button" aria-label={"Remove " + file.name}
+                      className="rounded-lg border px-3 min-h-10 text-xs max-w-full break-all"
+                      onClick={() => { setInspirationFiles(prev => prev.filter((_, i) => i !== index)); setFileWarning(""); }}>
+                      {file.name} ×
+                    </button>
                   ))}
                 </div>
               )}
@@ -818,7 +858,7 @@ export default function TravelerBuildTripFlow({
                   <p className="text-[11px] uppercase tracking-wider text-muted-foreground font-semibold">What we're picking up</p>
                   <div className="flex flex-wrap gap-1.5">
                     {derivedInspirationInputs.slice(0, 8).map((item, index) => (
-                      <Badge key={`${item.type}-${item.value}-${index}`} variant="outline" className="text-[11px]">
+                      <Badge key={`${item.type}-${item.value}-${index}`} variant="outline" className="text-[11px] max-w-full break-all">
                         {item.label ?? `${humanize(item.type)}: ${item.value}`}
                       </Badge>
                     ))}
@@ -999,14 +1039,18 @@ export default function TravelerBuildTripFlow({
           {/* What matters most */}
           <div className="space-y-2">
             <p className="text-xs font-medium text-foreground">What matters most?</p>
-            <p className="text-[11px] text-muted-foreground">Pick up to 3 — this shapes whether we lead with fit, pricing, or payment.</p>
+            <p role="status" className="text-xs text-muted-foreground">
+              {brief.priorities.length === 3 ? "You’ve picked 3. Remove one to choose another." : "Choose up to 3, or skip this question."}
+            </p>
             <div className="flex flex-wrap gap-2">
               {PRIORITY_OPTIONS.map((option) => (
                 <button
                   key={option}
                   type="button"
+                  aria-pressed={brief.priorities.includes(option)}
+                  disabled={brief.priorities.length >= 3 && !brief.priorities.includes(option)}
                   onClick={() => togglePriority(option)}
-                  className={`rounded-full border px-3.5 py-2 text-xs font-medium transition-all ${
+                  className={`rounded-full border px-3.5 py-2 text-xs font-medium transition-all disabled:opacity-60 ${
                     brief.priorities.includes(option) ? "border-primary bg-primary/10 text-primary shadow-sm" : "border-border hover:border-primary/40"
                   }`}
                 >
@@ -1082,8 +1126,17 @@ export default function TravelerBuildTripFlow({
             )}
           </div>
 
-          {engine.render_contract.show_versions && <TripComparison synthesis={engine.synthesis}/>}
+          {canCompareIdeas && <TripComparison synthesis={engine.synthesis}/>}
+          {!engine.synthesis.realistic_version && !brief.approximate_budget_band && (
+            <button type="button" className="text-sm font-semibold text-primary-deep underline underline-offset-4"
+              disabled={saving} onClick={() => { setSaveError(false); setStep(3); }}>
+              Add a budget to compare trip ideas
+            </button>
+          )}
 
+          {saveError && <p role="alert" className="text-sm text-destructive">
+            We couldn’t confirm the save. Your trip details are still here. Tap Shape this trip to retry.
+          </p>}
           {saving && <JourneyProgress label="Saving your trip direction…"/>}
           {!engine.render_contract.allow_save && (
             <p role="status" className="text-sm text-muted-foreground">
@@ -1091,7 +1144,7 @@ export default function TravelerBuildTripFlow({
             </p>
           )}
           <div className="flex gap-2 flex-wrap">
-            <Button variant="outline" disabled={saving} onClick={() => setStep(3)}>Back</Button>
+            <Button variant="outline" disabled={saving} onClick={() => { setSaveError(false); setStep(3); }}>Back</Button>
             {engine.render_contract.allow_save ? (
               <Button className={saving ? "sk-busy gap-2" : "sk-press gap-2"} disabled={!canSubmit} onClick={handleSubmit}>
                 {saving ? <Loader2 size={15} className="animate-spin" /> : <Sparkles size={15} />}

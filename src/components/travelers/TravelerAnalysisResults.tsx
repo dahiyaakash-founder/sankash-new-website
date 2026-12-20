@@ -4,12 +4,12 @@ import { HoldReset } from "@/components/journey/Controls";
  * Advisory-style traveler analysis results — presents extraction as a
  * smart second opinion on a holiday quote, with a light customer-conversion layer.
  */
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import { Button } from "@/components/ui/button";
 import {
   MapPin, Calendar, Users, CreditCard, Plane, Building2,
-  AlertTriangle, Upload, ImageIcon, FileText, Phone, Lock,
+  AlertTriangle, Upload, ImageIcon, FileText, Phone,
   ArrowRight, Loader2, X, Shield, Wallet, Eye, MessageCircle,
   Lightbulb, ChevronRight, Sparkles, AlertCircle, Info, Plus,
   CheckCircle2, Circle,
@@ -519,14 +519,22 @@ function buildQuoteReviewRecoveryState(
 }
 
 function ManualReviewFallback({
+  captured,
   signals,
   onUnlock,
   onReset,
 }: {
+  captured?: boolean;
   signals: string[];
   onUnlock: () => void;
   onReset: () => void;
 }) {
+  if (captured) {
+    return <div className="p-4 space-y-3">
+      <p role="status" className="text-sm font-semibold">Review requested. Our team has your contact details.</p>
+      <Button variant="outline" size="sm" onClick={onReset}>Start a new review</Button>
+    </div>;
+  }
   return (
     <motion.div
       initial={{ opacity: 0 }}
@@ -606,7 +614,7 @@ function PartialReadableRecovery({
       animate={{ opacity: 1 }}
       className="p-4 sm:p-5 space-y-3.5"
     >
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap gap-2 items-center justify-between">
         <div className="flex items-center gap-2">
           <Sparkles size={15} className="text-primary" />
           <span className="text-xs font-bold text-foreground uppercase tracking-wider">Quote Review</span>
@@ -942,10 +950,15 @@ export default function TravelerAnalysisResults({
   const [addMoreExpanded, setAddMoreExpanded] = useState(false);
   const addFileRef = useRef<HTMLInputElement>(null);
 
+  // Cancelling contact capture or losing the connection must keep the queued
+  // pages available. Only remove files the parent actually accepted.
+  useEffect(() => {
+    setAdditionalFiles(queued => queued.length ? queued.filter(file => !files.includes(file)) : queued);
+  }, [files]);
+
   const submitAdditional = () => {
     if (additionalFiles.length === 0) return;
-    onAddMore(additionalFiles);
-    setAdditionalFiles([]);
+    if (!isReanalyzing) onAddMore(additionalFiles);
   };
 
   const handleAddFiles = (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -959,6 +972,7 @@ export default function TravelerAnalysisResults({
   if (recoveryState.mode === "manual") {
     return (
       <ManualReviewFallback
+        captured={captured}
         signals={recoveryState.signals}
         onUnlock={onUnlock}
         onReset={onReset}
@@ -1012,7 +1026,7 @@ export default function TravelerAnalysisResults({
       transition={{ duration: 0.3 }}
       className="p-4 sm:p-5 space-y-3.5"
     >
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap gap-2 items-center justify-between">
         <div className="flex items-center gap-2">
           <Sparkles size={15} className="text-primary" />
           <span className="text-xs font-bold text-foreground uppercase tracking-wider">Quote Review</span>
@@ -1039,6 +1053,7 @@ export default function TravelerAnalysisResults({
       {/* All missing / weakly-structured — graceful manual fallback */}
       {allMissing && (
         <ManualReviewFallback
+          captured={captured}
           signals={recoveryState.signals}
           onUnlock={onUnlock}
           onReset={onReset}
@@ -1060,34 +1075,21 @@ export default function TravelerAnalysisResults({
       <UnlockableModules modules={modules} />
       <CompletenessBar score={score} />
 
-      <div className="space-y-2 pt-1">
-        <div className="relative rounded-xl overflow-hidden">
-          <div className="space-y-1.5 select-none p-3" style={{ filter: "blur(4px)" }} aria-hidden>
-            <div className="flex items-start gap-2 p-2 rounded-lg bg-accent/40">
-              <Shield size={13} className="text-primary shrink-0 mt-0.5" />
-              <p className="text-[11px] text-foreground">Personalised savings estimate and EMI breakdown</p>
-            </div>
-            <div className="flex items-start gap-2 p-2 rounded-lg bg-accent/40">
-              <Wallet size={13} className="text-primary shrink-0 mt-0.5" />
-              <p className="text-[11px] text-foreground">Detailed trip budget with hidden cost analysis</p>
-            </div>
-          </div>
-          <div className="absolute inset-0 flex flex-col items-center justify-center bg-card/60 backdrop-blur-[2px] px-4">
-            <Lock size={16} className="text-primary mb-1.5" />
-            <p className="font-heading font-bold text-xs text-foreground mb-0.5 text-center">
-              Get your detailed review
-            </p>
-            <p className="text-[10px] text-muted-foreground mb-2 text-center max-w-[260px]">
-              {customerConversion.unlock_reason
-                ? String(customerConversion.unlock_reason)
-                : "Verify your mobile to unlock savings estimate, EMI options, and personalised recommendations"}
-            </p>
-            <Button size="sm" className="gap-1.5" onClick={onUnlock}>
-              <Phone size={13} /> {customerConversion.unlock_cta ? String(customerConversion.unlock_cta) : "Unlock full review"}
-            </Button>
-          </div>
+      {captured ? (
+        <p role="status" className="rounded-xl bg-accent/40 p-4 text-sm text-primary-deep">
+          Review requested. Our team has your contact details and will follow up on WhatsApp.
+        </p>
+      ) : anyFound && (
+        <div className="rounded-xl border bg-accent/30 p-4 space-y-2">
+          <p className="font-heading font-bold text-sm">Get your detailed review</p>
+          <p className="text-xs text-muted-foreground">
+            Share your mobile number for a review of savings, EMI options and trip recommendations on WhatsApp.
+          </p>
+          <Button size="sm" className="gap-1.5 whitespace-normal h-auto min-h-10" onClick={onUnlock}>
+            <Phone size={13} /> Request full review
+          </Button>
         </div>
-      </div>
+      )}
 
       {/* ── Section: Flights ── */}
       {flightStatus !== "missing" && (
@@ -1202,49 +1204,6 @@ export default function TravelerAnalysisResults({
           )}
         </div>
       )}
-
-      {/* ── Unlock CTA ── */}
-      <div className="space-y-2 pt-1">
-        {anyFound && (
-          <>
-            <div className="relative rounded-xl overflow-hidden">
-              <div className="space-y-1.5 select-none p-3" style={{ filter: "blur(4px)" }} aria-hidden>
-                <div className="flex items-start gap-2 p-2 rounded-lg bg-accent/40">
-                  <Shield size={13} className="text-primary shrink-0 mt-0.5" />
-                  <p className="text-[11px] text-foreground">Exact savings amount and EMI breakdown</p>
-                </div>
-                <div className="flex items-start gap-2 p-2 rounded-lg bg-accent/40">
-                  <Wallet size={13} className="text-primary shrink-0 mt-0.5" />
-                  <p className="text-[11px] text-foreground">Recommended travel protection with pricing</p>
-                </div>
-              </div>
-              <div className="absolute inset-0 flex flex-col items-center justify-center bg-card/60 backdrop-blur-[2px] px-4">
-                <Lock size={16} className="text-primary mb-1.5" />
-                <p className="font-heading font-bold text-xs text-foreground mb-0.5 text-center">
-                  Unlock full review
-                </p>
-                <p className="text-[10px] text-muted-foreground mb-2 text-center max-w-[260px]">
-                  Verify your mobile to see exact savings, EMI options, and trip recommendations
-                </p>
-                <Button size="sm" className="gap-1.5" onClick={onUnlock}>
-                  <Phone size={13} /> Unlock full review
-                </Button>
-              </div>
-            </div>
-          </>
-        )}
-
-        {allMissing && (
-          <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-2">
-            <Button size="sm" className="gap-1.5" onClick={onUnlock}>
-              <Phone size={13} /> Continue with our team
-            </Button>
-            <Button variant="outline" size="sm" onClick={onReset}>
-              Upload different files
-            </Button>
-          </div>
-        )}
-      </div>
 
       {asArray<string>(a.extraction_warnings_json).length > 0 && (
         <div className="space-y-0.5 px-1 pt-1">
