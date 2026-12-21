@@ -22,7 +22,9 @@ RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
                    THEN pg_catalog.left(l.metadata_json->>'enquiry_destination',60) END,
     'month',pg_catalog.left(l.metadata_json->>'enquiry_travel_month',15),
     'budget',pg_catalog.left(l.metadata_json->>'enquiry_budget_label',45),
-    'source',l.lead_source_type::text,
+    'source',CASE WHEN l.lead_source_type::text='contact_form' AND l.insurance_flag IS NOT TRUE
+          AND l.metadata_json->>'website_intent'='agent_onboarding' THEN 'agent_onboarding'
+          ELSE l.lead_source_type::text END,
     'can_view', public.can_view_lead(_staff,l.assigned_to),
     'lead_id',CASE WHEN public.can_view_lead(_staff,l.assigned_to) THEN j.lead_id END)
   FROM private.website_hello_jobs j

@@ -56,7 +56,8 @@ BEGIN
     END IF;
     _route := CASE
       WHEN _src = 'traveler_emi_enquiry' THEN 'jaya'
-      WHEN _src = 'insurance_query' OR (_src = 'contact_form' AND NEW.insurance_flag IS TRUE) THEN 'nanci'
+      WHEN _src = 'insurance_query' OR (_src = 'contact_form' AND
+        (NEW.insurance_flag IS TRUE OR NEW.metadata_json->>'website_intent' = 'agent_onboarding')) THEN 'nanci'
       ELSE 'shibani'
     END;
     _hash := CASE WHEN _phone IS NOT NULL THEN private.website_hello_hash(_phone) END;
@@ -151,6 +152,19 @@ BEGIN
   _stopped := EXISTS (SELECT 1 FROM private.website_hello_stops st WHERE st.phone_hash = _j.phone_hash);
   IF _j.state = 'sending' THEN
     IF _result = 'assigned' THEN
+      -- Only the pinned, single-recipient pilot may verify a delivered template
+      -- and the private brief synchronously. The live queue still needs a webhook.
+      IF _why='pilot_verified' THEN
+        IF _stopped OR _pid IS NULL OR _chan IS NULL OR _agent IS NULL OR _j.provider_id IS NOT NULL
+           OR _agent IS DISTINCT FROM (CASE _j.route WHEN 'jaya' THEN 630635 WHEN 'nanci' THEN 630633 END)
+           OR public.website_thread_permitted(_lead_id,_lease,'pilot') IS NOT TRUE THEN
+          RETURN false;
+        END IF;
+        UPDATE private.website_hello_jobs SET state='assigned', channel_id=_chan, agent_id=_agent,
+          provider_id=_pid, accepted_at=_now, delivery='delivered', reason=_why, lease=NULL
+          WHERE lead_id=_lead_id;
+        RETURN true;
+      END IF;
       -- Customer wrote first with this exact reference; no template was sent.
       IF _why IS DISTINCT FROM 'inbound_verified' OR _provider_id IS NOT NULL OR _j.provider_id IS NOT NULL
          OR _chan IS NULL OR _agent IS NULL
@@ -229,6 +243,138 @@ BEGIN
     RETURN true;
   END IF;
   RETURN false;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.website_hello_list(_limit integer, _offset integer)
+RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = '' AS $$
+DECLARE
+  _uid uuid := (SELECT auth.uid());
+  _lim integer := least(greatest(coalesce(_limit, 50), 0), 50);
+  _off integer := greatest(coalesce(_offset, 0), 0);
+  _out jsonb;
+BEGIN
+  IF _uid IS NULL
+     OR private.current_profile_is_active() IS NOT TRUE
+     OR public.is_ops_member(_uid) IS NOT TRUE THEN
+    RETURN NULL;
+  END IF;
+  WITH v AS (
+    SELECT j.lead_id, j.created_at, j.reference, j.route, CASE WHEN l.lead_source_type::text='contact_form' AND l.insurance_flag IS NOT TRUE
+             AND l.metadata_json->>'website_intent'='agent_onboarding' THEN 'agent_onboarding'
+             ELSE l.lead_source_type::text END AS source,
+           i.state AS inbox_state, i.agent_id AS inbox_agent_id, i.channel_id AS inbox_channel_id, i.reason AS inbox_reason,
+           CASE WHEN st.phone_hash IS NOT NULL THEN 'suppressed' ELSE j.state END AS state,
+           j.agent_id, j.channel_id, j.delivery, j.replied_at, j.accepted_at IS NOT NULL AS accepted
+      FROM private.website_hello_jobs j
+      JOIN public.leads l ON l.id = j.lead_id
+      LEFT JOIN private.website_hello_inbox i ON i.lead_id = j.lead_id
+      LEFT JOIN private.website_hello_stops st ON st.phone_hash = j.phone_hash
+     WHERE public.can_view_lead(_uid, l.assigned_to)
+  )
+  SELECT pg_catalog.jsonb_build_object(
+    'total', (SELECT count(*) FROM v),
+    'rows', coalesce((
+      SELECT pg_catalog.jsonb_agg(pg_catalog.to_jsonb(p) ORDER BY p.created_at DESC, p.lead_id)
+        FROM (SELECT * FROM v ORDER BY created_at DESC, lead_id LIMIT _lim OFFSET _off) p), '[]'::jsonb))
+    INTO _out;
+  RETURN _out;
+END;
+$$;
+
+-- Keep the private fallback topic distinct even when a lead did not request WhatsApp.
+CREATE OR REPLACE FUNCTION public.claim_website_inbox()
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
+DECLARE
+  _now timestamptz;
+  _day_start timestamptz;
+  _s private.website_hello_settings%ROWTYPE;
+  _i private.website_hello_inbox%ROWTYPE;
+  _r record;
+  _phone text;
+  _state text;
+  _reason text;
+  _lease uuid;
+  _made integer;
+  _pass integer;
+BEGIN
+  PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('private.website_hello_inbox:claim', 0));
+  _now := pg_catalog.clock_timestamp();
+  -- Housekeeping: a create is never retried.
+  UPDATE private.website_hello_inbox SET state = 'review', reason = 'create_stale', lease = NULL
+   WHERE state = 'creating' AND leased_at < _now - interval '2 minutes';
+  UPDATE private.website_hello_inbox SET state = 'review', reason = 'verify_stale', lease = NULL
+   WHERE state = 'verifying' AND leased_at < _now - interval '2 minutes';
+  UPDATE private.website_hello_inbox SET state = 'review', reason = 'create_expired'
+   WHERE state = 'queued' AND created_at <= _now - interval '1 hour';
+  UPDATE private.website_hello_inbox SET state = 'review', reason = 'verify_expired', lease = NULL
+   WHERE state = 'waiting' AND coalesce(attempted_at, created_at) <= _now - interval '1 hour';
+  SELECT * INTO _s FROM private.website_hello_settings WHERE id;
+  IF _s.id IS NULL OR _s.inbox_mode NOT IN ('pilot', 'live')
+     OR _s.inbox_enabled_from IS NULL OR _now < _s.inbox_enabled_from THEN
+    RETURN NULL;
+  END IF;
+  _day_start := pg_catalog.date_trunc('day', _now AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata';
+  SELECT count(*) INTO _made FROM private.website_hello_inbox WHERE attempted_at >= _day_start;
+  -- Pass 1: new creates (subject to the daily limit). Pass 2: due verifications.
+  FOR _pass IN 1..2 LOOP
+    CONTINUE WHEN _pass = 1 AND _made >= least(_s.inbox_daily_limit, 500);
+    FOR _i IN
+      SELECT * FROM private.website_hello_inbox
+       WHERE (_pass = 1 AND state = 'queued')
+          OR (_pass = 2 AND state = 'waiting' AND next_verify_at <= _now)
+       ORDER BY CASE WHEN _pass = 1 THEN created_at ELSE next_verify_at END, lead_id
+       LIMIT 20
+       FOR UPDATE SKIP LOCKED
+    LOOP
+      SELECT j.reference, j.route, j.phone_hash, l.mobile_number, l.email,
+             CASE WHEN l.lead_source_type::text='contact_form' AND l.insurance_flag IS NOT TRUE
+          AND l.metadata_json->>'website_intent'='agent_onboarding' THEN 'agent_onboarding'
+          ELSE l.lead_source_type::text END AS source, l.emi_tenure,
+             l.status::text AS status, l.outcome::text AS outcome, l.stage::text AS stage, l.closed_at
+        INTO _r
+        FROM private.website_hello_jobs j JOIN public.leads l ON l.id = j.lead_id
+       WHERE j.lead_id = _i.lead_id;
+      IF NOT FOUND THEN CONTINUE; END IF;
+      _phone := private.website_hello_phone(_r.mobile_number);
+      _state := NULL; _reason := NULL;
+      IF _r.status IN ('converted', 'closed_lost') OR _r.outcome <> 'open'
+         OR _r.stage IN ('won', 'lost', 'archived') OR _r.closed_at IS NOT NULL THEN
+        _state := 'review'; _reason := 'lead_closed';
+      ELSIF private.website_hello_hash(_phone) IS DISTINCT FROM _r.phone_hash
+         OR (_phone IS NULL
+             AND (pg_catalog.btrim(coalesce(_r.email, '')) ~ '^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$') IS NOT TRUE) THEN
+        _state := 'review'; _reason := 'contact_changed';
+      ELSIF _i.created_at < _s.inbox_enabled_from THEN
+        _state := CASE WHEN _pass = 1 THEN 'held' ELSE 'review' END; _reason := 'before_cutoff';
+      ELSIF _s.inbox_mode = 'pilot'
+            AND (_s.pilot_hash IS NULL OR _r.phone_hash IS NULL OR _s.pilot_hash <> _r.phone_hash) THEN
+        _state := CASE WHEN _pass = 1 THEN 'held' ELSE 'review' END; _reason := 'outside_pilot';
+      END IF;
+      IF _state IS NOT NULL THEN
+        UPDATE private.website_hello_inbox SET state = _state, reason = _reason, lease = NULL
+         WHERE lead_id = _i.lead_id;
+        CONTINUE;
+      END IF;
+      _lease := pg_catalog.gen_random_uuid();
+      IF _pass = 1 THEN
+        UPDATE private.website_hello_inbox
+           SET state = 'creating', lease = _lease, leased_at = _now, attempted_at = _now, reason = NULL
+         WHERE lead_id = _i.lead_id;
+      ELSE
+        UPDATE private.website_hello_inbox
+           SET state = 'verifying', lease = _lease, leased_at = _now, verify_count = verify_count + 1
+         WHERE lead_id = _i.lead_id;
+      END IF;
+      RETURN pg_catalog.jsonb_build_object(
+        'lead_id', _i.lead_id, 'lease', _lease, 'reference', _r.reference, 'route', _r.route,
+        'action', CASE WHEN _pass = 1 THEN 'create' ELSE 'verify' END,
+        'channel_id', CASE WHEN _pass = 2 THEN _i.channel_id END,
+        'source', _r.source, 'phone_tail', pg_catalog.right(_phone, 4),
+        'tenure', _r.emi_tenure, 'mode', _s.inbox_mode);
+    END LOOP;
+  END LOOP;
+  RETURN NULL;
 END;
 $$;
 
@@ -317,6 +463,8 @@ RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
       'message',pg_catalog.left(l.message,800),'destination_type',l.destination_type,
       'metadata_json',pg_catalog.jsonb_build_object(
         'website_whatsapp',l.metadata_json->'website_whatsapp',
+        'website_intent',CASE WHEN l.lead_source_type::text='contact_form' AND l.insurance_flag IS NOT TRUE
+             AND l.metadata_json->>'website_intent'='agent_onboarding' THEN 'agent_onboarding' END,
         'enquiry_budget_label',l.metadata_json->'enquiry_budget_label',
         'enquiry_trip_amount',l.metadata_json->'enquiry_trip_amount',
         'enquiry_destination',l.metadata_json->'enquiry_destination',
@@ -437,7 +585,8 @@ BEGIN
       ) ASC, ur.user_id
       LIMIT 1;
   END CASE;
-  IF _insurance_flag IS TRUE AND (_lead_source_type IS NULL OR _source_text='contact_form') THEN
+  IF (_insurance_flag IS TRUE AND (_lead_source_type IS NULL OR _source_text='contact_form'))
+    OR (_source_text='contact_form' AND _incoming_metadata->>'website_intent'='agent_onboarding') THEN
     _target_agent := 630633;
   END IF;
   IF _target_agent IS NOT NULL THEN

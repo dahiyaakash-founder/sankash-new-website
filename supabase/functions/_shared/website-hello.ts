@@ -22,6 +22,8 @@ export type Job = {
   reference: string;
   channel_id: number | null;
   firstName?: string;
+  onboarding?: boolean;
+  namespace?: string;
   destination?: string;
 };
 export type Outcome = {
@@ -92,7 +94,9 @@ export function copyFor(job:Job) {
   const place = words(job.destination, "your trip");
   const trip = /^maldives$/i.test(place) ? "the Maldives" : place;
   const tnpl = job.route === "jaya";
-  const topic = job.route === "nanci" ? "travel insurance enquiry" : "website enquiry";
+  const topic = job.route === "nanci"
+    ? job.onboarding ? "agent onboarding enquiry" : "travel insurance enquiry"
+    : "website enquiry";
   const fields = tnpl ? [name, trip] : [name, topic, agents[job.route].name];
   const body = tnpl
     ? "Hi {{1}} 👋\n\nWe’ve received your holiday EMI enquiry for {{2}}.\n\n*Reply Hi* to discuss your EMI options with Jaya right here.\n\nReply STOP to opt out."
@@ -104,7 +108,8 @@ export function acknowledgement(job: Job) {
   const {fields} = copyFor(job);
   return {
     integrated_number: sender, content_type: "template",
-    payload: { type: "template", template: {
+    payload: { messaging_product: "whatsapp", type: "template", template: {
+      ...(job.namespace ? {namespace:job.namespace} : {}),
       name: chosenTemplate(job), language: { code: "en", policy: "deterministic" },
       to_and_components: [{
         to: ["91" + job.phone],
@@ -125,7 +130,8 @@ export async function processJob(job: Job, key: string, permitted: () => Promise
     || !Object.hasOwn(agents, job.route) || !["lookup","send"].includes(job.action)) return review("invalid_job");
   const rm = agents[job.route];
   const request = async (path: string, method: string, data?: unknown) => {
-    const response = await http(base + path, {
+    const host = path === "whatsapp/whatsapp-outbound-message/bulk/" ? "https://api.msg91.com/api/v5/" : base;
+    const response = await http(host + path, {
       method, redirect: "error", signal: AbortSignal.timeout(5500),
       headers: { authkey: key, "Content-Type": "application/json", Accept: "application/json" },
       body: data === undefined ? undefined : JSON.stringify(data),

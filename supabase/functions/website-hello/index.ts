@@ -1,6 +1,8 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.4";
 import { chosenTemplate, template, generalTemplate, type Job } from "../_shared/website-hello.ts";
 import { runThread } from "../_shared/website-thread.ts";
+import { pilotPlan } from "../_shared/website-pilot-plan.ts";
+import { dispatchPinnedPilot } from "../_shared/website-pilot.mjs";
 import { processInbox, type InboxJob } from "../_shared/website-inbox.ts";
 
 const env = (key: string) => Deno.env.get(key)?.trim() ?? "";
@@ -74,6 +76,42 @@ Deno.serve(async req => {
     if (!context?.lead || !context?.receipt) {
       await finish("review","no_context");
       return empty(204);
+    }
+    // Explicit, server-side pin for a consenting tester who already has a chat.
+    // A missing or changed chat is never a reason to compose another message.
+    const namespace = env("MSG91_WEBSITE_TEMPLATE_NAMESPACE");
+    if(!/^[0-9a-f]{8}(?:_[0-9a-f]{4}){3}_[0-9a-f]{12}$/i.test(namespace)){
+      await finish("review","invalid_namespace");
+      return empty(503);
+    }
+    job.namespace=namespace;
+    const testChat = env("WEBSITE_HELLO_PILOT_CHAT");
+    if (wa === "pilot" && testChat) {
+      const pin = Number(testChat);
+      try {
+        const proof = await dispatchPinnedPilot({
+          plan:pilotPlan(job,context.lead,pin), pin, mobile:job.phone,
+          operator:Number(env("MSG91_WEBSITE_SERVICE_AGENT_ID")), permitted,
+          request:async (path:string,data:Record<string,string>,method:string) => {
+            const query = method==="GET" ? "?"+new URLSearchParams(data) : "";
+            const res = await fetch("https://api.phone91.com"+path+query,{
+              method,redirect:"error",signal:AbortSignal.timeout(4500),
+              headers:{"hello-session":agent,"Content-Type":"application/json"},
+              body:method==="GET"?undefined:JSON.stringify(data),
+            });
+            if(!res.ok) throw Error("provider");
+            return await res.json();
+          },
+        });
+        if(proof.result==="suppressed") await rpc("suppress_website_hello",{_phone:job.phone});
+        const ok = proof.result==="assigned" && "button" in proof && proof.button===true
+          ? await finish("assigned","pilot_verified",proof.provider,proof.channel,proof.agent)
+          : await finish(proof.result==="suppressed"?"suppressed":"review",proof.reason);
+        return empty(ok===true || proof.result==="suppressed" ? 204 : 503);
+      } catch {
+        await finish("review","pilot_unconfirmed");
+        return empty(503);
+      }
     }
     const result = await runThread(job,context.lead,context.receipt,key,agent,wa==="pilot",permitted,
       fetch,Number(env("MSG91_WEBSITE_SERVICE_AGENT_ID")));

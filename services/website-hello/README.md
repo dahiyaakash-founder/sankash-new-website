@@ -9,12 +9,19 @@ For a new, opted-in submission use **Hello → WhatsApp**. Staff should see the 
 | Form | Owner | Hello agent |
 | --- | --- | --- |
 | Holiday EMI / TNPL | Jaya | 630635 |
-| Insurance page, travel insurance checkbox or insurance enquiry | Nanci (Nayansi Sharma) | 630633 |
+| Travel insurance form or selected insurance topic | Nanci (Nayansi Sharma) | 630633 |
+| Agent onboarding enquiry via Contact or Get onboarding help | Nanci (Nayansi Sharma) | 630633 |
 | Agent quote, demo, general, support, other traveller or developer enquiry | Shibani | 630640 |
 
 Consent is optional. The private widget is reserved for callback-only work. The WhatsApp path never creates a duplicate website ticket. The service suppresses repeat claims, holds incompatible owners for review and checks STOP, the exact sender, the unique recipient, the channel, an authenticated delivery receipt and the time and body of the delivered message before attaching details. A plain Hi, a business app echo or an agent's name cannot prove a match. A missing or ambiguous match must be reviewed without resending.
 
-For TNPL the internal note contains the name, callable number, destination, budget, month and selected trip estimate when provided. For insurance it includes the contact and submitted requirement. Only use a private note in the verified ticket. Trip cost and the amount to finance are different. For example, if the trip estimate is ₹1.5 lakh, ask how much the customer would like to finance and for how many months. Never put customer details into a WhatsApp reply as a fallback if notes fail.
+For TNPL the internal note contains the name, callable number, destination, budget, month and selected trip estimate when provided. For insurance and onboarding it includes the contact, company and submitted requirement. Direct registration stays on the agent portal. A person selecting the agent audience alone has not requested onboarding. Only use a private note in the verified ticket. Trip cost and the amount to finance are different. For example, if the trip estimate is ₹1.5 lakh, ask how much the customer would like to finance and for how many months. Never put customer details into a WhatsApp reply as a fallback if notes fail.
+
+### Test on an existing WhatsApp conversation
+
+Keep the live switch off. In a disposable environment only, use pilot mode with an exact test phone hash in both the database and the function. Configure WEBSITE_HELLO_PILOT_CHAT with the verified test chat ID and MSG91_WEBSITE_SERVICE_AGENT_ID with the signed-in sender ID. Never store the credential in the repository. A closed session, draft, unrecognised owner or ambiguous result blocks this test. The optional pin is ignored in live mode.
+
+For each approved test use one fresh, opted-in form and an isolated database with a limit of one. Keep the normal daily and repeat-phone protections unchanged. Observe the new delivered template, Hi button, matching private note and owner on the same channel after any provider reassignment. One conversation has one current owner. Only this explicitly pinned test can release a previous test assignment between Jaya and Nanci. A passing pilot does not establish delivery to a new customer. A separate first-contact rehearsal must verify the deployed function, production-shaped credentials and provider events before rollout.
 
 ### Callback-only channel
 
@@ -52,10 +59,12 @@ The callback brief includes the request type, reference, constrained travel fiel
 | WEBSITE_CALLBACK_MODE | Leave unset until the staff binding and owner check are both validated. Use enabled to activate. |
 | MSG91_WEBSITE_HOOK | Independent high-entropy random header secret, at least 32 bytes. Required before enabling any customer send. |
 | WEBSITE_HELLO_MODE | off, pilot or live. Keep off throughout the admin-only ticket test. |
+| MSG91_WEBSITE_TEMPLATE_NAMESPACE | Sender-specific namespace shown in the approved MSG91 template code. Configure on the server only. |
+| WEBSITE_HELLO_PILOT_CHAT | Optional verified open chat ID for the isolated WhatsApp pilot. Unset during a first-contact test and in live mode. |
 | WEBSITE_HELLO_APPROVED_TEMPLATE | TNPL only. Set to sk_website_tnpl_v2 after Meta approval, sender verification and pilot authorization. |
 | WEBSITE_HELLO_APPROVED_GENERAL | For other enquiries only. Leave unset until sk_website_enquiry_v2 is approved separately. |
 | MSG91_WEBSITE_SERVICE_AGENT | Requires a provider-authorized, isolated service identity for Hello reads and private notes. Never use a staff browser session, cookie or personal token. Leave unset if unavailable. |
-| MSG91_WEBSITE_SERVICE_AGENT_ID | Optional dedicated automation agent ID. A verified template sent and owned by this identity can be handed back to the correct agent. Never set this to a staff or admin ID. |
+| MSG91_WEBSITE_SERVICE_AGENT_ID | In live mode only a dedicated automation agent can release a verified template to the correct agent. The isolated, pinned test uses the authenticated test operator ID, never a copied session credential. |
 | WEBSITE_HELLO_PILOT_HASH | Lowercase SHA-256 of the authorized ten-digit internal mobile number for a WhatsApp pilot |
 
 ## Verification required before deployment

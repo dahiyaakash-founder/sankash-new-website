@@ -10,7 +10,7 @@ const routes = {jaya:"Jaya",shibani:"Shibani",ayushi:"Ayushi",nanci:"Nanci"};
 const topics: Record<string,string> = {
   traveler_emi_enquiry:"Holiday EMI", agent_quote_review:"Agent quote review",
   traveler_quote_unlock:"Trip review", insurance_query:"Travel insurance",
-  contact_form:"Contact form", demo_request:"Demo request", support_request:"Support",
+  agent_onboarding:"Agent onboarding", contact_form:"Contact form", demo_request:"Demo request", support_request:"Support",
   integration_query:"Integration help", sandbox_access_request:"Sandbox access", production_access_request:"Production access",
 };
 const when = new Intl.DateTimeFormat("en-IN",{timeZone:"Asia/Kolkata",day:"numeric",month:"short",hour:"numeric",minute:"2-digit"});
@@ -81,7 +81,7 @@ export default function OpsHello() {
           <Button size="sm" asChild><a href="https://control.msg91.com/app/m/l/hello" target="_blank" rel="noopener noreferrer">Open Hello<ExternalLink size={14}/></a></Button>
         </div>
       </header>
-      <p className="text-sm">Use Website Enquiries for the internal handoff. Reply to customers in WhatsApp. Owners shown here reflect the last verified handoff.</p>
+      <p className="text-sm">Open the assigned WhatsApp conversation to read the private brief and reply. Owners reflect the last verified handoff.</p>
       {error ? <p role="alert" className="rounded-lg border p-4">Couldn’t load MSG91 status. <Link to="/ops/leads" className="underline">Open Leads</Link> to continue follow-up.</p>
         : !result ? <p role="status">Checking handoffs…</p>
         : !result.rows.length ? <p className="rounded-xl border p-5">No tracked enquiries on this page. <Link className="underline" to="/ops/leads">See all leads</Link></p>
@@ -93,7 +93,7 @@ export default function OpsHello() {
             <div><time dateTime={row.created_at}>{when.format(new Date(row.created_at))}</time>
               <Link to={"/ops/leads/"+row.lead_id} className="block font-mono text-sm font-semibold text-primary underline underline-offset-4">{row.reference}</Link>
             </div>
-            <div><strong>{["ayushi", "nanci"].includes(row.route) ? "Travel insurance" : topics[row.source] ?? "Website enquiry"}</strong>
+            <div><strong>{row.source !== "agent_onboarding" && ["ayushi", "nanci"].includes(row.route) ? "Travel insurance" : topics[row.source] ?? "Website enquiry"}</strong>
               <p className="text-xs text-muted-foreground">Intended for {routes[row.route]}</p></div>
             <div><span className="block lg:hidden text-xs text-muted-foreground">Website ticket</span>
               <span className={row.inbox_state === "review" ? "font-semibold text-destructive" : ""}>{staff(row)}</span>

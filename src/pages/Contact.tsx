@@ -35,7 +35,7 @@ const quickActions = [
     icon: Users,
     label: "Start agent onboarding",
     description: "Understand how SanKash fits your travel agency",
-    link: "/for-travel-agents",
+    link: "/contact?intent=onboarding",
   },
   {
     icon: Code,
@@ -86,7 +86,8 @@ const escalationPaths = [
 
 const Contact = () => {
   const [searchParams] = useSearchParams();
-  const insuranceIntent = searchParams.get("intent") === "insurance";
+  const intent = searchParams.get("intent");
+  const topic = intent === "onboarding" || intent === "insurance" ? intent : "general";
   const isDemoIntent = searchParams.get("intent") === "demo";
   const [savedId, setSavedId] = useState("");
   const [phone, setPhone] = useState("");
@@ -97,15 +98,15 @@ const Contact = () => {
   const formRef = useRef<HTMLFormElement>(null);
   const formSectionRef = useRef<HTMLDivElement>(null);
 
-  // Preselect the product on the insurance landing path.
+  // A product-specific link opens the form with an editable choice.
   useEffect(() => {
-    if ((isDemoIntent || insuranceIntent) && formSectionRef.current) {
+    if ((isDemoIntent || topic !== "general") && formSectionRef.current) {
       const timer = setTimeout(() => {
         formSectionRef.current?.scrollIntoView?.({ behavior: "smooth", block: "start" });
       }, 400);
       return () => clearTimeout(timer);
     }
-  }, [isDemoIntent, insuranceIntent]);
+  }, [isDemoIntent, topic]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -120,6 +121,7 @@ const Contact = () => {
     if (!fullName) { setFormError("Full name is required."); setSubmitting(false); return; }
     if (!email) { setFormError("Work email is required."); setSubmitting(false); return; }
 
+    const onboarding = !isDemoIntent && data.get("topic") === "onboarding";
     const audienceMap: Record<string, "traveler" | "agent" | "developer" | "partner" | "other"> = {
       "Travel Agent / OTA": "agent",
       "Distribution Partner": "partner",
@@ -127,23 +129,27 @@ const Contact = () => {
       "Traveler": "traveler",
       "Other": "other",
     };
+    const audience = onboarding ? "agent" : audienceMap[String(data.get("audience"))] ?? "other";
     try {
       const { lead } = await createLeadWithDedup({
         full_name: fullName,
         email: email || null,
         mobile_number: (data.get("phone") as string)?.trim() || null,
-        metadata_json: { website_whatsapp: whatsappChoice(data, phone) },
+        metadata_json: {
+          website_whatsapp: whatsappChoice(data, phone),
+          ...(onboarding ? { website_intent: "agent_onboarding" } : {}),
+        },
         company_name: (data.get("company") as string)?.trim() || null,
         message: (data.get("message") as string)?.trim() || null,
-        audience_type: audienceMap[(data.get("audience") as string)] ?? "other",
-        insurance_flag: !isDemoIntent && data.get("travelInsurance") === "yes",
+        audience_type: audience,
+        insurance_flag: !isDemoIntent && data.get("topic") === "insurance",
         lead_source_page: "contact",
         lead_source_type: isDemoIntent ? "demo_request" : "contact_form",
       });
       if (isDemoIntent) {
-        trackDemoRequestSubmit({ audience_type: audienceMap[(data.get("audience") as string)] ?? "other" });
+        trackDemoRequestSubmit({ audience_type: audience });
       } else {
-        trackContactFormSubmit({ source_type: "contact_form", audience_type: audienceMap[(data.get("audience") as string)] ?? "other" });
+        trackContactFormSubmit({ source_type: "contact_form", audience_type: audience });
       }
       setSavedId(lead.id);
       setSubmitted(true);
@@ -377,13 +383,17 @@ const Contact = () => {
                     </select>
                   </div>
                   {!isDemoIntent && (
-                  <label className="flex items-center gap-2 text-sm font-medium">
-                    <input key={String(insuranceIntent)} type="checkbox" name="travelInsurance" value="yes"
-                      defaultChecked={insuranceIntent} className="h-4 w-4 accent-primary" />
-                    My enquiry is about travel insurance
-                  </label>
-                )}
-                <div>
+                    <label className="block text-xs font-medium">
+                      What do you need help with?
+                      <select key={topic} name="topic" defaultValue={topic}
+                        className="mt-1.5 w-full px-4 py-2.5 rounded-xl border bg-background text-sm focus:outline-none focus:ring-2 focus:ring-ring">
+                        <option value="general">General enquiry</option>
+                        <option value="insurance">Travel insurance</option>
+                        <option value="onboarding">Agent onboarding</option>
+                      </select>
+                    </label>
+                  )}
+                  <div>
                     <label className="block text-xs font-medium mb-1.5">Message</label>
                     <textarea name="message" rows={3} className="w-full px-4 py-2.5 rounded-xl border bg-background text-sm focus:outline-none focus:ring-2 focus:ring-ring resize-none" />
                   </div>

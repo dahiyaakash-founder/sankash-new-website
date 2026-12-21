@@ -42,9 +42,9 @@ describe("contact and integration submission flows", () => {
   it.each([true, false])("passes the customer’s insurance choice (%s) from the insurance CTA", async (selected) => {
     createLeadWithDedup.mockResolvedValueOnce({lead:{id:"lead-ti"}, isDuplicate:false});
     const {container} = render(<MemoryRouter initialEntries={["/contact?intent=insurance"]}><Contact /></MemoryRouter>);
-    const box = screen.getByRole("checkbox", {name:/about travel insurance/i});
-    expect(box).toBeChecked();
-    if (!selected) fireEvent.click(box);
+    const topic = screen.getByRole("combobox", {name:/what do you need help with/i});
+    expect(topic).toHaveValue("insurance");
+    if (!selected) fireEvent.change(topic,{target:{value:"general"}});
     fireEvent.change(container.querySelector('input[name="fullName"]')!, {target:{value:"Trial"}});
     fireEvent.change(container.querySelector('input[name="email"]')!, {target:{value:"trial@example.com"}});
     fireEvent.submit(screen.getByRole("button", {name:/submit/i}).closest("form")!);
@@ -52,6 +52,22 @@ describe("contact and integration submission flows", () => {
     expect(createLeadWithDedup).toHaveBeenCalledWith(expect.objectContaining({
       lead_source_type:"contact_form", lead_source_page:"contact", insurance_flag:selected,
     }));
+  });
+
+  it.each(["onboarding","insurance","general"])("honours the final topic %s even for an agent", async (choice) => {
+    createLeadWithDedup.mockResolvedValueOnce({lead:{id:"lead-oa"}, isDuplicate:false});
+    const {container} = render(<MemoryRouter initialEntries={["/contact?intent=onboarding"]}><Contact /></MemoryRouter>);
+    const topic = screen.getByRole("combobox", {name:/what do you need help with/i});
+    expect(topic).toHaveValue("onboarding");
+    fireEvent.change(topic,{target:{value:choice}});
+    fireEvent.change(container.querySelector('input[name="fullName"]')!, {target:{value:"Trial"}});
+    fireEvent.change(container.querySelector('input[name="email"]')!, {target:{value:"trial@example.com"}});
+    fireEvent.submit(screen.getByRole("button", {name:/submit/i}).closest("form")!);
+    await screen.findByText("Thank you!");
+    const payload = createLeadWithDedup.mock.calls[0][0];
+    expect(payload.audience_type).toBe("agent");
+    expect(payload.insurance_flag).toBe(choice === "insurance");
+    expect(payload.metadata_json.website_intent).toBe(choice === "onboarding" ? "agent_onboarding" : undefined);
   });
 
   it("renders the contact thank-you state after a valid submission", async () => {

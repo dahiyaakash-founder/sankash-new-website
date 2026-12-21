@@ -13,6 +13,7 @@ const topics: Record<string, string> = {
   agent_quote_review: "a travel agent has requested a quote review",
   traveler_quote_unlock: "a traveller wants help with a trip or quote",
   insurance_query: "a customer needs help with travel insurance",
+  agent_onboarding: "a travel agent requested onboarding help",
   demo_request: "a business has requested a demo",
   support_request: "a customer has requested support",
   contact_form: "a visitor has a general enquiry",
@@ -46,7 +47,7 @@ export function brief(job: InboxJob) {
   if (!/^SK-[A-F0-9]{12}$/.test(job.reference) || !Object.hasOwn(topics, job.source) ||
       !Object.hasOwn(agents, job.route)) throw Error("invalid_job");
   const trial = job.mode === "pilot";
-  const topic = job.route === "nanci" ? topics.insurance_query : topics[job.source];
+  const topic = job.route === "nanci" && job.source !== "agent_onboarding" ? topics.insurance_query : topics[job.source];
   const months = job.source === "traveler_emi_enquiry"
     ? /^(3|6|9|12|18|24)(?: months?)?$/i.exec(String(job.tenure))?.[1] : null;
   const emi = !trial && job.source === "traveler_emi_enquiry";

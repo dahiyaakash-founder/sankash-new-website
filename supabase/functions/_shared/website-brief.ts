@@ -20,9 +20,11 @@ export function briefText(job:Job, lead:unknown, pilot:boolean) {
   const emi = lead.lead_source_type === "traveler_emi_enquiry";
   const ti = lead.lead_source_type === "insurance_query" ||
     (lead.lead_source_type === "contact_form" && lead.insurance_flag === true);
-  if (job.route !== (emi ? "jaya" : ti ? "nanci" : "shibani")) throw Error("brief_mismatch");
+  const onboarding = !ti && lead.lead_source_type === "contact_form" && m.website_intent === "agent_onboarding";
+  if (!!job.onboarding !== onboarding || job.route !== (emi ? "jaya" : ti || onboarding ? "nanci" : "shibani"))
+    throw Error("brief_mismatch");
   const agent = agents[job.route].name;
-  const label = emi ? "TNPL · DIRECT CUSTOMER" : ti ? "TRAVEL INSURANCE" : "ENQUIRY";
+  const label = emi ? "TNPL · DIRECT CUSTOMER" : ti ? "TRAVEL INSURANCE" : onboarding ? "AGENT ONBOARDING" : "ENQUIRY";
   const name = clean(lead.full_name,80);
   const month = clean(m.enquiry_travel_month,16);
   const budget = clean(m.enquiry_budget_label,48);
@@ -34,7 +36,7 @@ export function briefText(job:Job, lead:unknown, pilot:boolean) {
   const request = clean(lead.message,800);
   const text = [
     "🟠 WEBSITE LEAD · " + label,
-    pilot && "INTERNAL TEST · No call",
+    pilot && "INTERNAL TEST · No call, reply or follow-up.",
     [name, "+91" + job.phone, email].filter(Boolean).join(" · "),
     [company,city].filter(Boolean).join(" · "),
     emi && "Holiday EMI",
@@ -44,8 +46,7 @@ export function briefText(job:Job, lead:unknown, pilot:boolean) {
     (!emi || !dest || !month || !budget) && request && "Customer request — “" + request + "”",
     "Assigned to " + agent + " · " + job.reference,
     emi && !pilot && "Ask how much they want to finance and over how many months. Use the trip estimate above.",
-    pilot ? agent + ", once the customer replies, please send one personal follow-up in this WhatsApp chat. No call."
-      : "Follow up in this WhatsApp chat. Check for a customer reply before sending a personal message.",
+    !pilot && "Follow up in this WhatsApp chat. Check for a customer reply before sending a personal message.",
   ].filter(Boolean).join("\n");
   return text;
 }

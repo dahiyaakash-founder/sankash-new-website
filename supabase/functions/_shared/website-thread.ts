@@ -57,7 +57,9 @@ export async function runThread(job:Job, lead:unknown, receipt:Receipt, key:stri
   const rm=agents[job.route];
   const firstName=typeof lead.full_name === "string" ? lead.full_name : undefined;
   const destination=typeof lead.metadata_json.enquiry_destination === "string" ? lead.metadata_json.enquiry_destination : undefined;
-  job={...job,firstName,destination};
+  const onboarding=lead.lead_source_type==="contact_form" && lead.insurance_flag!==true &&
+    lead.metadata_json.website_intent==="agent_onboarding";
+  job={...job,firstName,destination,onboarding};
   if (receipt.delivery==="failed") return failure("delivery_failed");
   const hello=async(path:string, body?:unknown)=>{
     const res=await http("https://api.phone91.com"+path,{

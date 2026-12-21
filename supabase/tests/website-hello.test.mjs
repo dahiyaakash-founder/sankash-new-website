@@ -36,7 +36,8 @@ for(const [route,name] of [["jaya","Jaya"],["shibani","Shibani"],["nanci","Nanci
     assert.equal(calls[0].url.searchParams.get("queue"),"91"+job.phone);
     assert.equal(calls[1].opts.method,"POST");
     assert.equal(calls[1].opts.redirect,"error");
-    assert.equal(calls[1].url.host,"control.msg91.com");
+    assert.equal(calls[1].url.host,"api.msg91.com");
+    assert.equal(calls[1].json.payload.messaging_product,"whatsapp");
     assert.equal(calls[1].json.integrated_number,"919289306006");
     assert.equal(calls[1].json.payload.template.name,route==="jaya"?template:generalTemplate);
     const parts=calls[1].json.payload.template.to_and_components;
