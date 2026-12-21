@@ -1,5 +1,6 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.4";
 import { chosenTemplate, template, generalTemplate, type Job } from "../_shared/website-hello.ts";
+import { deliveryTrial } from "../_shared/website-v5-trial.ts";
 import { runThread } from "../_shared/website-thread.ts";
 import { pilotPlan } from "../_shared/website-pilot-plan.ts";
 import { dispatchPinnedPilot } from "../_shared/website-pilot.mjs";
@@ -26,12 +27,22 @@ Deno.serve(async req => {
   const agent = env("MSG91_WEBSITE_SERVICE_AGENT");
   const hook = env("MSG91_WEBSITE_HOOK");
   const approved = [env("WEBSITE_HELLO_APPROVED_TEMPLATE"),env("WEBSITE_HELLO_APPROVED_GENERAL")];
+  // A closed conversation must use the V5 template path. An obsolete pin
+  // never authorizes a different recipient or an automatic fallback send.
+  if (wa==="pilot" && env("WEBSITE_HELLO_PILOT_CHAT") &&
+      env("WEBSITE_HELLO_PILOT_STATE")==="closed") return empty(503);
   const isolatedChat=mode==="off" && wa==="pilot" && Boolean(env("WEBSITE_HELLO_PILOT_CHAT"))
     && /^[0-9a-f]{64}$/.test(env("WEBSITE_HELLO_PILOT_HASH"))
     && !!agent && agent!==widget && agent!==key && /^\d+$/.test(env("MSG91_WEBSITE_SERVICE_AGENT_ID"));
+  const stage=env("WEBSITE_HELLO_TEST_STAGE");
+  const probe=stage==="first_contact_delivery" && wa==="pilot" && mode==="off" &&
+    !env("WEBSITE_HELLO_PILOT_CHAT") && !agent && !!key && key!==widget &&
+    hook.length>=32 && hook!==key && hook!==widget &&
+    /^[0-9a-f]{64}$/.test(env("WEBSITE_HELLO_PILOT_HASH"));
+  if (stage && !probe) return empty(503);
   const allowChat = (mode==="live" || mode==="off") && ["pilot","live"].includes(wa)
     && (approved[0]===template || approved[1]===generalTemplate)
-    && (isolatedChat || (!!key && !!agent && hook.length>=32 && new Set([key,agent,hook,widget]).size===4));
+    && (isolatedChat || probe || (!!key && !!agent && hook.length>=32 && new Set([key,agent,hook,widget]).size===4));
   const allowWidget = !!widget && (pilot || (mode==="live" && !!key && key!==widget));
   if ((!allowWidget && !allowChat) || (wa && wa !== "off" && !allowChat)) return empty(503);
   try {
@@ -94,7 +105,7 @@ Deno.serve(async req => {
       try {
         const proof = await dispatchPinnedPilot({
           plan:pilotPlan(job,context.lead,pin), pin, mobile:job.phone,
-          closed:env("WEBSITE_HELLO_PILOT_STATE")==="closed",
+          closed:false,
           operator:Number(env("MSG91_WEBSITE_SERVICE_AGENT_ID")), permitted,
           request:async (path:string,data:Record<string,string>,method:string) => {
             const query = method==="GET" ? "?"+new URLSearchParams(data) : "";
@@ -117,7 +128,23 @@ Deno.serve(async req => {
         return empty(503);
       }
     }
-    const result = await runThread(job,context.lead,context.receipt,key,agent,wa==="pilot",permitted,
+    // Only a verified Meta reply can stand in for a missing outbound row.
+    // Public form metadata never populates the receipt.
+    const confirmedReply = job.action==="lookup"
+      ? await rpc("website_hello_v5_proof",{...lease,_mode:wa}) : null;
+    if (probe) {
+      // There is no automatic second send or pilot-to-live promotion.
+      if (job.action==="lookup") {
+        const issue = context.receipt.delivery==="failed" ? "delivery_failed" :
+          confirmedReply ? "handoff_not_enabled" : "";
+        const done=await finish(issue ? "review" : "waiting",issue || "await_reply");
+        return empty(done===true ? 204 : 503);
+      }
+      const test=await deliveryTrial(job,context.lead,key,permitted);
+      const done=await finish(test.result,test.reason,test.provider);
+      return empty(done===true ? 204 : 503);
+    }
+    const result = await runThread(job,context.lead,{...context.receipt,confirmedReply},key,agent,wa==="pilot",permitted,
       fetch,Number(env("MSG91_WEBSITE_SERVICE_AGENT_ID")));
     if (result.result === "suppressed") await rpc("suppress_website_hello",{_phone:job.phone});
     const ok = await finish(result.result,result.reason,result.provider,result.channel,result.agent);

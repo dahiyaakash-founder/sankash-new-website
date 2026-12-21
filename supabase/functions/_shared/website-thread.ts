@@ -6,6 +6,7 @@ type Receipt = {
   provider_id?: string | null;
   delivery?: string | null;
   created_at: string;
+  confirmedReply?: {kind:"button"|"reply";when:string} | null;
 };
 type Snapshot = Ticket & { note: boolean; replied: boolean };
 const failure = (reason:string):Outcome => ({result:"review",reason});
@@ -24,6 +25,9 @@ export function inspectHistory(job:Job, receipt:Receipt, channel:string, history
   if (!Number.isFinite(created)) throw Error("lookup_invalid");
   const expected=normalize(copyFor(job).text);
   const delivered = !!receipt.provider_id && ["delivered","read"].includes(receipt.delivery ?? "");
+  const proof = receipt.confirmedReply;
+  const replyTime = Date.parse(proof?.when ?? "");
+  let quotedReplies = 0;
   for (const row of history.data.data) {
     if (!object(row) || row.channel !== channel || !object(row.message)) throw Error("thread_changed");
     const m=row.message;
@@ -37,6 +41,16 @@ export function inspectHistory(job:Job, receipt:Receipt, channel:string, history
     if (["text","button","quick_reply"].includes(String(m.message_type)) && m.sender_id === null && !m.is_echo_message && !m.status) {
       if (isStop(text)) stop=true;
       if (when >= created-5000) lastInbound=Math.max(lastInbound,when);
+      // V5 outbound templates do not appear in Hello. This proof is returned
+      // only by the leased RPC after matching the signed delivery and reply IDs.
+      // Also require a unique customer event on this exact WhatsApp ticket.
+      const sameKind = proof?.kind==="button"
+        ? ["button","quick_reply"].includes(String(m.message_type)) && text.trim()==="Hi"
+        : proof?.kind==="reply" && m.message_type==="text" && !!text.trim();
+      if (delivered && sameKind && history.data.window_expired===false &&
+          Number.isFinite(time) && time >= created && replyTime >= time-5000 &&
+          replyTime <= time+86400000 && when >= created-5000 &&
+          Math.abs(when-replyTime) <= 15000) quotedReplies++;
     }
     if (delivered && m.message_type==="template" && Array.isArray(m.content) &&
         ["delivered","read"].includes(String(m.status)) && Math.abs(when-time) < 120000 &&
@@ -46,7 +60,9 @@ export function inspectHistory(job:Job, receipt:Receipt, channel:string, history
       matches++;
     }
   }
-  if (matches>1) throw Error("ambiguous_match");
+  if (matches>1 || quotedReplies>1) throw Error("ambiguous_match");
+  if (matches===0 && quotedReplies===1)
+    return {stop,note,submittedBy:0,hasReference:true,replied:true};
   return {stop,note,submittedBy,hasReference:matches===1,replied:sent>0 && lastInbound>sent && history.data.window_expired===false};
 }
 
@@ -61,9 +77,9 @@ export async function runThread(job:Job, lead:unknown, receipt:Receipt, key:stri
     lead.metadata_json.website_intent==="agent_onboarding";
   job={...job,firstName,destination,onboarding};
   if (receipt.delivery==="failed") return failure("delivery_failed");
-  const hello=async(path:string, body?:unknown)=>{
+  const hello=async(path:string, body?:unknown, method=body ? "POST":"GET")=>{
     const res=await http("https://api.phone91.com"+path,{
-      redirect:"error",method:body ? "POST":"GET",signal:AbortSignal.timeout(4500),
+      redirect:"error",method,signal:AbortSignal.timeout(4500),
       headers:{"hello-session":agentToken,"Content-Type":"application/json"},
       body:body ? JSON.stringify(body):undefined,
     });
@@ -74,7 +90,7 @@ export async function runThread(job:Job, lead:unknown, receipt:Receipt, key:stri
   };
   let pin=job.channel_id;
   const inspect=async():Promise<Snapshot|null>=>{
-    const query=new URLSearchParams({type:"open",queue:"91"+job.phone,page_size:"5",start_from:"0"});
+    const query=new URLSearchParams({type:"open",cc_inboxes:"65514",queue:"91"+job.phone,page_size:"5",start_from:"0"});
     const list=await hello("/v3/pubnub-channels/?"+query);
     const rows=list.chat_channels;
     if (!Array.isArray(rows) || rows.length>1 || list.total_chat_count!==rows.length) throw Error("ambiguous_match");
@@ -103,7 +119,12 @@ export async function runThread(job:Job, lead:unknown, receipt:Receipt, key:stri
   try {
     // Validate the private data against the leased record before any send.
     briefText(job,lead,pilot);
-    const result=await processJob(job,key,permitted,http,()=>false,inspect);
+    const result=await processJob(job,key,permitted,http,()=>false,inspect,async(id,agent)=>{
+      if (pin!==id || agent!==rm.id) throw Error("thread_changed");
+      const saved=await hello("/v3/pubnub-channels/"+id,
+        {assignee_type:"agent",assignee_id:agent},"PUT");
+      return {success:saved.success===true};
+    });
     if (result.result!=="assigned" || !result.channel || result.agent!==rm.id) return result;
     const chat=await inspect();
     if (chat?.stop) return {result:"suppressed",reason:"stop_received"};
@@ -111,6 +132,11 @@ export async function runThread(job:Job, lead:unknown, receipt:Receipt, key:stri
       return failure("thread_changed");
     if (!chat.note) {
       const body=privateNote(job,chat.id,lead,pilot);
+      if (receipt.confirmedReply && chat.replied && !pilot) {
+        body.content.text += "\nWhatsApp acknowledgement delivered. Customer replied to the website message.\n" +
+          "Acknowledgement sent to customer\n" + copyFor(job).text;
+      }
+      if (pilot) body.content.mentioned_agent_id=[];
       // No customer-send fallback. A lost POST or missing readback is reviewed manually.
       const saved=await hello("/v2/send/",body);
       if (saved.success!==true) return failure("note_unconfirmed");
