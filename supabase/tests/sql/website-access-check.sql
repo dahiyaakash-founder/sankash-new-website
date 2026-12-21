@@ -96,7 +96,7 @@ BEGIN
     AND NOT EXISTS (SELECT FROM private.website_hello_access_checks));
   -- An expired leftover does not block a new mint.
   INSERT INTO private.website_hello_access_checks (nonce_hash, created_at, expires_at)
-  VALUES (pg_catalog.repeat('0', 64), pg_catalog.clock_timestamp() - interval '2 minutes', pg_catalog.clock_timestamp() - interval '1 minute');
+  VALUES (pg_catalog.repeat('0', 64), pg_catalog.statement_timestamp() - interval '2 minutes', pg_catalog.statement_timestamp() - interval '1 minute');
   _n := private.mint_website_hello_access_check();
   r := r || jsonb_build_object('expired_leftover_replaced', (SELECT count(*) = 1 FROM private.website_hello_access_checks));
 
