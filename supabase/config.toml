@@ -7,3 +7,7 @@ verify_jwt = false
 # Dedicated secret header authenticated before processing MSG91 events.
 [functions.website-hello-events]
 verify_jwt = false
+
+# Scheduled queue check. Authenticated in code by the platform job credential; no schedule is attached yet.
+[functions.website-hello-tick]
+verify_jwt = false

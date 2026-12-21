@@ -78,6 +78,13 @@
       "when": 1797860705533,
       "tag": "0010_website_hello_v5_receipt_proof",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1797862555401,
+      "tag": "0011_website_hello_scheduled_wake",
+      "breakpoints": true
     }
   ]
 }
