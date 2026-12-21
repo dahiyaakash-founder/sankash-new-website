@@ -75,7 +75,8 @@ Deno.serve(async req => {
       await finish("review","no_context");
       return empty(204);
     }
-    const result = await runThread(job,context.lead,context.receipt,key,agent,wa==="pilot",permitted);
+    const result = await runThread(job,context.lead,context.receipt,key,agent,wa==="pilot",permitted,
+      fetch,Number(env("MSG91_WEBSITE_SERVICE_AGENT_ID")));
     if (result.result === "suppressed") await rpc("suppress_website_hello",{_phone:job.phone});
     const ok = await finish(result.result,result.reason,result.provider,result.channel,result.agent);
     return empty(ok === true || result.result === "suppressed" ? 204 : 503);

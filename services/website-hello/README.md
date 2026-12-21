@@ -55,6 +55,7 @@ The callback brief includes the request type, reference, constrained travel fiel
 | WEBSITE_HELLO_APPROVED_TEMPLATE | TNPL only. Set to sk_website_tnpl_v2 after Meta approval, sender verification and pilot authorization. |
 | WEBSITE_HELLO_APPROVED_GENERAL | For other enquiries only. Leave unset until sk_website_enquiry_v2 is approved separately. |
 | MSG91_WEBSITE_SERVICE_AGENT | Requires a provider-authorized, isolated service identity for Hello reads and private notes. Never use a staff browser session, cookie or personal token. Leave unset if unavailable. |
+| MSG91_WEBSITE_SERVICE_AGENT_ID | Optional dedicated automation agent ID. A verified template sent and owned by this identity can be handed back to the correct agent. Never set this to a staff or admin ID. |
 | WEBSITE_HELLO_PILOT_HASH | Lowercase SHA-256 of the authorized ten-digit internal mobile number for a WhatsApp pilot |
 
 ## Verification required before deployment

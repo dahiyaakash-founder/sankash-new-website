@@ -9,7 +9,7 @@ type Receipt = {
 };
 type Snapshot = Ticket & { note: boolean; replied: boolean };
 const failure = (reason:string):Outcome => ({result:"review",reason});
-const normalize = (s:unknown) => typeof s === "string" ? s.replace(/\*/g,"").replace(/\s+/g," ").trim() : "";
+const normalize = (s:unknown) => typeof s === "string" ? s.replace(/<br\s*\/?>/gi," ").replace(/\*/g,"").replace(/\s+/g," ").trim() : "";
 const waId = (value:unknown) => typeof value === "string" ? value.replace(/^\+/,"") : String(value);
 
 // A client reply can be a plain Hi. Prove the handoff with the delivered provider
@@ -18,7 +18,7 @@ const waId = (value:unknown) => typeof value === "string" ? value.replace(/^\+/,
 export function inspectHistory(job:Job, receipt:Receipt, channel:string, history:unknown) {
   if (!object(history) || history.success !== true || !object(history.data) ||
       !Array.isArray(history.data.data)) throw Error("lookup_invalid");
-  let matches=0, note=false, stop=false, lastInbound=0, sent=0;
+  let matches=0, note=false, stop=false, lastInbound=0, sent=0, submittedBy=0;
   const time = Date.parse(receipt.accepted_at ?? "");
   const created = Date.parse(receipt.created_at);
   if (!Number.isFinite(created)) throw Error("lookup_invalid");
@@ -34,7 +34,7 @@ export function inspectHistory(job:Job, receipt:Receipt, channel:string, history
     if (m.type === "note" && text.includes(job.reference) && text.includes("WEBSITE LEAD")) note=true;
     if (m.type !== "whatsapp") continue;
     const when=Number(row.timetoken);
-    if (m.message_type==="text" && m.sender_id === null && !m.is_echo_message && !m.status) {
+    if (["text","button","quick_reply"].includes(String(m.message_type)) && m.sender_id === null && !m.is_echo_message && !m.status) {
       if (isStop(text)) stop=true;
       if (when >= created-5000) lastInbound=Math.max(lastInbound,when);
     }
@@ -42,15 +42,16 @@ export function inspectHistory(job:Job, receipt:Receipt, channel:string, history
         ["delivered","read"].includes(String(m.status)) && Math.abs(when-time) < 120000 &&
         when >= created-5000 && m.content.some(c=>object(c) && c.type==="BODY" && normalize(c.text)===expected)) {
       sent=when;
+      submittedBy=positive(m.sender_id) ? m.sender_id : 0;
       matches++;
     }
   }
   if (matches>1) throw Error("ambiguous_match");
-  return {stop,note,hasReference:matches===1,replied:sent>0 && lastInbound>sent && history.data.window_expired===false};
+  return {stop,note,submittedBy,hasReference:matches===1,replied:sent>0 && lastInbound>sent && history.data.window_expired===false};
 }
 
 export async function runThread(job:Job, lead:unknown, receipt:Receipt, key:string, agentToken:string,
-  pilot:boolean, permitted:()=>Promise<boolean>, http:typeof fetch=fetch):Promise<Outcome> {
+  pilot:boolean, permitted:()=>Promise<boolean>, http:typeof fetch=fetch, serviceAgentId?:number):Promise<Outcome> {
   if (!agentToken || agentToken===key || !object(lead) || !object(lead.metadata_json) ||
       !Object.hasOwn(agents,job.route) || !await permitted()) return failure("no_permission");
   const rm=agents[job.route];
@@ -88,7 +89,14 @@ export async function runThread(job:Job, lead:unknown, receipt:Receipt, key:stri
     if (owner!==null && (!positive(owner) || t.assignee_type!=="agent")) throw Error("protected_owner");
     pin=t.id;
     const history=await hello("/v3/get-history/",{channel:t.channel,origin:"whatsapp",start_from:1,page_size:30});
-    return {id:t.id,owner,...inspectHistory(job,receipt,t.channel,history)};
+    const proof=inspectHistory(job,receipt,t.channel,history);
+    // A template can move ownership back to its composer. Only release a
+    // dedicated, explicitly configured service identity after receipt matching.
+    // The same conditions must still hold on the read immediately before PUT.
+    const serviceOwned=job.action==="lookup" && proof.hasReference && positive(serviceAgentId) &&
+      !Object.values(agents).some(agent=>agent.id===serviceAgentId) &&
+      owner===serviceAgentId && proof.submittedBy===serviceAgentId;
+    return {id:t.id,owner:serviceOwned ? null : owner,...proof};
   };
   try {
     // Validate the private data against the leased record before any send.

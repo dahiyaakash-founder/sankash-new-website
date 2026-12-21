@@ -42,7 +42,7 @@ test("Hi is bound to the delivered template. A WhatsApp business echo is never a
   assert.throws(()=>read([{...ack(),channel:"another"}]));
 });
 
-function fixture({job=j,owner=null,existing=false,conflict={},stop=false,delayed=false,fail=false,missing=false,empty=false}={}){
+function fixture({job=j,owner=null,existing=false,conflict={},stop=false,delayed=false,fail=false,missing=false,empty=false,composer=null}={}){
   const writes=[];
   let posted=existing;
   const http=async(url,options)=>{
@@ -60,7 +60,9 @@ function fixture({job=j,owner=null,existing=false,conflict={},stop=false,delayed
       assignee_type:owner?"agent":null,...conflict});
     if(path==="/v3/get-history/") {
       assert.equal(data.channel,"test");
-      const rows=[reply,...(delayed?[]:[ack(job)])];
+      const delivered=ack(job);
+      delivered.message.sender_id=composer;
+      const rows=[reply,...(delayed?[]:[delivered])];
       if(stop)rows.unshift(row({...reply.message,content:{text:"STOP"}}));
       if(posted)rows.unshift(row({type:"note",content:{text:"WEBSITE LEAD "+job.reference}}));
       return Response.json(history(...rows));
@@ -139,4 +141,24 @@ test("an existing Jaya conversation is pinned for a new consented acknowledgemen
   const pending=await runThread(j,lead,{...receipt,delivery:"sent"},"v5","service",true,allow,delayed.http);
   assert.equal(pending.result,"waiting");
   assert.equal(delayed.writes.length,0);
+});
+
+test("matches Hello HTML line breaks, ignores a business echo and recognizes the Hi button",()=>{
+  const template=ack();
+  template.message.content[0].text=copyFor(j).text.replaceAll("\n","<br />");
+  template.message.content.push({type:"BUTTONS",buttons:[{text:"Hi",type:"QUICK_REPLY"}]});
+  const h=history(row({...reply.message,message_type:"button"},now+2000),template);
+  assert.equal(inspectHistory(j,receipt,"test",h).replied,true);
+});
+
+test("only the configured service composer can give up automatic ownership",async()=>{
+  for (const [owner,composer,configured,expected] of [
+    [777,777,777,true],[777,777,undefined,false],[777,778,777,false],
+    [778,777,777,false],[agents.nanci.id,agents.nanci.id,agents.nanci.id,false],
+  ]) {
+    const f=fixture({owner,composer});
+    const r=await runThread(j,lead,receipt,"v5","service",true,allow,f.http,configured);
+    assert.equal(r.result,expected?"assigned":"existing");
+    assert.equal(f.writes.length,expected?2:0);
+  }
 });
