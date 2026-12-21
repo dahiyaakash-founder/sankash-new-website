@@ -1837,6 +1837,7 @@ export type Database = {
         Returns: boolean
       }
       claim_website_hello: { Args: never; Returns: Json }
+      claim_website_inbox: { Args: never; Returns: Json }
       finish_website_hello: {
         Args: {
           _agent_id: number
@@ -1844,6 +1845,17 @@ export type Database = {
           _lead_id: string
           _lease: string
           _provider_id: string
+          _reason: string
+          _result: string
+        }
+        Returns: boolean
+      }
+      finish_website_inbox: {
+        Args: {
+          _agent_id: number
+          _channel_id: number
+          _lead_id: string
+          _lease: string
           _reason: string
           _result: string
         }
@@ -1889,6 +1901,7 @@ export type Database = {
       }
       stop_website_hello: { Args: { _lead_id: string }; Returns: boolean }
       suppress_website_hello: { Args: { _phone: string }; Returns: boolean }
+      take_website_hello_wake: { Args: { _token: string }; Returns: boolean }
       upsert_lead_with_dedup: {
         Args: {
           _audience_type?: Database["public"]["Enums"]["audience_type"]
@@ -1914,12 +1927,33 @@ export type Database = {
         Returns: Json
       }
       website_hello_claim_once: { Args: { _nonce: string }; Returns: Json }
+      website_hello_event: {
+        Args: {
+          _kind: string
+          _phone: string
+          _provider_id: string
+          _reference: string
+        }
+        Returns: boolean
+      }
       website_hello_find: { Args: { _reference: string }; Returns: string }
+      website_hello_list: {
+        Args: { _limit: number; _offset: number }
+        Returns: Json
+      }
+      website_hello_matched: {
+        Args: { _lead_id: string; _lease: string }
+        Returns: boolean
+      }
       website_hello_permitted: {
         Args: { _lead_id: string; _lease: string }
         Returns: boolean
       }
       website_hello_status: { Args: { _lead_id: string }; Returns: Json }
+      website_inbox_permitted: {
+        Args: { _lead_id: string; _lease: string }
+        Returns: boolean
+      }
     }
     Enums: {
       app_role: "admin" | "team_member" | "super_admin" | "team_supervisor"
