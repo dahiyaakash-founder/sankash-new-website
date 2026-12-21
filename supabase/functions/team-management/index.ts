@@ -10,6 +10,10 @@ Deno.serve(async (req) => {
     return new Response("ok", { headers: corsHeaders });
   }
 
+  const reply = (status: number, error?: string) =>
+    Response.json(error ? { error } : { success: true }, { status, headers: corsHeaders });
+  if (req.method !== "POST") return reply(405, "Method not allowed");
+
   try {
     const authHeader = req.headers.get("Authorization");
     if (!authHeader) {
@@ -28,7 +32,7 @@ Deno.serve(async (req) => {
       global: { headers: { Authorization: authHeader } },
     });
     const { data: { user: caller } } = await callerClient.auth.getUser();
-    if (!caller) {
+    if (!caller || caller.is_anonymous || (caller.banned_until && Date.parse(caller.banned_until) > Date.now())) {
       return new Response(JSON.stringify({ error: "Invalid session" }), {
         status: 401,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
@@ -40,12 +44,15 @@ Deno.serve(async (req) => {
 
     const body = await req.json();
     const { action } = body;
-    // ── ACTIVATE (self-service, no admin check needed) ──
+    const { data: profile, error: profileError } = await adminClient.from("profiles")
+      .select("status").eq("user_id", caller.id).maybeSingle();
+    if (profileError || profile?.status !== "active") return reply(403, "Active staff access required");
+
+    // Accounts are provisioned by an administrator. An older password setup
+    // client may confirm an existing activation but must never change status.
     if (action === "activate") {
-      await adminClient.from("profiles").update({ status: "active" }).eq("user_id", caller.id);
-      return new Response(JSON.stringify({ success: true }), {
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
+      const { data: member, error } = await adminClient.rpc("is_ops_member", { _user_id: caller.id });
+      return !error && member === true ? reply(200) : reply(403, "Active staff access required");
     }
 
     // Check caller is super_admin or admin
@@ -57,7 +64,7 @@ Deno.serve(async (req) => {
       _user_id: caller.id,
       _role: "admin",
     });
-    if (!isSuperAdmin && !isAdmin) {
+    if (isSuperAdmin !== true && isAdmin !== true) {
       return new Response(JSON.stringify({ error: "Only admins can manage team" }), {
         status: 403,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
@@ -194,52 +201,32 @@ Deno.serve(async (req) => {
       });
     }
 
-    // ── DISABLE USER ──
-    if (action === "disable") {
+    // Only an active administrator can change another staff account's status.
+    if (action === "disable" || action === "reactivate") {
       const { user_id } = body;
-
-      // Prevent disabling self or super_admin
-      if (user_id === caller.id) {
-        return new Response(JSON.stringify({ error: "Cannot disable yourself" }), {
-          status: 403,
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
-        });
+      if (typeof user_id !== "string" || !user_id || user_id === caller.id) {
+        return reply(403, "Choose a different staff account");
       }
-      const { data: targetIsSuperAdmin } = await adminClient.rpc("has_role", {
-        _user_id: user_id,
-        _role: "super_admin",
+      const { data: targetSuper, error: targetError } = await adminClient.rpc("has_role", {
+        _user_id: user_id, _role: "super_admin",
       });
-      if (targetIsSuperAdmin) {
-        return new Response(JSON.stringify({ error: "Cannot disable super_admin" }), {
-          status: 403,
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
-        });
+      if (targetError || targetSuper !== false) return reply(403, "Cannot change this account");
+
+      const disabled = action === "disable";
+      const { data: target, error: lookupError } = await adminClient.from("profiles")
+        .select("status").eq("user_id", user_id).maybeSingle();
+      if (lookupError || !target || (!disabled && target.status !== "disabled")) {
+        return reply(409, "Refresh the team list and check the account status");
       }
-
-      // Ban user in auth
-      await adminClient.auth.admin.updateUserById(user_id, { ban_duration: "876000h" });
-
-      // Update profile status
-      await adminClient.from("profiles").update({ status: "disabled" }).eq("user_id", user_id);
-
-      return new Response(JSON.stringify({ success: true }), {
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      const { error: authError } = await adminClient.auth.admin.updateUserById(user_id, {
+        ban_duration: disabled ? "876000h" : "none",
       });
-    }
-
-    // ── REACTIVATE USER ──
-    if (action === "reactivate") {
-      const { user_id } = body;
-
-      // Unban user
-      await adminClient.auth.admin.updateUserById(user_id, { ban_duration: "none" });
-
-      // Update profile status
-      await adminClient.from("profiles").update({ status: "active" }).eq("user_id", user_id);
-
-      return new Response(JSON.stringify({ success: true }), {
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
+      if (authError) return reply(503, "Unable to change account access");
+      const { data: updated, error: updateError } = await adminClient.from("profiles")
+        .update({ status: disabled ? "disabled" : "active" })
+        .eq("user_id", user_id).eq("status", target.status).select("user_id").maybeSingle();
+      if (updateError || !updated) return reply(503, "Check the account and profile status before retrying");
+      return reply(200);
     }
 
     if (action === "reinvite") {
@@ -253,8 +240,8 @@ Deno.serve(async (req) => {
       status: 400,
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
-  } catch (err) {
-    return new Response(JSON.stringify({ error: (err as Error).message }), {
+  } catch {
+    return new Response(JSON.stringify({ error: "Could not complete the team action." }), {
       status: 500,
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });

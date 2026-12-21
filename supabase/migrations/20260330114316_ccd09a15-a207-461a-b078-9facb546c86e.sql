@@ -35,21 +35,18 @@ AS $$
   )
 $$;
 
--- Update bootstrap to create super_admin
+-- Fresh and partial restores must never allow a client to provision an admin.
 CREATE OR REPLACE FUNCTION public.bootstrap_first_admin(_user_id uuid)
 RETURNS boolean
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path TO 'public'
+LANGUAGE sql
+IMMUTABLE
+SECURITY INVOKER
+SET search_path = ''
 AS $$
-BEGIN
-  IF NOT EXISTS (SELECT 1 FROM public.user_roles WHERE role IN ('admin', 'super_admin')) THEN
-    INSERT INTO public.user_roles (user_id, role) VALUES (_user_id, 'super_admin') ON CONFLICT DO NOTHING;
-    RETURN true;
-  END IF;
-  RETURN false;
-END;
+  SELECT false;
 $$;
+
+REVOKE ALL ON FUNCTION public.bootstrap_first_admin(uuid) FROM PUBLIC, anon, authenticated;
 
 -- Update admin_exists
 CREATE OR REPLACE FUNCTION public.admin_exists()
