@@ -26,3 +26,16 @@ test("both database installation paths retire first-admin setup", () => {
     "GRANT EXECUTE ON FUNCTION public.bootstrap_first_admin(uuid) TO service_role;",
   ]);
 });
+
+test("no intermediate Supabase restore step enables self-provisioning", () => {
+  const folder = new URL("../migrations/", import.meta.url);
+  for (const file of readdirSync(folder).filter(x => x.endsWith(".sql"))) {
+    const sql = readFileSync(new URL(file, folder), "utf8");
+    const definitions = sql.match(/CREATE OR REPLACE FUNCTION public\.bootstrap_first_admin\([\s\S]*?\$\$;/gi) ?? [];
+    for (const definition of definitions) {
+      assert.match(definition, /SECURITY INVOKER/i, file);
+      assert.match(definition, /AS \$\$\s*SELECT false;\s*\$\$;/i, file);
+      assert.match(sql, /REVOKE ALL ON FUNCTION public\.bootstrap_first_admin\(uuid\) FROM PUBLIC, anon, authenticated;/i, file);
+    }
+  }
+});
