@@ -36,6 +36,13 @@
       "when": 1797820606855,
       "tag": "0004_lock_first_admin_and_lead_imports",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1797822260722,
+      "tag": "0005_private_trip_documents_and_drop_first_admin",
+      "breakpoints": true
     }
   ]
 }
