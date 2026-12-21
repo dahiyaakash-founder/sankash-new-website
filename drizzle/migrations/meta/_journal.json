@@ -29,6 +29,13 @@
       "when": 1797794326747,
       "tag": "0003_restrict_remaining_maintenance_functions",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797820606855,
+      "tag": "0004_lock_first_admin_and_lead_imports",
+      "breakpoints": true
     }
   ]
 }
