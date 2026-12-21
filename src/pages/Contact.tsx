@@ -1,10 +1,11 @@
+import { whatsappChoice } from "@/lib/website-whatsapp";
 import { useState, useRef, useEffect } from "react";
 import { useSearchParams } from "react-router-dom";
 import SiteLayout from "@/components/SiteLayout";
 import { createLeadWithDedup } from "@/lib/leads-service";
 import { trackContactFormSubmit, trackDemoRequestSubmit, trackSupportClick } from "@/lib/analytics";
 import { SANKASH_DOCS_URL, SANKASH_PUBLIC_CONTACT } from "@/lib/constants";
-import WhatsAppSupportLink from "@/components/WhatsAppSupportLink";
+import WhatsAppSupportLink, { EnquiryChat, WhatsAppOptIn } from "@/components/WhatsAppSupportLink";
 import SEOHead, { contactPageSchema } from "@/components/SEOHead";
 import { Button } from "@/components/ui/button";
 import { motion } from "framer-motion";
@@ -86,6 +87,8 @@ const escalationPaths = [
 const Contact = () => {
   const [searchParams] = useSearchParams();
   const isDemoIntent = searchParams.get("intent") === "demo";
+  const [savedId, setSavedId] = useState("");
+  const [phone, setPhone] = useState("");
   const [submitted, setSubmitted] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -123,10 +126,11 @@ const Contact = () => {
       "Other": "other",
     };
     try {
-      await createLeadWithDedup({
+      const { lead } = await createLeadWithDedup({
         full_name: fullName,
         email: email || null,
         mobile_number: (data.get("phone") as string)?.trim() || null,
+        metadata_json: { website_whatsapp: whatsappChoice(data, phone) },
         company_name: (data.get("company") as string)?.trim() || null,
         message: (data.get("message") as string)?.trim() || null,
         audience_type: audienceMap[(data.get("audience") as string)] ?? "other",
@@ -138,6 +142,7 @@ const Contact = () => {
       } else {
         trackContactFormSubmit({ source_type: "contact_form", audience_type: audienceMap[(data.get("audience") as string)] ?? "other" });
       }
+      setSavedId(lead.id);
       setSubmitted(true);
     } catch {
       setFormError("Something went wrong. Please try again.");
@@ -315,10 +320,11 @@ const Contact = () => {
                   <p className="text-muted-foreground text-sm">
                     We'll be in touch within 24 hours.
                   </p>
+                  <EnquiryChat leadId={savedId} topic={isDemoIntent ? "demo" : "contact"} />
                 </div>
               ) : (
                 <form
-                  ref={formRef}
+                  ref={formRef} data-clarity-mask="true"
                   onSubmit={handleSubmit}
                   className="p-5 sm:p-8 rounded-2xl border bg-card space-y-5"
                 >
@@ -350,7 +356,7 @@ const Contact = () => {
                   <div className="grid sm:grid-cols-2 gap-4">
                     <div>
                       <label className="block text-xs font-medium mb-1.5">Phone</label>
-                      <input name="phone" type="tel" className="w-full px-4 py-2.5 rounded-xl border bg-background text-sm focus:outline-none focus:ring-2 focus:ring-ring" />
+                      <input name="phone" type="tel" autoComplete="tel" value={phone} onChange={e => setPhone(e.target.value)} className="w-full px-4 py-2.5 rounded-xl border bg-background text-sm focus:outline-none focus:ring-2 focus:ring-ring" />
                     </div>
                     <div>
                       <label className="block text-xs font-medium mb-1.5">Company</label>
@@ -371,6 +377,7 @@ const Contact = () => {
                     <label className="block text-xs font-medium mb-1.5">Message</label>
                     <textarea name="message" rows={3} className="w-full px-4 py-2.5 rounded-xl border bg-background text-sm focus:outline-none focus:ring-2 focus:ring-ring resize-none" />
                   </div>
+                  <WhatsAppOptIn phone={phone} busy={submitting} />
                   {formError && (
                     <p className="text-sm text-destructive font-medium">{formError}</p>
                   )}

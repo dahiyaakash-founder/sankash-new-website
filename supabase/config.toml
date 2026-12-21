@@ -1,1 +1,5 @@
 project_id = "getrckogktmhklqtsjmu"
+
+# Authenticated with a pinned Ed25519 worker public key. No browser access.
+[functions.website-hello]
+verify_jwt = false

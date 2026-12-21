@@ -180,3 +180,21 @@ test("only workers run batch jobs, and admin reports stay private", async () => 
   assert.equal((await call("daily-report", {}, "manager")).status, 200);
   assert.equal((await call("daily-report", {}, "internal")).status, 200);
 });
+
+test("anonymous intent metadata cannot grant consent for a later callback", async () => {
+  const consent = {version:"website_enquiry_v1",granted:true};
+  lead.metadata_json = {website_whatsapp:consent};
+  const result = await call("capture-traveler-contact", { ...guest, full_name:"Fixture", mobile_number:"9000000000",
+    intent_snapshot: { website_whatsapp:consent } });
+  assert.equal(result.status,200);
+  assert.equal(lead.metadata_json.website_whatsapp.granted,false);
+});
+
+test("explicit consent is captured exactly once alongside the existing trip", async () => {
+  const consent = {version:"website_enquiry_v1",granted:true};
+  const form = { ...guest, full_name:"Fixture", mobile_number:"9000000000", website_whatsapp:consent };
+  assert.equal((await call("capture-traveler-contact",form)).status,200);
+  assert.equal((await call("capture-traveler-contact",{...form,website_whatsapp:undefined})).status,200);
+  assert.deepEqual(lead.metadata_json.website_whatsapp,consent);
+  assert.equal(writes.filter(w=>w.table==="leads").length,1);
+});

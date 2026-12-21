@@ -1,3 +1,4 @@
+import { findHello } from "./website-hello-ops";
 /**
  * Leads service — handles all Supabase lead operations.
  * Used by both website forms (anon insert) and ops dashboard (authenticated CRUD).
@@ -225,7 +226,13 @@ export async function fetchLeads(opts: {
     query = query.or("email.not.is.null,mobile_number.not.is.null");
   }
 
-  if (search) {
+  const referenceLookup = search && findHello(search);
+  if (referenceLookup) {
+    const { data: leadId, error } = await referenceLookup;
+    if (error) throw error;
+    if (!leadId) return { data: [] as LeadRow[], count: 0 };
+    query = query.eq("id", leadId);
+  } else if (search) {
     query = query.or(`full_name.ilike.%${search}%,email.ilike.%${search}%,company_name.ilike.%${search}%,mobile_number.ilike.%${search}%`);
   }
   if (status) query = query.eq("status", status);

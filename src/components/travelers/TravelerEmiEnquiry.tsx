@@ -1,3 +1,5 @@
+import { EnquiryChat, WhatsAppOptIn } from "@/components/WhatsAppSupportLink";
+import { whatsappChoice } from "@/lib/website-whatsapp";
 import React, { useRef, useState } from "react";
 import { indianMobile } from "@/lib/indian-mobile";
 import { formatINR } from "@/lib/emi-calculator";
@@ -33,6 +35,7 @@ const TravelerEmiEnquiry = ({requested, requestId}:{requested?:number; requestId
   const [travelMonth, setTravelMonth] = useState("");
   const [mobile, setMobile] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [savedId, setSavedId] = useState("");
   const [submitted, setSubmitted] = useState(false);
   React.useEffect(() => {
     if (requested) {
@@ -57,7 +60,7 @@ const TravelerEmiEnquiry = ({requested, requestId}:{requested?:number; requestId
   const mobileValid = indianMobile(mobile);
   const canSubmit = destination.trim() && budget && travelMonth && mobileValid && !submitting;
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!canSubmit || !mobileValid) return;
     setError("");
@@ -65,7 +68,7 @@ const TravelerEmiEnquiry = ({requested, requestId}:{requested?:number; requestId
     setSubmitting(true);
     try {
       const budgetLabel = BUDGET_OPTIONS.find(b => b.value === budget)?.label ?? budget;
-      await createLeadWithDedup({
+      const { lead } = await createLeadWithDedup({
         full_name: "Traveler Enquiry",
         mobile_number: mobileValid,
         audience_type: "traveler",
@@ -75,6 +78,7 @@ const TravelerEmiEnquiry = ({requested, requestId}:{requested?:number; requestId
         destination_type: destination.trim(),
         message: `Holiday EMI enquiry: ${destination.trim()}, budget ${budgetLabel}, travel month ${travelMonth}` + (amount ? `, selected trip ${formatINR(amount)}` : ""),
         metadata_json: {
+          website_whatsapp: whatsappChoice(new FormData(e.currentTarget), mobileValid),
           enquiry_destination: destination.trim(),
           enquiry_budget: budget,
           enquiry_budget_label: budgetLabel,
@@ -90,6 +94,7 @@ const TravelerEmiEnquiry = ({requested, requestId}:{requested?:number; requestId
         budget,
       });
 
+      setSavedId(lead.id);
       setSubmitted(true);
       setMobile("");
       setDestination("");
@@ -117,6 +122,7 @@ const TravelerEmiEnquiry = ({requested, requestId}:{requested?:number; requestId
         <p className="text-sm text-muted-foreground">
           Our team will review your holiday EMI options and reach out on your mobile number shortly.
         </p>
+        <EnquiryChat leadId={savedId} topic="emi" />
         <Button
           variant="outline"
           size="sm"
@@ -230,6 +236,7 @@ const TravelerEmiEnquiry = ({requested, requestId}:{requested?:number; requestId
         </div>
       </div>
 
+      <WhatsAppOptIn phone={mobile} busy={submitting} />
       {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
       {!canSubmit && !submitting && <p role="status" className="text-xs text-muted-foreground">
         To continue, add {[

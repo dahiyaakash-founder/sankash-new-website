@@ -309,7 +309,7 @@ describe("traveler quote review fallback", () => {
     fireEvent.click(await screen.findByText("Continue with our team"));
     fireEvent.change(screen.getByPlaceholderText("Full name"), { target: { value: "QA Traveller" } });
     fireEvent.change(screen.getByPlaceholderText("10-digit mobile"), { target: { value: "+91 98765 43210" } });
-    fireEvent.click(screen.getByText("Continue on WhatsApp"));
+    fireEvent.click(screen.getByRole("button", {name: "Request a review"}));
     expect(await screen.findByText(/The file did not upload/)).toBeInTheDocument();
     expect(createLeadWithDedupMock).toHaveBeenCalledWith(expect.objectContaining({
       mobile_number: "9876543210", quote_file_url: null,

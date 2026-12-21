@@ -1,3 +1,4 @@
+import WebsiteHelloStatus from "@/components/ops/WebsiteHelloStatus";
 import "@/components/journey/controls.css";
 import { useEffect, useState, useCallback } from "react";
 import { useParams, Link } from "react-router-dom";
@@ -146,6 +147,7 @@ const OpsLeadDetail = () => {
   const { id } = useParams<{ id: string }>();
   const { user, role } = useAuth();
   const [lead, setLead] = useState<LeadRow | null>(null);
+  const [legacyChatId, setLegacyChatId] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [status, setStatus] = useState<string>("");
@@ -323,9 +325,9 @@ const OpsLeadDetail = () => {
               <a href={`tel:${lead.mobile_number}`}>
                 <Button variant="outline" size="sm" className="gap-1.5 text-xs"><Phone size={13} /> Call</Button>
               </a>
-              <a href={`https://wa.me/${lead.mobile_number.replace(/[^0-9]/g, "")}`} target="_blank" rel="noopener noreferrer">
+              {legacyChatId === lead.id && !meta?.website_whatsapp && <a href={`https://wa.me/${lead.mobile_number.replace(/[^0-9]/g, "")}`} target="_blank" rel="noopener noreferrer">
                 <Button variant="outline" size="sm" className="gap-1.5 text-xs"><MessageCircle size={13} /> WhatsApp</Button>
-              </a>
+              </a>}
               <Button variant="ghost" size="sm" className="gap-1.5 text-xs" onClick={() => copyToClipboard(lead.mobile_number!, "Phone")}>
                 <Copy size={13} /> Copy phone
               </Button>
@@ -342,6 +344,8 @@ const OpsLeadDetail = () => {
             </>
           )}
         </div>
+
+        <WebsiteHelloStatus key={lead.id} leadId={lead.id} onLegacy={setLegacyChatId} />
 
         <div className="grid lg:grid-cols-3 gap-6">
           {/* Left column */}

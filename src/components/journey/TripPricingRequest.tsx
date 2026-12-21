@@ -1,3 +1,5 @@
+import { EnquiryChat, WhatsAppOptIn } from "@/components/WhatsAppSupportLink";
+import { whatsappChoice } from "@/lib/website-whatsapp";
 import { useId, useState, type FormEvent } from "react";
 import { CheckCircle2, Phone } from "lucide-react";
 import { indianMobile } from "@/lib/indian-mobile";
@@ -39,6 +41,7 @@ export default function TripPricingRequest({ leadId, fileCount, status, onStatus
         lead_id: leadId,
         full_name: name.trim(),
         mobile_number: number,
+        website_whatsapp: whatsappChoice(new FormData(event.currentTarget), number),
         intent_snapshot: {
           ...buildTravelerIntentSnapshot({
             context: "contact_capture", current_lead_id: leadId, file_count: fileCount,
@@ -61,10 +64,13 @@ export default function TripPricingRequest({ leadId, fileCount, status, onStatus
   }
 
   if (status === "saved") return (
+    <div className="space-y-3">
     <p className="sk-reveal flex gap-2 rounded-xl bg-accent p-4 text-sm" role="status">
       <CheckCircle2 size={20} className="shrink-0" />
       Callback requested. Our team has your trip details and can contact you about pricing.
     </p>
+    <EnquiryChat leadId={leadId} topic="pricing" />
+    </div>
   );
 
   return (
@@ -87,6 +93,7 @@ export default function TripPricingRequest({ leadId, fileCount, status, onStatus
           <Input id={id + "-phone"} type="tel" autoComplete="tel" required maxLength={18}
             placeholder="10-digit mobile" value={mobile} disabled={busy} onChange={e => setMobile(e.target.value)} />
           <p className="text-xs text-muted-foreground">By requesting a call you agree that SanKash can call you about this trip.</p>
+          <WhatsAppOptIn phone={mobile} busy={busy} />
           {error && <p role="alert" className="text-xs text-destructive">
             {error} <a href="/contact" target="_blank" rel="noopener noreferrer" className="underline">Talk to us</a>
           </p>}

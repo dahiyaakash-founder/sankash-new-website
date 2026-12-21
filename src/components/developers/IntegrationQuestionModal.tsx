@@ -1,3 +1,4 @@
+import { EnquiryChat } from "@/components/WhatsAppSupportLink";
 import { useState } from "react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
@@ -15,6 +16,7 @@ interface IntegrationQuestionModalProps {
 }
 
 const IntegrationQuestionModal = ({ open, onOpenChange }: IntegrationQuestionModalProps) => {
+  const [savedId, setSavedId] = useState("");
   const [submitted, setSubmitted] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -38,7 +40,7 @@ const IntegrationQuestionModal = ({ open, onOpenChange }: IntegrationQuestionMod
     }
 
     try {
-      await createLeadWithDedup({
+      const { lead } = await createLeadWithDedup({
         full_name: name,
         email: email,
         message: question || null,
@@ -48,6 +50,7 @@ const IntegrationQuestionModal = ({ open, onOpenChange }: IntegrationQuestionMod
         metadata_json: { product_interest: product || "general" },
       });
       trackIntegrationQuestionSubmit();
+      setSavedId(lead.id);
       setSubmitted(true);
     } catch {
       setError("Something went wrong. Please try again.");
@@ -77,6 +80,7 @@ const IntegrationQuestionModal = ({ open, onOpenChange }: IntegrationQuestionMod
                 Our integration team will respond on your work email.
               </DialogDescription>
             </DialogHeader>
+            <EnquiryChat leadId={savedId} topic="developer" />
             <Button onClick={handleClose} variant="outline" className="mt-4">Close</Button>
           </div>
         ) : (
