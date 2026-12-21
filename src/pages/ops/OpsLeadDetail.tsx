@@ -7,7 +7,7 @@ import {
   fetchTeamMembers,
   type LeadRow, type LeadStatus, type LeadNote, type LeadPriority, type TeamMember,
 } from "@/lib/leads-service";
-import { fetchLeadAttachments, attachmentRef, signStaffDocument, type LeadAttachment, type StaffDocument } from "@/lib/attachments-service";
+import { fetchLeadAttachments, attachmentRef, signStaffDocument, storedQuotePath, type LeadAttachment, type StaffDocument } from "@/lib/attachments-service";
 import ItineraryAnalysisDrawer from "@/components/ops/ItineraryAnalysisDrawer";
 import LeadTripIntelligencePanel from "@/components/ops/LeadTripIntelligencePanel";
 import { fetchLeadActivity, logActivity, type LeadActivityEntry } from "@/lib/activity-service";
@@ -439,7 +439,10 @@ const OpsLeadDetail = () => {
                     );
                   })}
                   {/* Legacy quote file fallback */}
-                  {attachments.length === 0 && lead.quote_file_url && (
+                  {attachments.length === 0 && lead.quote_file_url && !storedQuotePath(lead.quote_file_url) && (
+                    <p className="text-sm text-muted-foreground">This older quote has no verified file. Request a copy if needed.</p>
+                  )}
+                  {attachments.length === 0 && lead.quote_file_url && storedQuotePath(lead.quote_file_url) && (
                     <div className="flex items-center gap-3 p-3 rounded-lg bg-muted/50 border border-border/50">
                       <div className="w-8 h-8 rounded-lg bg-accent flex items-center justify-center shrink-0">
                         <FileText size={16} className="text-primary" />
