@@ -1913,6 +1913,12 @@ export type Database = {
         }
         Returns: Json
       }
+      website_hello_claim_once: { Args: { _nonce: string }; Returns: Json }
+      website_hello_find: { Args: { _reference: string }; Returns: string }
+      website_hello_permitted: {
+        Args: { _lead_id: string; _lease: string }
+        Returns: boolean
+      }
       website_hello_status: { Args: { _lead_id: string }; Returns: Json }
     }
     Enums: {
