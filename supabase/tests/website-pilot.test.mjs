@@ -39,6 +39,8 @@ function exercise(topic,options={}) {
       owner=operator;
       return {success:true};
     }
+    if(isClosed && (data.chat_id!=null || data.to!=="91"+mobile || data.to!==data.payload.to))
+      throw Error("missing or mismatched compose recipient");
     if(options.timeout)throw Error("unknown");
     isClosed=false;
     add({...data,sender_id:null,is_auto_response:true,status:options.delivery??"delivered",content:[
@@ -67,6 +69,7 @@ for (const [topic,kind,label,owner] of [
   assert.equal(send.type,"whatsapp");
   assert.equal(send.message_type,"template");
   assert.equal(send.payload.to,"91"+mobile);
+  assert.equal(send.to,undefined);
   assert.equal(send.payload.template.to_and_components,undefined);
   assert.equal(send.payload.template.components[0].type,"body");
   assert.ok(f.plan.rendered.includes(kind));
@@ -109,9 +112,16 @@ test("expired chat uses one approved template compose and checks the unique reop
   const [template,note,assign]=f.writes;
   assert.equal(template.chat_id,undefined);
   assert.equal(template.payload.to,"91"+mobile);
+  assert.equal(template.to,template.payload.to);
   assert.equal(note.type,"note");
   assert.equal(note.chat_id,pin);
   assert.equal(assign.assignee_id,agents.nanci.id);
+});
+test("compose refuses a mismatched template destination before any write",async()=>{
+  const f=exercise("insurance",{closed:true,expired:true,existing:agents.nanci.id});
+  f.plan.send.payload.to="919000000009";
+  assert.equal((await f.run()).reason,"invalid_job");
+  assert.equal(f.writes.length,0);
 });
 test("closed-ticket pilot refuses cross-owner, STOP, active reply window or a second ticket",async()=>{
   for(const o of [{existing:agents.jaya.id},{stop:true},{expired:false},{extraOpen:true}]) {
