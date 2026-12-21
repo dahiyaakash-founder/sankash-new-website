@@ -71,7 +71,12 @@ export async function dispatchPinnedPilot({plan,operator,pin,mobile,permitted,re
     if (!await permitted()) return review("no_permission");
     stage="send_unconfirmed";
     const outgoing={...send};
-    if (closed) delete outgoing.chat_id;
+    if (closed) {
+      // Hello routes a compose using the outer recipient. Use only the validated
+      // template destination, never a separate value supplied by the caller.
+      delete outgoing.chat_id;
+      outgoing.to=send.payload.to;
+    }
     const sentAt=Date.now();
     const sent=await request("/v2/send/",outgoing,"POST");
     if (!sent?.success) return review(stage);
