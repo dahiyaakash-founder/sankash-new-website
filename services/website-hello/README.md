@@ -95,6 +95,30 @@ Use a separate status rule restricted to the website template for each of sent, 
 
 Confirm the real provider message IDs and request IDs before enabling sends. Missing correlations are never guessed. The pilot must include an out-of-order receipt, duplicate event, a generic reply, a referenced reply and a STOP.
 
+## Insurance pilot handoff (off unless the database owner authorises one job)
+
+Guard: handoff.sql (migration 0014, website_hello_pilot_handoff). Worker step: supabase/functions/_shared/website-handoff.ts. It adds no environment variable and no send code. Without an authorisation row the worker behaves exactly as before.
+
+Authorise, as the database owner, while dispatch, WhatsApp mode and inbox mode are all off and nothing is queued:
+
+    SELECT private.authorize_website_hello_handoff('<sha-256 of the 10-digit pilot number>', 30);
+
+It allows one job for that number for at most 30 minutes. private.withdraw_website_hello_handoff() removes an unused one. Then enable the delivery-only pilot as usual and submit the one consented insurance Contact enquiry. Read the result (states and reasons only) with:
+
+    SELECT private.website_hello_handoff_status('<lead id>');
+
+What the worker does with a live authorisation:
+
+1. Before the send it asks the database to arm this exact leased job. If any pilot condition is missing, or the runtime has no EdgeRuntime.waitUntil, the job is held (handoff_not_ready, handoff_runtime_missing) and nothing is sent.
+2. After the existing single deliveryTrial is accepted and saved, it polls in the background for at most about 105 seconds, re-reading every gate, the consent and STOP after each wait. It reads report/logs/wa for the exact request ID on its IST day (limit 2, fixed fields) and the open ticket for the exact number on cc_inboxes 65514.
+3. Reply proof is one of two distinct types. meta_quote: the Hi button explicitly quotes our delivered Meta ID (replyMsgId or context.id). template_quote_time: no quoted ID, but replied_msg_type template, the exact rendered template and single Hi quick-reply button, and replied_msg_timestamp in the same second as the report's sentTime, which must carry an unambiguous time zone. The second type is never stored as a quoted Meta ID. Neither writes to website_hello_v5_proof or calls website_hello_v5_event.
+4. One PUT to hello/ticket-assign for a strictly unassigned ticket, recorded in the database first, then read back. Already owned by Nanci is recorded separately. Any other owner, team, draft or change is held.
+5. Only after Nanci is confirmed on that ticket, a private note request is opened for 10 minutes. The worker cannot post the note: a V5 authkey has no note permission and the site holds no agent session.
+
+Agent-side companion (not built, not active): an automatic job on the Hello official agent connection with its own database-owner connection. It must call private.claim_website_hello_note('<lead id>', <ticket id>), post the returned payload exactly once as type note to that chat, never send a WhatsApp message or assign, read the note back from the same ticket and call private.confirm_website_hello_note('<lead id>', <ticket id>, 'verified', '<text read back>'), or 'failed' when the post was refused. Anything else is recorded as uncertain and is never retried. Until that companion exists, note status stays pending and then expired.
+
+Not yet confirmed against the provider: the report row shape (data or data.data, uuid as the Meta ID, sentTime format), the button reply's message_type (button or quick_reply is required), and the last message field names. Any other shape is held, never assigned. supabase/tests/sql/website-handoff.pending.sql has not been executed.
+
 ## Offline checks
 
 Run npm test, node --test supabase/tests/*.test.mjs and npm run build. All provider fixtures in these tests are synthetic. Confirm the frontend contains no credentials. Before enabling a live mode, verify in both the Ops screen and the actual Hello inbox.

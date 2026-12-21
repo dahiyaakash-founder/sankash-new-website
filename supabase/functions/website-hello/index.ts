@@ -1,7 +1,8 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.4";
-import { chosenTemplate, template, generalTemplate, type Job } from "../_shared/website-hello.ts";
+import { chosenTemplate, copyFor, template, generalTemplate, type Job } from "../_shared/website-hello.ts";
 import { deliveryTrial } from "../_shared/website-v5-trial.ts";
 import { accessCheck } from "../_shared/website-access-check.ts";
+import { handoff } from "../_shared/website-handoff.ts";
 import { runThread } from "../_shared/website-thread.ts";
 import { pilotPlan } from "../_shared/website-pilot-plan.ts";
 import { dispatchPinnedPilot } from "../_shared/website-pilot.mjs";
@@ -168,8 +169,41 @@ Deno.serve(async req => {
         const done=await finish(issue ? "review" : "waiting",issue || "await_reply");
         return empty(done===true ? 204 : 503);
       }
+      // Insurance pilot handoff: only when the database owner authorised this one job.
+      // 'none' leaves everything as before. Anything else must be fully ready, or nothing is sent.
+      const later=(globalThis as {EdgeRuntime?:{waitUntil?:(p:Promise<unknown>)=>void}}).EdgeRuntime;
+      const arm=await rpc("website_hello_handoff_arm",lease);
+      if (arm!=="none" && (arm!=="armed" || typeof later?.waitUntil!=="function" ||
+          job.route!=="nanci" || chosenTemplate(job)!==generalTemplate || !approved.includes(generalTemplate))) {
+        const held=await finish("review",arm==="armed" ? "handoff_runtime_missing" : "handoff_not_ready");
+        return empty(held===true ? 204 : 503);
+      }
       const test=await deliveryTrial(job,context.lead,key,permitted);
       const done=await finish(test.result,test.reason,test.provider);
+      if (arm==="armed" && done===true && test.result==="accepted" && test.provider) {
+        // The saved acceptance stands whatever happens next. This never sends and never changes the response.
+        try {
+          const acceptedAt=Date.now();
+          const guard=await rpc("website_hello_handoff_begin",{_lead_id:job.lead_id,_provider_id:test.provider});
+          if (typeof guard==="string" && guard) {
+            const own={_lead_id:job.lead_id,_lease:guard};
+            const rendered=copyFor({...job,onboarding:false,
+              firstName:typeof context.lead.full_name==="string" ? context.lead.full_name : undefined}).text;
+            later!.waitUntil!(handoff({phone:job.phone,route:job.route,provider:test.provider,acceptedAt,rendered},key,{
+              permitted:async()=>pilotOk && approved.includes(generalTemplate) &&
+                await rpc("website_hello_handoff_permitted",own)===true,
+              receipt:async(kind,meta,sentAt)=>await rpc("website_hello_handoff_receipt",
+                {...own,_kind:kind,_meta:meta,_sent_at:sentAt})===true,
+              reply:async(proof,meta,at)=>await rpc("website_hello_handoff_reply",
+                {...own,_proof:proof,_meta:meta,_reply_at:at})===true,
+              markPut:async channel=>await rpc("website_hello_handoff_mark_put",{...own,_channel_id:channel})===true,
+              finish:async(result,reason,channel)=>await rpc("website_hello_handoff_finish",
+                {...own,_result:result,_reason:reason,_channel_id:channel ?? null})===true,
+              suppress:()=>rpc("suppress_website_hello",{_phone:job.phone}),
+            }).catch(()=>undefined));
+          }
+        } catch { /* The check simply does not start. */ }
+      }
       return empty(done===true ? 204 : 503);
     }
     const result = await runThread(job,context.lead,{...context.receipt,confirmedReply},key,agent,wa==="pilot",permitted,
