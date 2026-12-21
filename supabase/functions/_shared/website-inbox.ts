@@ -89,7 +89,7 @@ export async function processInbox(job: InboxJob, auth: string, widget: string,
     const response = await http((isWidget ? widgetHost : base) + path, {
       method, redirect: "error", signal: AbortSignal.timeout(4500),
       headers: { "Content-Type": "application/json", Accept:"application/json",
-        ...(isWidget ? { Authorization: client ? client + ":" + widget : widget } : { authkey: auth }) },
+        ...(isWidget ? { Authorization: client ? widget + ":" + client : widget } : { authkey: auth }) },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     if (!response.ok) throw Error([401,403].includes(response.status) ? "permission" : "unavailable");
@@ -107,7 +107,8 @@ export async function processInbox(job: InboxJob, auth: string, widget: string,
     if (!ticket && job.action === "create" && pinned == null) {
       phase = "widget";
       const info = await call("/widget-info/", "GET");
-      if (Number(info.inbox_id) !== widgetId || info.bot_id != null || info.chatbot_enable !== false ||
+      if (Number(info.inbox_id) !== widgetId || info.chat_status !== 1 ||
+          info.bot_id != null || info.chatbot_enable !== false ||
           (pilot && (info.bot_id !== null || info.name !== "Website Enquiries" ||
             !Array.isArray(info.teams) || info.teams.length !== 0))) {
         return review("widget_mismatch");
@@ -120,15 +121,32 @@ export async function processInbox(job: InboxJob, auth: string, widget: string,
       const client = await call("/v2/pubnub-channels/list/", "POST", identity);
       if (!Array.isArray(client.channels) || client.channels.length !== 0 ||
           client.unique_id !== identity.unique_id || client.customer_name !== identity.name ||
-          client.customer_number || client.customer_mail ||
+          client.customer_number || client.customer_mail || client.is_blocked ||
+          typeof client.presence_channel !== "string" || !/^[A-Za-z0-9._:-]{4,200}$/.test(client.presence_channel) ||
           typeof client.uuid !== "string" || !/^[a-f\d]{24}$/i.test(client.uuid)) return review("identity_mismatch");
       if (!await permitted()) return review("no_permission");
       phase = "submit";
       const reply = await call("/v2/send/", "POST", {
-        type:"widget", message_type:"text", new_state:"open",
+        // A new widget conversation needs the identified client's channel details.
+        // Only the pseudonymous identity and provider fields belong in this payload.
+        type:"widget", message_type:"text", widget_msg_id:job.reference,
+        chat_id:null, session_id:null, user_data:{}, sessionVariables:{},
+        channelDetail:{
+          uuid:client.uuid, unique_id:identity.unique_id, presence_channel:client.presence_channel,
+          customer_name:identity.name, customer_number:null, customer_mail:null, team_id:null,
+          new:true, chatInputSubmitted:false, call_enabled:null, country:null, country_iso2:null,
+          pseudo_name:null, is_blocked:null,
+        },
         content:{text:brief(job), attachment:[]},
       }, client.uuid).catch(() => null);
-      if (reply?.success === true && object(reply.data) && positive(reply.data.chat_id)) pinned = reply.data.chat_id;
+      if (reply?.success === true && object(reply.data)) {
+        // The widget returned data.id in the pilot. Accept the documented
+        // chat_id as well, but never substitute a ticket ID or pick between two chats.
+        const { id, chat_id } = reply.data;
+        if (id != null && chat_id != null && id !== chat_id) return review("conflicting_chat_ids");
+        const chatId = chat_id ?? id;
+        if (positive(chatId)) pinned = chatId;
+      }
       if (pilot) {
         if (!pinned) return review("create_unconfirmed");
         // Re-read only this synthetic client's chat. A successful send alone

@@ -129,9 +129,9 @@ const staffJob = {lead_id:job.lead_id,lease:job.lease,reference:job.reference,ro
 const chat = {id:177,origin:"chat",customer_name:"SanKash Web SK17BB3D808618",inbox_ids:[{origin:"chat",inbox_id:56619}],
   is_blocked:false,is_deleted:false,assignee_id:null,assignee_type:null};
 const assigned = (id=630635) => ({...chat,assignee_id:id,assignee_type:"agent"});
-const info={inbox_id:56619,chatbot_enable:false,bot_id:null,name:"Website Enquiries",teams:[]};
-const identity={channels:[],uuid:"650000000000000000000001"};
-const submitted={success:true,data:{chat_id:177,ticket_id:191}};
+const info={inbox_id:56619,chat_status:1,chatbot_enable:false,bot_id:null,name:"Website Enquiries",teams:[]};
+const identity={channels:[],presence_channel:"fixture-presence",uuid:"650000000000000000000001"};
+const submitted={success:true,data:{id:177,ticket_id:191}};
 const verify={...staffJob,action:"verify",channel_id:177};
 function widgetMock(...responses){
   const calls=[];
@@ -160,6 +160,9 @@ for(const [route,id,source,topic] of [
   assert.deepEqual(calls.map(x=>x.opts.method),["GET","GET","POST","POST","GET","GET","PUT","GET"]);
   assert.equal(calls[0].path.searchParams.get("cc_inboxes"),"65737");
   assert.equal(calls[0].path.searchParams.get("queue"),"SK17BB3D808618");
+  assert.equal(calls[1].opts.headers.Authorization,"widget");
+  assert.equal(calls[2].opts.headers.Authorization,"widget");
+  assert.equal(calls[3].opts.headers.Authorization,"widget:"+identity.uuid);
   assert.equal(calls[3].json.type,"widget");
   assert.ok(calls[3].json.content.text.includes(topic));
   assert.ok(calls[3].json.content.text.includes(job.reference));
@@ -186,11 +189,44 @@ test("private pilot uses only the isolated widget, verifies the native rule and 
     "/widget-info/","/v2/pubnub-channels/list/","/v2/send/","/v2/pubnub-channels/list/"]);
   assert.ok(f.calls.every(c=>c.path.hostname==="api.phone91.com" && !c.opts.headers.authkey));
   assert.deepEqual(f.calls[3].json,{});
-  assert.equal(f.calls[3].opts.headers.Authorization,identity.uuid+":widget");
+  assert.deepEqual(f.calls.map(c=>c.opts.headers.Authorization),[
+    "widget","widget","widget:"+identity.uuid,"widget:"+identity.uuid
+  ]);
+  const body=f.calls[2].json;
+  assert.deepEqual(body,{
+    type:"widget",message_type:"text",widget_msg_id:pilot.reference,chat_id:null,session_id:null,
+    user_data:{},sessionVariables:{},content:{text:brief(pilot),attachment:[]},
+    channelDetail:{
+      uuid:identity.uuid,unique_id:f.calls[1].json.unique_id,presence_channel:identity.presence_channel,
+      customer_name:f.calls[1].json.name,customer_number:null,customer_mail:null,team_id:null,
+      new:true,chatInputSubmitted:false,call_enabled:null,country:null,country_iso2:null,
+      pseudo_name:null,is_blocked:null
+    }
+  });
   assert.equal(f.calls[2].json.content.text.split("\n")[0],"INTERNAL TEST · Dummy form · No follow-up");
   assert.match(f.calls[2].json.content.text,/Hi Akash, .*Travel Now Pay Later/);
   assert.doesNotMatch(f.calls[2].json.content.text,/https:|0101|Jaya/);
   assert.ok(!JSON.stringify(f.calls.map(c=>c.json)).includes(pilot.lead_id));
+});
+test("accept a verified chat ID, never a ticket ID or conflicting identifiers",async()=>{
+  for(const data of [{chat_id:177},{id:177,chat_id:177}]) {
+    const f=widgetMock(info,identity,{success:true,data},pilotRead());
+    assert.deepEqual(await f.run(pilot),{result:"existing",reason:"pilot_admin",channel:177,agent:628583});
+  }
+  for(const data of [{id:177,chat_id:178},{ticket_id:177},{id:"177"},{id:-1}]) {
+    const f=widgetMock(info,identity,{success:true,data});
+    assert.equal((await f.run(pilot)).result,"review");
+    assert.equal(f.calls.length,3);
+  }
+});
+test("a rejected or uncertain widget send stops the pilot without another write",async()=>{
+  for(const status of [401,500]) {
+    const f=widgetMock(info,identity,new Response("",{status}));
+    assert.deepEqual(await f.run(pilot),{result:"review",reason:"create_unconfirmed"});
+    assert.deepEqual(f.calls.map(c=>c.path.pathname),[
+      "/widget-info/","/v2/pubnub-channels/list/","/v2/send/"]);
+    assert.equal(f.calls[2].opts.headers.Authorization,"widget:"+identity.uuid);
+  }
 });
 test("an unconfirmed or conflicting pilot owner never authorizes a handoff or a second send",async()=>{
   for(const evidence of [new Error("lost"),pilotRead({uuid:"different"}),pilotRead({unique_id:"different"}),
@@ -211,13 +247,14 @@ test("an unconfirmed or conflicting pilot owner never authorizes a handoff or a 
 });
 test("pilot rejects another inbox, team, bot, contact or existing chat before a message",async()=>{
   for(const bad of [{name:"Other"},{teams:[1]},{teams:undefined},{bot_id:undefined},{bot_id:12},
-    {chatbot_enable:true},{chatbot_enable:undefined},{inbox_id:8102}]) {
+    {chatbot_enable:true},{chatbot_enable:undefined},{inbox_id:8102},{chat_status:0},{chat_status:2}]) {
     const f=widgetMock({...info,...bad});
     assert.equal((await f.run(pilot)).reason,"widget_mismatch");
     assert.equal(f.calls.length,1);
   }
   let first;
-  for(const changes of [{channels:[pilotChat]},{customer_number:"910000000000"},{customer_mail:"a@example.invalid"}]){
+  for(const changes of [{presence_channel:null},{presence_channel:" "},{is_blocked:true},
+    {channels:[pilotChat]},{customer_number:"910000000000"},{customer_mail:"a@example.invalid"}]){
     const f=widgetMock(info,pilotRead({channels:[],...changes}));
     assert.equal((await f.run(pilot)).reason,"identity_mismatch");
     first??=f.calls[1].json.unique_id;
