@@ -7,7 +7,7 @@ import {
   fetchTeamMembers,
   type LeadRow, type LeadStatus, type LeadNote, type LeadPriority, type TeamMember,
 } from "@/lib/leads-service";
-import { fetchLeadAttachments, getAttachmentUrl, type LeadAttachment } from "@/lib/attachments-service";
+import { fetchLeadAttachments, attachmentRef, signStaffDocument, type LeadAttachment, type StaffDocument } from "@/lib/attachments-service";
 import ItineraryAnalysisDrawer from "@/components/ops/ItineraryAnalysisDrawer";
 import LeadTripIntelligencePanel from "@/components/ops/LeadTripIntelligencePanel";
 import { fetchLeadActivity, logActivity, type LeadActivityEntry } from "@/lib/activity-service";
@@ -98,6 +98,49 @@ const getCategoryBadge = (category: string) => {
   };
   return styles[category] ?? styles.unknown;
 };
+
+function DocumentActions({ doc, fileName, compact = false }: {
+  doc: StaffDocument; fileName: string; compact?: boolean;
+}) {
+  const [busy, setBusy] = useState(false);
+  async function openDocument(download: boolean) {
+    if (busy) return;
+    setBusy(true);
+    // Reserve the tab during the click so a slow signature cannot trip a popup blocker.
+    const tab = !download ? window.open("about:blank", "_blank") : null;
+    if (tab) tab.opener = null;
+    try {
+      const url = await signStaffDocument(doc, download ? fileName : undefined);
+      if (tab && !tab.closed) {
+        tab.location.replace(url);
+      } else {
+        const link = document.createElement("a");
+        link.href = url;
+        link.rel = "noopener noreferrer";
+        if (download) link.download = fileName;
+        else link.target = "_blank";
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+      }
+    } catch {
+      tab?.close();
+      toast.error("Couldn’t open this file. Check your lead access or try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return <>
+    <Button type="button" variant={compact ? "link" : "outline"} size="sm"
+      disabled={busy} className="gap-1 text-xs h-7" onClick={() => openDocument(false)}>
+      {!compact && <ExternalLink size={11} />} Open
+    </Button>
+    {!compact && <Button type="button" variant="outline" size="sm" aria-label={"Download " + fileName}
+      disabled={busy} className="text-xs h-7" onClick={() => openDocument(true)}>
+      <Download size={11} />
+    </Button>}
+  </>;
+}
 
 const OpsLeadDetail = () => {
   const { id } = useParams<{ id: string }>();
@@ -364,7 +407,6 @@ const OpsLeadDetail = () => {
                 <div className="space-y-2">
                   {attachments.map((att) => {
                     const Icon = getFileIcon(att.mime_type);
-                    const url = getAttachmentUrl(att.storage_path);
                     return (
                       <div key={att.id} className="flex items-center gap-3 p-3 rounded-lg bg-muted/50 border border-border/50">
                         <div className="w-8 h-8 rounded-lg bg-accent flex items-center justify-center shrink-0">
@@ -386,17 +428,12 @@ const OpsLeadDetail = () => {
                             <ItineraryAnalysisDrawer
                               leadId={id!}
                               attachmentId={att.id}
-                              fileUrl={url}
+                              fileUrl={attachmentRef(att.id)}
                               fileName={att.file_name}
                               audienceType={lead?.audience_type ?? undefined}
                             />
                           )}
-                          <a href={url} target="_blank" rel="noopener noreferrer">
-                            <Button variant="outline" size="sm" className="gap-1 text-xs h-7"><ExternalLink size={11} /> Open</Button>
-                          </a>
-                          <a href={url} download={att.file_name}>
-                            <Button variant="outline" size="sm" className="gap-1 text-xs h-7"><Download size={11} /></Button>
-                          </a>
+                          <DocumentActions doc={{ leadId: att.lead_id, storagePath: att.storage_path }} fileName={att.file_name} />
                         </div>
                       </div>
                     );
@@ -420,12 +457,7 @@ const OpsLeadDetail = () => {
                             fileName={lead.quote_file_name ?? "attachment"}
                             audienceType={lead.audience_type ?? undefined}
                           />
-                          <a href={lead.quote_file_url} target="_blank" rel="noopener noreferrer">
-                            <Button variant="outline" size="sm" className="gap-1 text-xs h-7"><ExternalLink size={11} /> Open</Button>
-                          </a>
-                          <a href={lead.quote_file_url} download={lead.quote_file_name ?? "attachment"}>
-                            <Button variant="outline" size="sm" className="gap-1 text-xs h-7"><Download size={11} /></Button>
-                          </a>
+                          <DocumentActions doc={{ quoteRef: lead.quote_file_url }} fileName={lead.quote_file_name ?? "attachment"} />
                         </div>
                     </div>
                   )}
@@ -540,13 +572,12 @@ const OpsLeadDetail = () => {
                     {attachments.length === 0 && <p className="text-xs text-muted-foreground py-2">No files uploaded</p>}
                     {attachments.map((att) => {
                       const Icon = getFileIcon(att.mime_type);
-                      const url = getAttachmentUrl(att.storage_path);
                       return (
                         <div key={att.id} className="flex items-center gap-3 p-2 rounded-lg hover:bg-muted/30">
                           <Icon size={14} className="text-muted-foreground shrink-0" />
                           <span className="text-xs font-medium flex-1 truncate">{att.file_name}</span>
                           <span className={`text-[9px] font-semibold px-1.5 py-0.5 rounded ${getCategoryBadge(att.category)}`}>{att.category}</span>
-                          <a href={url} target="_blank" rel="noopener noreferrer" className="text-xs text-primary hover:underline">Open</a>
+                          <DocumentActions compact doc={{ leadId: att.lead_id, storagePath: att.storage_path }} fileName={att.file_name} />
                         </div>
                       );
                     })}

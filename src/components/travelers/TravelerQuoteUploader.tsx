@@ -150,7 +150,7 @@ const TravelerQuoteUploader = () => {
 
     try {
       const { createLeadWithDedup, uploadQuoteFile } = await import("@/lib/leads-service");
-      const { uploadLeadAttachment, getAttachmentUrl } = await import("@/lib/attachments-service");
+      const { uploadLeadAttachment, attachmentRef } = await import("@/lib/attachments-service");
       const { logLeadCreated } = await import("@/lib/activity-service");
       const { triggerItineraryAnalysis } = await import("@/lib/itinerary-analysis-service");
 
@@ -184,7 +184,7 @@ const TravelerQuoteUploader = () => {
       setContactCaptured(false);
 
 
-      // Upload all files as attachments and collect URLs
+      // Only registered attachments may be submitted for analysis.
       setReadyCount(0);
       setAnalysisProgress("Organising your holiday details…");
       const fileInputs: FileInput[] = [];
@@ -194,19 +194,23 @@ const TravelerQuoteUploader = () => {
         const file = files[i];
         try {
           const attachment = await uploadLeadAttachment(file, lead.id, { sourceType: "itinerary_upload" });
-          fileInputs.push({ file_url: getAttachmentUrl(attachment.storage_path), file_name: file.name });
+          fileInputs.push({ file_url: attachmentRef(attachment.id), file_name: file.name });
           accepted.push(file);
         } catch (err) {
           console.warn(`Failed to upload file ${i + 1}:`, err);
-          // If first file fails, use the quote URL
-          if (i === 0) {
-            fileInputs.push({ file_url: uploaded.url, file_name: file.name });
-            accepted.push(file);
-          }
+          // The separate quote copy is for staff review only.
         }
         setReadyCount(fileInputs.length);
       }
       sources.current = fileInputs;
+      if (!fileInputs.length) {
+        // Keep the original enquiry and show the callback path.
+        setAnalysisResult(null);
+        setReadyCount(undefined);
+        setNotice("Our team can check your uploaded quote with you.");
+        setStage("results");
+        return;
+      }
       if (fileInputs.length < files.length) {
         setFiles(accepted);
         setNotice("Only " + fileInputs.length + " of " + files.length + " files reached the review. Please add the missing pages.");
@@ -297,7 +301,7 @@ const TravelerQuoteUploader = () => {
     setIsReanalyzing(true);
     markTravelerIntentSignal("added_more_files");
     try {
-      const { uploadLeadAttachment, getAttachmentUrl } = await import("@/lib/attachments-service");
+      const { uploadLeadAttachment, attachmentRef } = await import("@/lib/attachments-service");
       const { triggerItineraryAnalysis } = await import("@/lib/itinerary-analysis-service");
 
       const fileInputs: { file_url: string; file_name: string }[] = [];
@@ -307,7 +311,7 @@ const TravelerQuoteUploader = () => {
       for (const file of newFiles) {
         try {
           const attachment = await uploadLeadAttachment(file, currentLeadId, { sourceType: "itinerary_upload" });
-          fileInputs.push({ file_url: getAttachmentUrl(attachment.storage_path), file_name: file.name });
+          fileInputs.push({ file_url: attachmentRef(attachment.id), file_name: file.name });
           accepted.push(file);
         } catch (err) {
           console.warn("Failed to upload additional file:", err);

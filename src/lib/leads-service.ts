@@ -362,8 +362,8 @@ export async function uploadQuoteFile(file: File) {
   const path = `${crypto.randomUUID()}.${ext}`;
   const { error } = await supabase.storage.from("quote-files").upload(path, file);
   if (error) throw error;
-  const { data } = supabase.storage.from("quote-files").getPublicUrl(path);
-  return { url: data.publicUrl, name: file.name };
+  // Private object reference for the Ops fallback. No bearer link is persisted.
+  return { url: "quote:" + path, name: file.name };
 }
 
 /** Known owner email mapping for export */

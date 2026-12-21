@@ -84,8 +84,15 @@ describe("file selection for one verified trip", () => {
   it("retains the full two-file itinerary and supports the linked quote fallback", () => {
     expect(selectTripFiles(origin, first, files, attachments, null)?.map(f => f.path))
       .toEqual(attachments.map(a => a.storage_path));
-    expect(selectTripFiles(origin, first, [{ file_name: "a.pdf", file_url: quote }], attachments, quote, first))
+    expect(selectTripFiles(origin, first, [{ file_name: "a.pdf", file_url: quote }], attachments, quote))
       .toEqual([{ bucket: "quote-files", path: "customer.pdf", name: "a.pdf" }]);
+  });
+  it("looks up private files by registered ID and refuses an unverified quote", () => {
+    const request = [{ file_name: "ticket.png", file_url: "attachment:" + second }];
+    expect(selectTripFiles(origin, first, request, attachments, null)?.[0].path).toBe(attachments[1].storage_path);
+    expect(selectTripFiles(origin, first, request, [attachments[0]], null)).toBeNull();
+    expect(selectTripFiles(origin, first, request, attachments, null, first)).toBeNull();
+    expect(selectTripFiles(origin, first, [{file_name:"a.pdf", file_url:"quote:old.pdf"}], [], null)).toBeNull();
   });
   it("rejects mixed-lead, unrelated, unregistered, repeated or off-site inputs before reading any file", () => {
     expect(selectTripFiles(origin, second, files, attachments, null)).toBeNull();

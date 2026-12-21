@@ -10,8 +10,8 @@ const other = "aaaa0000-0000-4000-8000-000000000002";
 const token = "aaaa0000-0000-4000-8000-000000000003";
 const guest = { lead_id: id, review_token: token };
 const project = "https://local.example.invalid";
-const files = ["stay.pdf", "flights.png"].map(file_name => ({
-  file_name, file_url: project + "/storage/v1/object/public/lead-attachments/" + id + "/" + file_name,
+const files = ["stay.pdf", "flights.png"].map((file_name,i) => ({
+  file_name, file_url: "attachment:" + (i ? other : id),
 }));
 const env = { SUPABASE_URL: project, SUPABASE_ANON_KEY: "public", SUPABASE_SERVICE_ROLE_KEY: "internal" };
 const handlers = {};
@@ -41,7 +41,7 @@ function query(table, caller) {
     if (table === "profiles") return { data: { status: caller === "inactive" ? "inactive" : "active" } };
     if (table === "user_roles") return { data: caller === "unassigned" ? [] :
       [{ user_id: caller, role: caller === "manager" ? "admin" : "team_member" }] };
-    if (table === "lead_attachments") return { data: files.map(f => ({ storage_path: id + "/" + f.file_name })) };
+    if (table === "lead_attachments") return { data: files.map((f,i) => ({ id: i ? other : id, storage_path: id + "/" + f.file_name })) };
     return { data: null };
   }
   return {
@@ -63,6 +63,12 @@ globalThis.mockClient = (url, key, options) => {
       return { data: { user: jwt === "unknown" ? null : { id: jwt } } };
     } },
     from: table => query(table, caller),
+    storage: { from: bucket => ({ download: async path => {
+      assert.equal(bucket, "lead-attachments");
+      assert.ok(files.some(file => id + "/" + file.file_name === path));
+      downloads.push(path);
+      return { data: new Blob(["fixture"]) };
+    } }) },
     rpc: async (name, args) => {
       assert.equal(key, "internal");
       assert.equal(name, "resolve_trip_access");
@@ -77,12 +83,10 @@ globalThis.mockRefresh = async ({ leadId }) => {
 };
 globalThis.Deno = { env: { get: name => env[name] }, serve: handler => { handlers[current] = handler; } };
 globalThis.fetch = async (url, init) => {
-  if (files.some(f => f.file_url === url)) {
-    assert.equal(init.redirect, "error");
-    downloads.push(url);
-    return new Response("fixture");
-  }
   if (url === "https://ai.gateway.lovable.dev/v1/chat/completions") {
+    const supplied = JSON.parse(init.body).messages[1].content.filter(x => x.type === "image_url");
+    assert.deepEqual(supplied.map(x => x.image_url.url.split(",")[0]),
+      ["data:application/pdf;base64", "data:image/png;base64"]);
     return Response.json({ choices: [{ message: { content: JSON.stringify({ destination_country: "Maldives" }) } }] });
   }
   if (url.startsWith(project + "/functions/v1/")) {
@@ -133,8 +137,15 @@ test("a guest can review two files, with no Ops details returned", async () => {
   assert.equal(result.ops_summary, undefined);
   assert.equal(result.analysis.file_count, 2);
   assert.equal(result.analysis.lead_id, id);
-  assert.deepEqual(downloads, files.map(f => f.file_url));
+  assert.deepEqual(downloads, files.map(f => id + "/" + f.file_name));
   assert.deepEqual(refreshes, [id]);
+});
+
+test("a guest receipt cannot authorize analysis of a supplied quote URL", async () => {
+  lead.quote_file_url = "quote:known.pdf";
+  const response = await call("analyze-itinerary", { ...guest, file_url: lead.quote_file_url, file_name: "stay.pdf" });
+  assert.equal(response.status, 403);
+  assert.deepEqual(downloads, []);
 });
 
 test("callback updates the original trip once and never returns the private row", async () => {
