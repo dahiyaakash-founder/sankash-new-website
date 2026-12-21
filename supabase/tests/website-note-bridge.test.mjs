@@ -148,6 +148,34 @@ test("a claimed note that is not exactly the approved one is never posted and is
   }
 });
 
+test("a claimed note with its keys in the database's alphabetical order is the same note and is verified", async () => {
+  const alphabetic = JSON.parse(JSON.stringify({ chat_id:channelId, content:{ attachment:[], mentioned_agent_id:[], text }, message_type:"text", new_state:"open", type:"note" }));
+  assert.deepEqual(Object.keys(alphabetic), ["chat_id", "content", "message_type", "new_state", "type"]);
+  assert.deepEqual(Object.keys(alphabetic.content), ["attachment", "mentioned_agent_id", "text"]);
+  const { w, status } = await go({ claim:alphabetic });
+  assert.equal(status, "note_verified");
+  assert.equal(w.sends().length, 1);
+  assert.deepEqual(w.confirmed, { word:"verified", text });
+});
+
+test("the comparison is structural and strict: extras, gaps, coercion and non-empty lists are never posted", async () => {
+  const n = note(), c = n.content, { new_state, ...short } = n, { attachment, ...thin } = c;
+  for (const claim of [
+    { ...n, extra:1 }, short, { ...n, chat_id:String(channelId) }, { ...n, chat_id:channelId + 1 }, { ...n, type:"chat" },
+    { ...n, message_type:"TEXT" }, { ...n, new_state:"closed" }, { ...n, new_state:null }, { ...n, content:null }, { ...n, content:[] },
+    { ...n, content:{ ...c, extra:[] } }, { ...n, content:thin }, { ...n, content:{ ...c, attachment:[1] } },
+    { ...n, content:{ ...c, mentioned_agent_id:[630633] } }, { ...n, content:{ ...c, attachment:{} } }, { ...n, content:{ ...c, attachment:null } },
+    { ...n, content:{ ...c, mentioned_agent_id:"" } }, { ...n, content:{ ...c, text:text + " " } }, { ...n, content:{ ...c, text:[text] } },
+    { ...n, content:{ ...c, text:new String(text) } }, Object.assign(Object.create({ new_state:"open" }), short),
+    { ...n, content:Object.assign(Object.create({ attachment:[] }), thin) }, [n], JSON.stringify(n),
+  ]) {
+    const r = await go({ claim });
+    assert.equal(r.w.sends().length, 0);
+    assert.ok(["claim_mismatch", "payload_rejected"].includes(r.status), r.status);
+    assert.notEqual(r.w.confirmed?.word, "verified");
+  }
+});
+
 test("permission dropping between the claim and the post stops before the post", async () => {
   for (const o of [{ ok:k => k < 1 }, { status:{}, ok:() => true, send:null, note:"pending", confirmAnswer:null, ticket:() => rawTicket(), hook:1 }]) {
     if (o.hook) {
@@ -214,6 +242,13 @@ test("history: STOP, another chat, ambiguity, truncation, no clear Hi or an exis
     untouched(r, want);
     assert.equal(r.w.sql.length, 0, want);
   }
+  // A STOP in either place counts when text and button are both present and disagree, unless clearly ours.
+  const both = (t, b, who, outer) => ({ message:{ type:"chat", content:{ text:t, ...(outer ? {} : { button:{ text:b } }) }, ...(outer ? { button:{ text:b } } : {}) }, ...(who ? { sent_by:who } : {}) });
+  for (const m2 of [both("Hi", "STOP", "client"), both("stop", "Hi", "client"), both("Hi", "Stop.", null), both("Hi", "unsubscribe", "someone"),
+    both("Hi", "STOP", "client", true), both("ok", "STOP", null, true)])
+    untouched(await go({ history:(k, m) => ({ messages:[...m, m2] }) }), "stop_received");
+  assert.equal((await go({ history:(k, m) => ({ messages:[...m, both("Hi", "STOP", "agent")] }) })).status, "note_verified");
+  assert.equal((await go({ history:(k, m) => ({ messages:[...m, both("Hi", "Hi", "client")] }) })).status, "note_verified");
   // Accepted shapes: data.messages, a data array, a button Hi.
   for (const history of [(k, m) => ({ data:{ messages:m } }), (k, m) => ({ data:m }),
     (k, m) => ({ messages:m.map(x => x === hi ? { message:{ type:"chat", content:{ button:{ text:"Hi" } } }, by:"customer" } : x) })])

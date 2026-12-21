@@ -22,6 +22,16 @@ export const approvedText = (phone, reference) => noteHeader + "there · +91" + 
   REQUEST + "\nAssigned to Nanci · " + reference + " (staff only)";
 const envelope = (channelId, text) => ({ type: "note", chat_id: channelId, message_type: "text",
   content: { text, attachment: [], mentioned_agent_id: [] }, new_state: "open" });
+// Exactly that note and nothing else, whatever order the keys arrive in: own keys only, exact
+// values with no coercion, both lists empty, nothing extra and nothing missing at either level.
+const keys = (v, want) => object(v) && [Object.prototype, null].includes(Object.getPrototypeOf(v)) &&
+  Reflect.ownKeys(v).length === want.length && want.every(k => Object.hasOwn(v, k));
+const empty = v => Array.isArray(v) && v.length === 0 && Reflect.ownKeys(v).length === 1;
+const sameNote = (p, channelId, text) => typeof text === "string" &&
+  keys(p, ["type", "chat_id", "message_type", "content", "new_state"]) &&
+  p.type === "note" && p.chat_id === channelId && p.message_type === "text" && p.new_state === "open" &&
+  keys(p.content, ["text", "attachment", "mentioned_agent_id"]) &&
+  p.content.text === text && empty(p.content.attachment) && empty(p.content.mentioned_agent_id);
 
 export async function runPilotBrief(target, io) {
   const done = status => ({ status });
@@ -58,7 +68,7 @@ export async function runPilotBrief(target, io) {
       const payload = await one("SELECT private.claim_website_hello_note(" + lead + ", " + chat + ") AS result");
       if (payload == null) return null;
       // The claimed note must be exactly the approved one. Anything else is handed on as unusable.
-      if (JSON.stringify(payload) !== JSON.stringify(envelope(channelId, expectedText))) { why ||= "claim_mismatch"; return {}; }
+      if (!sameNote(payload, channelId, expectedText)) { why ||= "claim_mismatch"; return {}; }
       claimed = expectedText;
       return envelope(channelId, claimed);
     },
@@ -115,7 +125,10 @@ export async function runPilotBrief(target, io) {
             [entry.chat_id, m.chat_id].some(c => c != null && whole(c) !== channelId)) return stop("other_chat");
         const content = object(m.content) ? m.content : {};
         const button = object(content.button) ? content.button.text : object(m.button) ? m.button.text : undefined;
-        const text = typeof content.text === "string" ? content.text : typeof button === "string" ? button : null;
+        // A STOP in the text or in any button text counts, also when both are present and disagree.
+        const said = [content.text, object(content.button) ? content.button.text : undefined, object(m.button) ? m.button.text : undefined]
+          .filter(x => typeof x === "string");
+        const text = said.find(isStop) ?? (typeof content.text === "string" ? content.text : typeof button === "string" ? button : null);
         const who = [entry.by, entry.sent_by, entry.created_by, m.by, m.sent_by, m.created_by].filter(x => typeof x === "string");
         const side = who.length && who.every(x => ["client", "customer", "user"].includes(x)) ? "client"
           : who.length && who.every(x => ["agent", "bot", "system"].includes(x)) ? "agent" : "unknown";
@@ -130,7 +143,7 @@ export async function runPilotBrief(target, io) {
     },
     postNote: async payload => {
       // Exactly the claimed, approved note for this chat, and permission re-read immediately before.
-      if (claimed === null || JSON.stringify(payload) !== JSON.stringify(envelope(channelId, claimed))) { why ||= "payload_changed"; return { result: "refused" }; }
+      if (claimed === null || !sameNote(payload, channelId, claimed)) { why ||= "payload_changed"; return { result: "refused" }; }
       let allowed = false;
       try { allowed = await ready("claimed"); } catch { allowed = false; }
       if (!allowed) { why ||= "permission_dropped"; return { result: "refused" }; }
