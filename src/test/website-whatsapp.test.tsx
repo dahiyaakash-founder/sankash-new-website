@@ -1,3 +1,6 @@
+import { beforeEach as startPilotPreview, afterEach as endPilotPreview } from "vitest";
+startPilotPreview(() => window.history.replaceState(null, "", "/#website-pilot"));
+endPilotPreview(() => window.history.replaceState(null, "", "/"));
 import { findHello } from "@/lib/website-hello-ops";
 import { webcrypto } from "node:crypto";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";

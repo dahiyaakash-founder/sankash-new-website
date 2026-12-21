@@ -1,5 +1,6 @@
 import { MessageCircle, Phone } from "lucide-react";
 import { SANKASH_PUBLIC_CONTACT } from "@/lib/constants";
+import { websiteEnquiryUI } from "@/lib/website-whatsapp";
 import { indianMobile } from "@/lib/indian-mobile";
 import { trackSupportClick, trackEvent } from "@/lib/analytics";
 
@@ -40,7 +41,7 @@ export default WhatsAppSupportLink;
 // A change of number always clears the choice, including on forms that stay mounted.
 export function WhatsAppOptIn({ phone, busy }: { phone: string; busy: boolean }) {
   const mobile = indianMobile(phone);
-  if (!mobile) return null;
+  if (!mobile || !websiteEnquiryUI()) return null;
   return (
     <label className="flex items-start gap-2.5 rounded-xl border bg-accent/25 p-3 text-left text-xs leading-relaxed cursor-pointer">
       <input key={mobile} disabled={busy} type="checkbox" name="website-whatsapp" value="yes"
@@ -60,6 +61,7 @@ const topics = {
 // Available after a confirmed save even if a customer prefers not to receive automated messages.
 // Never prefill contact details, trip data, document URLs, credentials or raw CRM IDs.
 export function EnquiryChat({ topic }: { leadId: string; topic: keyof typeof topics }) {
+  if (!websiteEnquiryUI()) return null;
   const message = "Hi, I’d like to discuss my " + topics[topic] + " enquiry.";
   return (
     <div className="space-y-2 rounded-xl border border-primary/20 bg-accent/30 p-3 text-center" data-clarity-mask="true">

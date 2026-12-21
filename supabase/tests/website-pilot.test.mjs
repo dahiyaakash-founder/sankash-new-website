@@ -16,12 +16,17 @@ function exercise(topic,options={}) {
   const plan=pilotPlan(job,lead,pin);
   let owner=options.existing ?? (tnpl?agents.nanci.id:agents.jaya.id);
   const rows=[], writes=[];
-  const add=m=>rows.unshift({channel,id:String(rows.length+1),message:m});
+  let isClosed=Boolean(options.closed);
+  const add=m=>rows.unshift({channel,timetoken:Date.now(),id:String(rows.length+1),message:m});
   add({type:"whatsapp",message_type:"button",content:{text:options.stop?"STOP":"Hi"},sender_id:null});
   const request=async(path,data,method)=>{
-    if(path==="/v3/pubnub-channels/")return {total_chat_count:1,chat_channels:[{id:pin,channel,draft_exist:options.draft}]};
+    if(path==="/v3/pubnub-channels/") {
+      if(data.type!==(isClosed?"close":"open") && !(options.extraOpen && data.type==="open"))
+        return {total_chat_count:0,chat_channels:[]};
+      return {total_chat_count:1,chat_channels:[{id:pin,channel,draft_exist:options.draft}]};
+    }
     if(path==="/v3/get-history/")return {success:true,data:{window_expired:!!options.expired,data:rows}};
-    if(method==="GET")return {id:pin,channel,origin:"whatsapp",state:"open",is_deleted:false,is_blocked:false,
+    if(method==="GET")return {id:pin,channel,origin:"whatsapp",state:isClosed?"close":"open",is_deleted:false,is_blocked:false,
       customer_number:"+91"+mobile,whatsapp_number:sender,assignee_type:"agent",assignee_id:String(owner),
       inbox_ids:[{inbox_id:options.inbox??8102,origin:"whatsapp"}]};
     writes.push(data);
@@ -35,6 +40,7 @@ function exercise(topic,options={}) {
       return {success:true};
     }
     if(options.timeout)throw Error("unknown");
+    isClosed=false;
     add({...data,sender_id:null,is_auto_response:true,status:options.delivery??"delivered",content:[
       {type:"BODY",text:plan.rendered.replaceAll("\n","<br />")},
       {type:"BUTTONS",buttons:options.noButton?[]:[{type:"QUICK_REPLY",text:"Hi"}]},
@@ -44,7 +50,7 @@ function exercise(topic,options={}) {
     return {success:"message sent to client",data:{chat_id:pin}};
   };
   return {plan,writes,run:()=>dispatchPinnedPilot({pin,mobile,operator,plan,permitted:async()=>true,
-    request,delay:async()=>{}})};
+    request,closed:options.closed,delay:async()=>{}})};
 }
 
 for (const [topic,kind,label,owner] of [
@@ -96,3 +102,21 @@ test("an uncertain send, missing note, missing button or silent assignment failu
   }
 });
 
+
+test("expired chat uses one approved template compose and checks the unique reopened ticket",async()=>{
+  const f=exercise("insurance",{closed:true,expired:true,existing:agents.nanci.id});
+  assert.equal((await f.run()).reason,"pilot_verified");
+  const [template,note,assign]=f.writes;
+  assert.equal(template.chat_id,undefined);
+  assert.equal(template.payload.to,"91"+mobile);
+  assert.equal(note.type,"note");
+  assert.equal(note.chat_id,pin);
+  assert.equal(assign.assignee_id,agents.nanci.id);
+});
+test("closed-ticket pilot refuses cross-owner, STOP, active reply window or a second ticket",async()=>{
+  for(const o of [{existing:agents.jaya.id},{stop:true},{expired:false},{extraOpen:true}]) {
+    const f=exercise("insurance",{closed:true,expired:true,existing:agents.nanci.id,...o});
+    assert.notEqual((await f.run()).reason,"pilot_verified");
+    assert.equal(f.writes.length,0);
+  }
+});

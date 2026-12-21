@@ -1,3 +1,4 @@
+import { websiteEnquiryUI } from "@/lib/website-whatsapp";
 import React from "react";
 import SiteLayout from "@/components/SiteLayout";
 import SEOHead, { createFAQSchema } from "@/components/SEOHead";
@@ -392,7 +393,7 @@ const ForTravelAgents = () => {
         className="py-6 md:py-8"
         prompts={[
           { label: "Start agent onboarding", href: AGENT_SIGNUP_URL },
-          { label: "Get onboarding help", link: "/contact?intent=onboarding" },
+          ...(websiteEnquiryUI() ? [{ label: "Get onboarding help", link: "/contact?intent=onboarding#website-pilot" }] : []),
           { label: "See how it works", link: "/solutions" },
           { label: "EMI Calculator", link: "/emi-calculator" },
         ]}

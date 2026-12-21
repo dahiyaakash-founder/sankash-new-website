@@ -26,9 +26,12 @@ Deno.serve(async req => {
   const agent = env("MSG91_WEBSITE_SERVICE_AGENT");
   const hook = env("MSG91_WEBSITE_HOOK");
   const approved = [env("WEBSITE_HELLO_APPROVED_TEMPLATE"),env("WEBSITE_HELLO_APPROVED_GENERAL")];
+  const isolatedChat=mode==="off" && wa==="pilot" && Boolean(env("WEBSITE_HELLO_PILOT_CHAT"))
+    && /^[0-9a-f]{64}$/.test(env("WEBSITE_HELLO_PILOT_HASH"))
+    && !!agent && agent!==widget && agent!==key && /^\d+$/.test(env("MSG91_WEBSITE_SERVICE_AGENT_ID"));
   const allowChat = (mode==="live" || mode==="off") && ["pilot","live"].includes(wa)
     && (approved[0]===template || approved[1]===generalTemplate)
-    && !!key && !!agent && hook.length>=32 && new Set([key,agent,hook,widget]).size===4;
+    && (isolatedChat || (!!key && !!agent && hook.length>=32 && new Set([key,agent,hook,widget]).size===4));
   const allowWidget = !!widget && (pilot || (mode==="live" && !!key && key!==widget));
   if ((!allowWidget && !allowChat) || (wa && wa !== "off" && !allowChat)) return empty(503);
   try {
@@ -80,7 +83,7 @@ Deno.serve(async req => {
     // Explicit, server-side pin for a consenting tester who already has a chat.
     // A missing or changed chat is never a reason to compose another message.
     const namespace = env("MSG91_WEBSITE_TEMPLATE_NAMESPACE");
-    if(!/^[0-9a-f]{8}(?:_[0-9a-f]{4}){3}_[0-9a-f]{12}$/i.test(namespace)){
+    if(!isolatedChat && !/^[0-9a-f]{8}(?:_[0-9a-f]{4}){3}_[0-9a-f]{12}$/i.test(namespace)){
       await finish("review","invalid_namespace");
       return empty(503);
     }
@@ -91,6 +94,7 @@ Deno.serve(async req => {
       try {
         const proof = await dispatchPinnedPilot({
           plan:pilotPlan(job,context.lead,pin), pin, mobile:job.phone,
+          closed:env("WEBSITE_HELLO_PILOT_STATE")==="closed",
           operator:Number(env("MSG91_WEBSITE_SERVICE_AGENT_ID")), permitted,
           request:async (path:string,data:Record<string,string>,method:string) => {
             const query = method==="GET" ? "?"+new URLSearchParams(data) : "";

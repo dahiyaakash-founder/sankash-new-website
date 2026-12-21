@@ -1,4 +1,4 @@
-import { whatsappChoice } from "@/lib/website-whatsapp";
+import { websiteEnquiryUI, whatsappChoice } from "@/lib/website-whatsapp";
 import { useState, useRef, useEffect } from "react";
 import { useSearchParams } from "react-router-dom";
 import SiteLayout from "@/components/SiteLayout";
@@ -35,7 +35,7 @@ const quickActions = [
     icon: Users,
     label: "Start agent onboarding",
     description: "Understand how SanKash fits your travel agency",
-    link: "/contact?intent=onboarding",
+    link: websiteEnquiryUI() ? "/contact?intent=onboarding#website-pilot" : "/for-travel-agents",
   },
   {
     icon: Code,
@@ -86,7 +86,8 @@ const escalationPaths = [
 
 const Contact = () => {
   const [searchParams] = useSearchParams();
-  const intent = searchParams.get("intent");
+  const pilotForm = websiteEnquiryUI();
+  const intent = pilotForm ? searchParams.get("intent") : null;
   const topic = intent === "onboarding" || intent === "insurance" ? intent : "general";
   const isDemoIntent = searchParams.get("intent") === "demo";
   const [savedId, setSavedId] = useState("");
@@ -121,7 +122,7 @@ const Contact = () => {
     if (!fullName) { setFormError("Full name is required."); setSubmitting(false); return; }
     if (!email) { setFormError("Work email is required."); setSubmitting(false); return; }
 
-    const onboarding = !isDemoIntent && data.get("topic") === "onboarding";
+    const onboarding = pilotForm && !isDemoIntent && data.get("topic") === "onboarding";
     const audienceMap: Record<string, "traveler" | "agent" | "developer" | "partner" | "other"> = {
       "Travel Agent / OTA": "agent",
       "Distribution Partner": "partner",
@@ -142,7 +143,7 @@ const Contact = () => {
         company_name: (data.get("company") as string)?.trim() || null,
         message: (data.get("message") as string)?.trim() || null,
         audience_type: audience,
-        insurance_flag: !isDemoIntent && data.get("topic") === "insurance",
+        insurance_flag: pilotForm && !isDemoIntent && data.get("topic") === "insurance",
         lead_source_page: "contact",
         lead_source_type: isDemoIntent ? "demo_request" : "contact_form",
       });
@@ -382,7 +383,7 @@ const Contact = () => {
                       <option>Other</option>
                     </select>
                   </div>
-                  {!isDemoIntent && (
+                  {pilotForm && !isDemoIntent && (
                     <label className="block text-xs font-medium">
                       What do you need help with?
                       <select key={topic} name="topic" defaultValue={topic}

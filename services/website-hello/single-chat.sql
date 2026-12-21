@@ -14,6 +14,24 @@ ALTER TABLE private.website_hello_jobs DROP CONSTRAINT website_hello_jobs_route_
 ALTER TABLE private.website_hello_owner_bindings DROP CONSTRAINT website_hello_owner_bindings_agent_id_check,
   ADD CONSTRAINT website_hello_owner_bindings_agent_id_check CHECK (agent_id IN (630635,630640,630633,631180));
 
+-- Decide eligibility before either intake routing or queuing. Restrict a
+-- rehearsal to the designated mobile, a new opt-in and a short window.
+CREATE OR REPLACE FUNCTION private.website_hello_intake_enabled(_mobile text, _metadata jsonb)
+RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
+  SELECT EXISTS(
+    SELECT FROM private.website_hello_settings s
+    WHERE s.id AND s.dispatch_enabled AND s.mode IN ('pilot','live')
+      AND s.enabled_from <= pg_catalog.now() AND s.daily_limit > 0
+      AND (s.mode = 'live' OR (
+        s.enabled_from > pg_catalog.now() - interval '30 minutes'
+        AND s.daily_limit = 1
+        AND s.pilot_hash = private.website_hello_hash(private.website_hello_phone(_mobile))
+        AND _metadata->'website_whatsapp' = '{"version":"website_enquiry_v1","granted":true}'::jsonb
+      ))
+  );
+$$;
+REVOKE ALL ON FUNCTION private.website_hello_intake_enabled(text,jsonb) FROM PUBLIC, anon, authenticated, service_role;
+
 CREATE OR REPLACE FUNCTION private.enqueue_website_hello()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
 DECLARE
@@ -64,6 +82,13 @@ BEGIN
     _opted := _phone IS NOT NULL
       AND coalesce((NEW.metadata_json -> 'website_whatsapp') = '{"version":"website_enquiry_v1","granted":true}'::jsonb, false);
     SELECT * INTO _s FROM private.website_hello_settings WHERE id;
+    -- No test queue or future backlog for real customers. Preserve the
+    -- independent opt-out/callback lane when specifically enabled.
+    IF NOT private.website_hello_intake_enabled(_phone, NEW.metadata_json)
+       AND (_s.dispatch_enabled AND _s.inbox_enabled_from <= pg_catalog.now()
+         AND (_s.inbox_mode='live' OR (_s.inbox_mode='pilot' AND _s.pilot_hash=_hash))) IS NOT TRUE THEN
+      RETURN NULL;
+    END IF;
     IF _phone IS NULL THEN
       _state := 'manual'; _reason := 'no_phone';
     ELSIF NOT _opted THEN
@@ -446,6 +471,7 @@ RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
         WHEN 'jaya' THEN 630635 WHEN 'nanci' THEN 630633 WHEN 'shibani' THEN 630640 END
       JOIN public.profiles p ON p.user_id=b.staff_id AND p.status::text='active'
       WHERE s.id AND s.dispatch_enabled AND s.mode=_mode AND _mode IN ('pilot','live')
+        AND private.website_hello_intake_enabled(l.mobile_number,l.metadata_json)
         AND i.state='held' AND i.reason='whatsapp_only' AND i.channel_id IS NULL
         AND j.created_at>=b.enabled_from AND b.staff_id=l.assigned_to
         AND public.is_ops_member(b.staff_id) AND l.import_batch_id IS NULL);
@@ -501,6 +527,7 @@ DECLARE
   _lock_key bigint;
   _review_token uuid;
   _uid_shibani  uuid := '301e2938-8952-4cf1-ba33-4c26d2f88bc6';
+  _uid_ayushi   uuid := '078484c9-32d3-4203-a334-6ee5bee926a9';
   _target_agent integer;
 BEGIN
   IF _normalized_mobile IS NOT NULL AND _normalized_mobile <> '' AND pg_catalog.length(_normalized_mobile) > 10 THEN
@@ -569,11 +596,11 @@ BEGIN
     WHEN 'traveler_quote_unlock' THEN _assignee := _uid_shibani;
     WHEN 'agent_quote_review' THEN _assignee := _uid_shibani;
     WHEN 'itinerary_upload' THEN _assignee := _uid_shibani;
-    WHEN 'traveler_emi_enquiry' THEN _target_agent := 630635;
+    WHEN 'traveler_emi_enquiry' THEN _assignee := _uid_shibani;
     WHEN 'sandbox_access_request' THEN _assignee := _uid_shibani;
     WHEN 'production_access_request' THEN _assignee := _uid_shibani;
     WHEN 'integration_query' THEN _assignee := _uid_shibani;
-    WHEN 'insurance_query' THEN _target_agent := 630633;
+    WHEN 'insurance_query' THEN _assignee := _uid_ayushi;
     ELSE
       SELECT ur.user_id INTO _assignee
       FROM public.user_roles ur
@@ -585,9 +612,20 @@ BEGIN
       ) ASC, ur.user_id
       LIMIT 1;
   END CASE;
-  IF (_insurance_flag IS TRUE AND (_lead_source_type IS NULL OR _source_text='contact_form'))
-    OR (_source_text='contact_form' AND _incoming_metadata->>'website_intent'='agent_onboarding') THEN
-    _target_agent := 630633;
+  IF _insurance_flag = true AND _assignee IS DISTINCT FROM _uid_ayushi THEN
+    IF _lead_source_type IS NULL OR _source_text = 'contact_form' THEN
+      _assignee := _uid_ayushi;
+    END IF;
+  END IF;
+  -- Preserve the installed CRM route unless this submission is in scope.
+  IF (SELECT auth.uid()) IS NULL AND private.website_hello_intake_enabled(_normalized_mobile,_incoming_metadata) THEN
+    IF _source_text='traveler_emi_enquiry' AND _lead_source_page='/for-travelers' THEN
+      _target_agent := 630635;
+    ELSIF _lead_source_page='contact' AND (_source_text='insurance_query' OR
+         (_source_text='contact_form' AND (_insurance_flag IS TRUE OR
+            _incoming_metadata->>'website_intent'='agent_onboarding'))) THEN
+      _target_agent := 630633;
+    END IF;
   END IF;
   IF _target_agent IS NOT NULL THEN
     -- A missing or disabled mapping goes to unassigned review, never another RM.

@@ -8,10 +8,16 @@ export async function enquiryReference(id: string) {
   return "SK-" + [...new Uint8Array(hash, 0, 6)].map(n=>n.toString(16).padStart(2,"0")).join("").toUpperCase();
 }
 
+// The fragment only previews the form. It cannot allow a send or choose a
+// destination. The database independently enforces pilot scope and consent.
+export const websiteEnquiryUI = () =>
+  import.meta.env.VITE_WEBSITE_ENQUIRIES === "live" ||
+  (typeof window !== "undefined" && window.location.hash === "#website-pilot");
+
 // Keep consent separate from an enquiry or request to call. Never infer it from a number.
 export function whatsappChoice(form: FormData, phone: string) {
   return {
     version: "website_enquiry_v1" as const,
-    granted: !!indianMobile(phone) && form.get("website-whatsapp") === "yes",
+    granted: websiteEnquiryUI() && !!indianMobile(phone) && form.get("website-whatsapp") === "yes",
   };
 }

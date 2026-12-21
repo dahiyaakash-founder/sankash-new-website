@@ -1,3 +1,6 @@
+import { beforeEach as startPilotPreview, afterEach as endPilotPreview } from "vitest";
+startPilotPreview(() => window.history.replaceState(null, "", "/#website-pilot"));
+endPilotPreview(() => window.history.replaceState(null, "", "/"));
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import type { ReactNode } from "react";
@@ -159,4 +162,12 @@ describe("contact and integration submission flows", () => {
       expect(screen.getByText("Something went wrong. Please try again.")).toBeInTheDocument();
     });
   });
+});
+
+it("regular visitors keep the original form without automatic contact controls", () => {
+  window.history.replaceState(null, "", "/contact");
+  const {container}=render(<MemoryRouter initialEntries={["/contact?intent=insurance"]}><Contact /></MemoryRouter>);
+  fireEvent.change(container.querySelector('input[name="phone"]')!, {target:{value:"9000000002"}});
+  expect(container.querySelector('[name="website-whatsapp"]')).toBeNull();
+  expect(container.querySelector('[name="topic"]')).toBeNull();
 });

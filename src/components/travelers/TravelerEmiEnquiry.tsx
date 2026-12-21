@@ -1,5 +1,5 @@
 import { EnquiryChat, WhatsAppOptIn } from "@/components/WhatsAppSupportLink";
-import { whatsappChoice } from "@/lib/website-whatsapp";
+import { websiteEnquiryUI, whatsappChoice } from "@/lib/website-whatsapp";
 import React, { useRef, useState } from "react";
 import { indianMobile } from "@/lib/indian-mobile";
 import { formatINR } from "@/lib/emi-calculator";
@@ -59,7 +59,8 @@ const TravelerEmiEnquiry = ({requested, requestId}:{requested?:number; requestId
   };
 
   const mobileValid = indianMobile(mobile);
-  const canSubmit = name.trim() && destination.trim() && budget && travelMonth && mobileValid && !submitting;
+  const pilotForm = websiteEnquiryUI();
+  const canSubmit = (!pilotForm || name.trim()) && destination.trim() && budget && travelMonth && mobileValid && !submitting;
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -70,7 +71,7 @@ const TravelerEmiEnquiry = ({requested, requestId}:{requested?:number; requestId
     try {
       const budgetLabel = BUDGET_OPTIONS.find(b => b.value === budget)?.label ?? budget;
       const { lead } = await createLeadWithDedup({
-        full_name: name.trim(),
+        full_name: pilotForm ? name.trim() : "Traveler Enquiry",
         mobile_number: mobileValid,
         audience_type: "traveler",
         lead_source_page: "/for-travelers",
@@ -209,13 +210,13 @@ const TravelerEmiEnquiry = ({requested, requestId}:{requested?:number; requestId
           </Select>
         </div>
 
-        <div className="space-y-1.5">
+        {pilotForm && <div className="space-y-1.5">
           <Label htmlFor="emi-name" className="text-xs font-medium flex items-center gap-1.5">
             <UserRound size={12} aria-hidden="true" className="text-primary" /> Your name
           </Label>
           <Input id="emi-name" autoComplete="name" value={name} required maxLength={80}
             onChange={(e) => setName(e.target.value)} />
-        </div>
+        </div>}
 
         <div className="space-y-1.5">
           <Label htmlFor="emi-mobile" className="text-xs font-medium flex items-center gap-1.5">
@@ -250,7 +251,7 @@ const TravelerEmiEnquiry = ({requested, requestId}:{requested?:number; requestId
       {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
       {!canSubmit && !submitting && <p role="status" className="text-xs text-muted-foreground">
         To continue, add {[
-          !name.trim() && "your name", !destination.trim() && "your destination", !budget && "a budget",
+          pilotForm && !name.trim() && "your name", !destination.trim() && "your destination", !budget && "a budget",
           !travelMonth && "a travel month", !mobileValid && "a valid mobile number",
         ].filter(Boolean).join(", ")}.
       </p>}
