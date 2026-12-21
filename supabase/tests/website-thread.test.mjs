@@ -162,3 +162,37 @@ test("only the configured service composer can give up automatic ownership",asyn
     assert.equal(f.writes.length,expected?2:0);
   }
 });
+
+for (const [topic,expected,owner,label] of [
+  ["tnpl","the Maldives",agents.jaya,"TNPL · DIRECT CUSTOMER"],
+  ["insurance","travel insurance enquiry",agents.nanci,"TRAVEL INSURANCE"],
+  ["onboarding","agent onboarding enquiry",agents.nanci,"AGENT ONBOARDING"],
+]) test("first contact, receipt and assignment for "+topic+" without a pilot pin",async()=>{
+  const namespace="aaaaaaaa_bbbb_cccc_dddd_eeeeeeeeeeee";
+  const job={...j,namespace,route:topic==="tnpl"?"jaya":"nanci"};
+  const data=topic==="tnpl"?lead:{...lead,lead_source_type:"contact_form",insurance_flag:topic==="insurance",
+    metadata_json:{website_whatsapp:lead.metadata_json.website_whatsapp,
+      website_intent:topic==="onboarding"?"agent_onboarding":null}};
+  const empty=fixture({empty:true});
+  const accepted=await runThread({...job,action:"send"},data,{created_at:receipt.created_at},"v5","service",false,allow,empty.http);
+  assert.equal(accepted.result,"accepted");
+  assert.equal(empty.writes.length,1);
+  const outbound=empty.writes[0].payload;
+  assert.equal(outbound.messaging_product,"whatsapp");
+  assert.equal(outbound.template.namespace,namespace);
+  assert.equal(outbound.template.to_and_components.length,1);
+  const fields=outbound.template.to_and_components[0];
+  assert.deepEqual(fields.to,["91"+job.phone]);
+  assert.equal(fields.components.body_2.value,expected);
+  if(topic!=="tnpl")assert.equal(fields.components.body_3.value,"Nanci");
+  const after=fixture({job:{...job,onboarding:topic==="onboarding"}});
+  const r=await runThread(job,data,receipt,"v5","service",false,allow,after.http);
+  assert.equal(r.result,"assigned");
+  assert.equal(r.agent,owner.id);
+  assert.equal(after.writes.length,2);
+  assert.equal(after.writes[0].assignee_id,owner.id);
+  assert.equal(after.writes[1].type,"note");
+  assert.ok(after.writes[1].content.text.includes(label));
+  assert.doesNotMatch(after.writes[1].content.text,/INTERNAL TEST/);
+});
+
