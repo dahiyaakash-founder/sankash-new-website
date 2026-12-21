@@ -13,15 +13,17 @@ Deno.serve(async req => {
   if (req.method !== "POST") return empty(405);
   const token = req.headers.get("x-website-dispatch") ?? "";
   if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(token)) return empty(403);
-  const key = env("MSG91_AUTHKEY");
   const widget = env("MSG91_WEBSITE_WIDGET_TOKEN");
   const mode = env("WEBSITE_INBOX_MODE");
   const wa = env("WEBSITE_HELLO_MODE");
-  const staffEnabled = widget && ["pilot","live"].includes(mode);
+  // Test only the isolated widget and its MSG91 routing rule. The pilot never
+  // needs ticket-edit privileges and must not consume customer message jobs.
+  const pilot = mode === "pilot" && (!wa || wa === "off");
+  const key = mode === "live" ? env("MSG91_AUTHKEY") : "";
+  if (!widget || (!pilot && (!key || key === widget))) return empty(503);
   const allowChat = mode === "live" && ["pilot","live"].includes(wa) && env("WEBSITE_HELLO_APPROVED_TEMPLATE") === template
     && env("MSG91_WEBSITE_HOOK").length >= 32 && env("MSG91_WEBSITE_HOOK") !== key &&
     env("MSG91_WEBSITE_HOOK") !== widget;
-  if (!key || !staffEnabled || key === widget) return empty(503);
   try {
     const db = createClient(env("SUPABASE_URL"),env("SUPABASE_SERVICE_ROLE_KEY"),
       {auth:{persistSession:false,autoRefreshToken:false}});

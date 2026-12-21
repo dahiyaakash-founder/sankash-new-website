@@ -6,6 +6,8 @@ export const widgetId = 56619;
 export const inboxId = 65737;
 const widgetHost = "https://api.phone91.com";
 const admin = { id: 628583, name: "Akash" };
+// This exact text is the only trigger for the private MSG91 assignment rule.
+const pilotLabel = "INTERNAL TEST · Dummy form · No follow-up";
 const topics: Record<string, string> = {
   traveler_emi_enquiry: "a customer is looking for Travel Now Pay Later (Holiday EMI)",
   agent_quote_review: "a travel agent has requested a quote review",
@@ -53,7 +55,7 @@ export function brief(job: InboxJob) {
   const month = typeof job.month === "string" && /^(January|February|March|April|May|June|July|August|September|October|November|December)$/.test(job.month)
     ? job.month : "";
   return [
-    trial ? "INTERNAL TEST · Dummy form · No follow-up" : "SanKash website · Internal handoff",
+    trial ? pilotLabel : "SanKash website · Internal handoff",
     "Hi " + owner(job).name + ", " + topic + ".",
     "Reference " + job.reference,
     emi && destination && "Trip to " + destination,
@@ -68,16 +70,22 @@ export function brief(job: InboxJob) {
 
 export async function processInbox(job: InboxJob, auth: string, widget: string,
   permitted: () => Promise<boolean>, http: typeof fetch = fetch): Promise<Result> {
-  if (!auth || !widget || auth === widget || !["pilot", "live"].includes(job.mode) ||
+  const pilot = job.mode === "pilot";
+  if ((!pilot && !auth) || !widget || auth === widget || !["pilot", "live"].includes(job.mode) ||
       !["create","verify"].includes(job.action) || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(job.lead_id) ||
       !/^SK-[A-F0-9]{12}$/.test(job.reference) || !Object.hasOwn(agents, job.route) ||
       !Object.hasOwn(topics, job.source)) return review("invalid_job");
   const target = owner(job);
   let pinned = job.channel_id ?? undefined;
   if (job.action === "verify" && !positive(pinned)) return review("invalid_job");
+  if (job.action === "create" && pinned != null) return review("invalid_job");
+  // No admin lookup, cross-inbox search or assignment API in a synthetic run.
+  // The workflow in Website Enquiries assigns the marked message to Akash.
+  if (pilot && job.action !== "create") return review("pilot_manual_check");
   const waiting = (reason: string): Result => pinned ? {result:"waiting",reason,channel:pinned} : review("create_unconfirmed");
   const call = async (path: string, method: string, body?: unknown, client?: string) => {
     const isWidget = path.startsWith("/");
+    if (pilot && !isWidget) throw Error("permission");
     const response = await http((isWidget ? widgetHost : base) + path, {
       method, redirect: "error", signal: AbortSignal.timeout(4500),
       headers: { "Content-Type": "application/json", Accept:"application/json",
@@ -95,18 +103,24 @@ export async function processInbox(job: InboxJob, auth: string, widget: string,
   };
   let phase = "search";
   try {
-    let ticket = await lookup();
+    let ticket = pilot ? null : await lookup();
     if (!ticket && job.action === "create" && pinned == null) {
       phase = "widget";
       const info = await call("/widget-info/", "GET");
-      if (Number(info.inbox_id) !== widgetId || info.bot_id != null || info.chatbot_enable === true) {
+      if (Number(info.inbox_id) !== widgetId || info.bot_id != null || info.chatbot_enable !== false ||
+          (pilot && (info.bot_id !== null || info.name !== "Website Enquiries" ||
+            !Array.isArray(info.teams) || info.teams.length !== 0))) {
         return review("widget_mismatch");
       }
       if (!await permitted()) return review("no_permission");
-      const identity = { name:clientName(job), unique_id:"sanweb-" + crypto.randomUUID() };
+      // A second attempt for the same test lead must see any existing chat.
+      // No lead UUID, contact data or token is part of the visible identity.
+      const unique = pilot ? await pilotIdentity(job.lead_id) : "sanweb-" + crypto.randomUUID();
+      const identity = { name:clientName(job), unique_id:unique };
       const client = await call("/v2/pubnub-channels/list/", "POST", identity);
       if (!Array.isArray(client.channels) || client.channels.length !== 0 ||
           client.unique_id !== identity.unique_id || client.customer_name !== identity.name ||
+          client.customer_number || client.customer_mail ||
           typeof client.uuid !== "string" || !/^[a-f\d]{24}$/i.test(client.uuid)) return review("identity_mismatch");
       if (!await permitted()) return review("no_permission");
       phase = "submit";
@@ -115,6 +129,21 @@ export async function processInbox(job: InboxJob, auth: string, widget: string,
         content:{text:brief(job), attachment:[]},
       }, client.uuid).catch(() => null);
       if (reply?.success === true && object(reply.data) && positive(reply.data.chat_id)) pinned = reply.data.chat_id;
+      if (pilot) {
+        if (!pinned) return review("create_unconfirmed");
+        // Re-read only this synthetic client's chat. A successful send alone
+        // never proves assignment. On lag or uncertainty, stop without replay.
+        const check: Result = { ...review("pilot_check_owner"), channel:pinned };
+        if (!await permitted()) return check;
+        const current = await call("/v2/pubnub-channels/list/", "POST", {}, client.uuid).catch(() => null);
+        if (!current || current.uuid !== client.uuid || current.unique_id !== unique ||
+            current.customer_name !== identity.name || current.customer_number || current.customer_mail ||
+            !Array.isArray(current.channels) || current.channels.length !== 1) return check;
+        const chat = current.channels[0];
+        if (!object(chat) || chat.id !== pinned || chat.is_closed !== false || chat.assigned_type !== "agent" ||
+            (chat.assigned_id !== admin.id && chat.assigned_id !== String(admin.id))) return check;
+        return {result:"existing",channel:pinned,agent:admin.id,reason:"pilot_admin"};
+      }
       phase = "verify";
       ticket = await lookup();
       if (ticket && !pinned) return {result:"review", reason:"check_identity", channel:ticket.id};
@@ -136,16 +165,23 @@ export async function processInbox(job: InboxJob, auth: string, widget: string,
       if (verified?.id !== pinned || verified.owner !== target.id) return review("owner_unconfirmed");
       ticket = verified;
     }
-    const confirmed = ticket.owner === target.id && job.mode === "live";
+    const confirmed = ticket.owner === target.id;
     return {result:confirmed ? "assigned" : "existing", channel:ticket.id, agent:ticket.owner!,
-      reason:confirmed ? "owner_verified" : job.mode === "pilot" && ticket.owner === admin.id ? "pilot_admin" : "keep_owner"};
+      reason:confirmed ? "owner_verified" : "keep_owner"};
   } catch (error) {
     const code = error instanceof Error ? error.message : "";
     if (["permission","rejected","ambiguous_match","wrong_ticket","protected_owner"].includes(code)) return review(code);
     // A lost response after a write must never lead to another ticket or PUT.
+    if (pilot && pinned) return {...review("pilot_check_owner"),channel:pinned};
     if (phase === "submit" || phase === "verify") return waiting("verify_create");
     return review(phase + "_unconfirmed");
   }
+}
+
+async function pilotIdentity(lead: string) {
+  const bytes = new TextEncoder().encode("sankash-website-pilot:" + widgetId + ":" + lead);
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  return "sanpilot-" + Array.from(digest.slice(0,16), b => b.toString(16).padStart(2,"0")).join("");
 }
 
 async function findTicket(job: Pick<Job,"reference">, pinned:number|undefined,
