@@ -1,3 +1,4 @@
+import { websiteEnquiryUI } from "@/lib/website-whatsapp";
 import SiteLayout from "@/components/SiteLayout";
 import SEOHead from "@/components/SEOHead";
 import { Button } from "@/components/ui/button";
@@ -32,7 +33,7 @@ const Insurance = () => {
               Embed comprehensive travel insurance into your booking flow. Protect travelers 
               and earn ancillary revenue on every transaction.
             </p>
-            <Link to="/contact">
+            <Link to={websiteEnquiryUI() ? "/contact?intent=insurance#website-pilot" : "/contact"}>
               <Button size="xl" className="gap-2">Get Started <ArrowRight size={18} /></Button>
             </Link>
           </motion.div>

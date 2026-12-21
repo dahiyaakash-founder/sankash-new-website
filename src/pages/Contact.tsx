@@ -1,10 +1,11 @@
+import { websiteEnquiryUI, whatsappChoice } from "@/lib/website-whatsapp";
 import { useState, useRef, useEffect } from "react";
 import { useSearchParams } from "react-router-dom";
 import SiteLayout from "@/components/SiteLayout";
 import { createLeadWithDedup } from "@/lib/leads-service";
 import { trackContactFormSubmit, trackDemoRequestSubmit, trackSupportClick } from "@/lib/analytics";
 import { SANKASH_DOCS_URL, SANKASH_PUBLIC_CONTACT } from "@/lib/constants";
-import WhatsAppSupportLink from "@/components/WhatsAppSupportLink";
+import WhatsAppSupportLink, { EnquiryChat, WhatsAppOptIn } from "@/components/WhatsAppSupportLink";
 import SEOHead, { contactPageSchema } from "@/components/SEOHead";
 import { Button } from "@/components/ui/button";
 import { motion } from "framer-motion";
@@ -34,7 +35,7 @@ const quickActions = [
     icon: Users,
     label: "Start agent onboarding",
     description: "Understand how SanKash fits your travel agency",
-    link: "/for-travel-agents",
+    link: websiteEnquiryUI() ? "/contact?intent=onboarding#website-pilot" : "/for-travel-agents",
   },
   {
     icon: Code,
@@ -85,7 +86,12 @@ const escalationPaths = [
 
 const Contact = () => {
   const [searchParams] = useSearchParams();
+  const pilotForm = websiteEnquiryUI();
+  const intent = pilotForm ? searchParams.get("intent") : null;
+  const topic = intent === "onboarding" || intent === "insurance" ? intent : "general";
   const isDemoIntent = searchParams.get("intent") === "demo";
+  const [savedId, setSavedId] = useState("");
+  const [phone, setPhone] = useState("");
   const [submitted, setSubmitted] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -93,14 +99,15 @@ const Contact = () => {
   const formRef = useRef<HTMLFormElement>(null);
   const formSectionRef = useRef<HTMLDivElement>(null);
 
-  // Auto-scroll to form if intent=demo
+  // A product-specific link opens the form with an editable choice.
   useEffect(() => {
-    if (isDemoIntent && formSectionRef.current) {
-      setTimeout(() => {
-        formSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    if ((isDemoIntent || topic !== "general") && formSectionRef.current) {
+      const timer = setTimeout(() => {
+        formSectionRef.current?.scrollIntoView?.({ behavior: "smooth", block: "start" });
       }, 400);
+      return () => clearTimeout(timer);
     }
-  }, [isDemoIntent]);
+  }, [isDemoIntent, topic]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -115,6 +122,7 @@ const Contact = () => {
     if (!fullName) { setFormError("Full name is required."); setSubmitting(false); return; }
     if (!email) { setFormError("Work email is required."); setSubmitting(false); return; }
 
+    const onboarding = pilotForm && !isDemoIntent && data.get("topic") === "onboarding";
     const audienceMap: Record<string, "traveler" | "agent" | "developer" | "partner" | "other"> = {
       "Travel Agent / OTA": "agent",
       "Distribution Partner": "partner",
@@ -122,22 +130,29 @@ const Contact = () => {
       "Traveler": "traveler",
       "Other": "other",
     };
+    const audience = onboarding ? "agent" : audienceMap[String(data.get("audience"))] ?? "other";
     try {
-      await createLeadWithDedup({
+      const { lead } = await createLeadWithDedup({
         full_name: fullName,
         email: email || null,
         mobile_number: (data.get("phone") as string)?.trim() || null,
+        metadata_json: {
+          website_whatsapp: whatsappChoice(data, phone),
+          ...(onboarding ? { website_intent: "agent_onboarding" } : {}),
+        },
         company_name: (data.get("company") as string)?.trim() || null,
         message: (data.get("message") as string)?.trim() || null,
-        audience_type: audienceMap[(data.get("audience") as string)] ?? "other",
+        audience_type: audience,
+        insurance_flag: pilotForm && !isDemoIntent && data.get("topic") === "insurance",
         lead_source_page: "contact",
         lead_source_type: isDemoIntent ? "demo_request" : "contact_form",
       });
       if (isDemoIntent) {
-        trackDemoRequestSubmit({ audience_type: audienceMap[(data.get("audience") as string)] ?? "other" });
+        trackDemoRequestSubmit({ audience_type: audience });
       } else {
-        trackContactFormSubmit({ source_type: "contact_form", audience_type: audienceMap[(data.get("audience") as string)] ?? "other" });
+        trackContactFormSubmit({ source_type: "contact_form", audience_type: audience });
       }
+      setSavedId(lead.id);
       setSubmitted(true);
     } catch {
       setFormError("Something went wrong. Please try again.");
@@ -315,10 +330,11 @@ const Contact = () => {
                   <p className="text-muted-foreground text-sm">
                     We'll be in touch within 24 hours.
                   </p>
+                  <EnquiryChat leadId={savedId} topic={isDemoIntent ? "demo" : "contact"} />
                 </div>
               ) : (
                 <form
-                  ref={formRef}
+                  ref={formRef} data-clarity-mask="true"
                   onSubmit={handleSubmit}
                   className="p-5 sm:p-8 rounded-2xl border bg-card space-y-5"
                 >
@@ -350,7 +366,7 @@ const Contact = () => {
                   <div className="grid sm:grid-cols-2 gap-4">
                     <div>
                       <label className="block text-xs font-medium mb-1.5">Phone</label>
-                      <input name="phone" type="tel" className="w-full px-4 py-2.5 rounded-xl border bg-background text-sm focus:outline-none focus:ring-2 focus:ring-ring" />
+                      <input name="phone" type="tel" autoComplete="tel" value={phone} onChange={e => setPhone(e.target.value)} className="w-full px-4 py-2.5 rounded-xl border bg-background text-sm focus:outline-none focus:ring-2 focus:ring-ring" />
                     </div>
                     <div>
                       <label className="block text-xs font-medium mb-1.5">Company</label>
@@ -367,10 +383,22 @@ const Contact = () => {
                       <option>Other</option>
                     </select>
                   </div>
+                  {pilotForm && !isDemoIntent && (
+                    <label className="block text-xs font-medium">
+                      What do you need help with?
+                      <select key={topic} name="topic" defaultValue={topic}
+                        className="mt-1.5 w-full px-4 py-2.5 rounded-xl border bg-background text-sm focus:outline-none focus:ring-2 focus:ring-ring">
+                        <option value="general">General enquiry</option>
+                        <option value="insurance">Travel insurance</option>
+                        <option value="onboarding">Agent onboarding</option>
+                      </select>
+                    </label>
+                  )}
                   <div>
                     <label className="block text-xs font-medium mb-1.5">Message</label>
                     <textarea name="message" rows={3} className="w-full px-4 py-2.5 rounded-xl border bg-background text-sm focus:outline-none focus:ring-2 focus:ring-ring resize-none" />
                   </div>
+                  <WhatsAppOptIn phone={phone} busy={submitting} />
                   {formError && (
                     <p className="text-sm text-destructive font-medium">{formError}</p>
                   )}

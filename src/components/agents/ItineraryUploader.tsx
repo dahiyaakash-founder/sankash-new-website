@@ -1,3 +1,5 @@
+import { EnquiryChat, WhatsAppOptIn } from "@/components/WhatsAppSupportLink";
+import { whatsappChoice } from "@/lib/website-whatsapp";
 /**
  * Audience-specific review logic.
  * Agent outputs must remain sales-enabling and must not weaken the quote.
@@ -102,6 +104,7 @@ const ItineraryUploader = () => {
   const [errorType, setErrorType] = useState<ValidationErrorType | null>(null);
   const [showSamples, setShowSamples] = useState(false);
   const [showLeadForm, setShowLeadForm] = useState(false);
+  const [savedId, setSavedId] = useState("");
   const [leadSubmitted, setLeadSubmitted] = useState(false);
   const [leadSubmitting, setLeadSubmitting] = useState(false);
   const [leadName, setLeadName] = useState("");
@@ -197,7 +200,7 @@ const ItineraryUploader = () => {
     setLeadError(null);
   };
 
-  const handleLeadSubmit = useCallback(async (event: React.FormEvent) => {
+  const handleLeadSubmit = useCallback(async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (leadSubmitting) return;
     if (!uploadedFile || !reviewConfidence) {
@@ -232,12 +235,14 @@ const ItineraryUploader = () => {
 
     try {
       trackQuoteAnalysisRequested({ audience_type: "agent" });
-      await saveAgentQuoteReviewLead(uploadedFile, reviewConfidence, {
+      const saved = await saveAgentQuoteReviewLead(uploadedFile, reviewConfidence, {
         full_name: fullName,
         mobile_number: phone || null,
+        website_whatsapp: whatsappChoice(new FormData(event.currentTarget), phone || ""),
         email: email || null,
         company_name: company || null,
       });
+      setSavedId(saved.id);
       setLeadSubmitted(true);
       trackLeadSubmit({
         form_context: "agent_quote_review",
@@ -583,6 +588,7 @@ const ItineraryUploader = () => {
                     This itinerary is now attached to a real contact. Continue to the agent portal to access the full commercial review.
                   </p>
                 </div>
+                <EnquiryChat leadId={savedId} topic="agent" />
                 <div className="flex flex-col sm:flex-row gap-2 w-full pt-2">
                   <a href={AGENT_LOGIN_URL} target="_blank" rel="noopener noreferrer" className="flex-1">
                     <Button className="w-full gap-1.5">
@@ -692,6 +698,7 @@ const ItineraryUploader = () => {
                 <p className="text-[11px] text-muted-foreground">
                   Mobile or email required. We use it to attach this review to your workflow — not for marketing.
                 </p>
+                <WhatsAppOptIn phone={leadPhone} busy={leadSubmitting} />
                 <Button type="submit" size="lg" className={leadSubmitting ? "w-full gap-2 h-12 sk-busy" : "w-full gap-2 h-12 sk-press"} disabled={leadSubmitting}>
                   {leadSubmitting ? (
                     <><Loader2 size={14} className="animate-spin" /> Saving…</>

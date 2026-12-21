@@ -1,3 +1,5 @@
+import { EnquiryChat, WhatsAppOptIn } from "@/components/WhatsAppSupportLink";
+import { whatsappChoice } from "@/lib/website-whatsapp";
 import { indianMobile } from "@/lib/indian-mobile";
 import { FileDeck, type ReviewAnswers } from "@/components/journey/QuoteExperience";
 import { JourneyProgress } from "@/components/journey/Controls";
@@ -361,7 +363,7 @@ const TravelerQuoteUploader = () => {
   const [leadError, setLeadError] = useState<string | null>(null);
   const [phoneError, setPhoneError] = useState<string | null>(null);
 
-  const handleLeadSubmit = async (e: React.FormEvent) => {
+  const handleLeadSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if(leadSubmitting) return;
     const analyticsFormContext = LEAD_FORM_CONTEXT_MAP[leadCaptureContext] ?? "traveler_quote_unlock";
@@ -385,6 +387,7 @@ const TravelerQuoteUploader = () => {
       return;
     }
     setPhoneError(null);
+    const choice = whatsappChoice(new FormData(e.currentTarget), normalizedPhone);
     setLeadSubmitting(true);
     setLeadError(null);
     markTravelerIntentSignal("submitted_contact_details");
@@ -398,6 +401,7 @@ const TravelerQuoteUploader = () => {
           lead_id: currentLeadId,
           full_name: leadName.trim(),
           mobile_number: normalizedPhone,
+          website_whatsapp: choice,
           email: leadEmail.trim() || null,
           intent_snapshot: {
             ...buildTravelerIntentSnapshot({
@@ -445,6 +449,7 @@ const TravelerQuoteUploader = () => {
         quote_file_url: quoteFileUrl,
         ...(!quoteFileUrl && files.length ? { message: "Please request the trip documents during the callback. File upload failed." } : {}),
         metadata_json: {
+          website_whatsapp: choice,
           confidence: analysisResult?.parsing_confidence ?? "medium",
           ...(!quoteFileUrl && files.length ? { request_trip_documents: true } : {}),
           anonymous_intent: false,
@@ -465,6 +470,7 @@ const TravelerQuoteUploader = () => {
         if (!isDuplicate) await logLeadCreated(lead.id, "for-travelers").catch(() => {});
       }
 
+      setCurrentLeadId(lead.id);
       setNeedsDocuments(!quoteFileUrl && files.length > 0);
       setContactCaptured(true);
       trackTravelerUnlockSubmit({
@@ -495,9 +501,9 @@ const TravelerQuoteUploader = () => {
           eyebrow: "One quick step",
           title: leadSubmitted ? "We've got your update" : "Refine this trip with our team",
           description: leadSubmitted
-            ? "Your details are in. We'll continue this trip on WhatsApp shortly."
-            : "Add your mobile so we can keep shaping this trip with you on WhatsApp — and share EMI options the moment they fit.",
-          button: "Continue on WhatsApp",
+            ? "We’ve saved your details and preferences. Our team will follow up."
+            : "Share your mobile number for help refining this trip.",
+          button: "Save my preferences",
           benefits: [
             "Pick up the next round on WhatsApp",
             "Get EMI options if they fit your trip",
@@ -509,12 +515,12 @@ const TravelerQuoteUploader = () => {
           eyebrow: "Hand this to a human",
           title: leadSubmitted ? "We've got it" : "Let our team continue from here",
           description: leadSubmitted
-            ? "Your details are in. A travel advisor will pick this up on WhatsApp shortly."
-            : "Drop your mobile and our team will continue this review with you on WhatsApp — even where the automatic read fell short.",
-          button: "Continue on WhatsApp",
+            ? "Your details are saved. A travel advisor will follow up."
+            : "Share your number so an advisor can help with anything the automatic review missed.",
+          button: "Request a review",
           benefits: [
             "A travel advisor reviews your trip in person",
-            "We message you on WhatsApp — no spam calls",
+            "You can also chat with us on WhatsApp",
             "Free, no booking required",
           ],
         };
@@ -524,8 +530,8 @@ const TravelerQuoteUploader = () => {
           eyebrow: "Request full review",
           title: leadSubmitted ? "Your full review is on the way" : "Get your full trip review",
           description: leadSubmitted
-            ? "Your details are in. We'll send the full review on WhatsApp shortly."
-            : "Add your mobile to unlock the full review, continue on WhatsApp, and see EMI options if they fit.",
+            ? "Your details are saved. We’ll get in touch about your review."
+            : "Add your mobile to request the review and explore EMI options.",
           button: "Request my full review",
           benefits: [
             "See the full trip review, not just a preview",
@@ -716,6 +722,9 @@ const TravelerQuoteUploader = () => {
             </motion.div>
           )}
 
+          {contactCaptured && currentLeadId && !showLeadForm && (stage === "results" || stage === "error") && (
+            <EnquiryChat leadId={currentLeadId} topic="quote" />
+          )}
           {/* ── Results (partial extraction) ── */}
           {stage === "results" && (
             <TravelerAnalysisResults
@@ -756,6 +765,7 @@ const TravelerQuoteUploader = () => {
                     {needsDocuments ? "Your contact details are saved. The file did not upload. Please share it when our team gets in touch." : leadCaptureCopy.description}
                   </p>
                 </div>
+                {currentLeadId && <EnquiryChat leadId={currentLeadId} topic="quote" />}
                 <Button variant="outline" size="sm" onClick={() => { setShowLeadForm(false); setLeadSubmitted(false); }}>
                   Close
                 </Button>
@@ -817,7 +827,7 @@ const TravelerQuoteUploader = () => {
                   {phoneError ? (
                     <p className="text-[11px] text-destructive">{phoneError}</p>
                   ) : (
-                    <p className="text-[11px] text-muted-foreground">We'll only use this to continue your trip review on WhatsApp.</p>
+                    <p className="text-[11px] text-muted-foreground">We’ll use this number for your trip review.</p>
                   )}
                 </div>
                 <div className="space-y-1.5">
@@ -838,6 +848,7 @@ const TravelerQuoteUploader = () => {
                 {leadError && <p role="alert" className="text-xs text-destructive font-medium">
                   {leadError} <a href="/contact" target="_blank" rel="noopener noreferrer" className="underline">Talk to us</a>
                 </p>}
+                <WhatsAppOptIn phone={leadPhone} busy={leadSubmitting} />
                 <Button type="submit" size="lg" className={leadSubmitting?"sk-busy w-full gap-2 h-12":"w-full gap-2 h-12"} disabled={leadSubmitting}>
                   {leadSubmitting ? (
                     <><Loader2 size={14} className="animate-spin" /> Submitting…</>

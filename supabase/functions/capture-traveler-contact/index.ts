@@ -18,6 +18,7 @@ interface CaptureTravelerContactRequest {
   full_name: string;
   mobile_number: string;
   email?: string | null;
+  website_whatsapp?: { version: string; granted: boolean };
   intent_snapshot?: Record<string, unknown> | null;
 }
 
@@ -100,6 +101,12 @@ Deno.serve(async (req) => {
         audience_type: lead.audience_type ?? "traveler",
         metadata_json: {
           ...metadata,
+          // An upload, staff edit or intent snapshot cannot opt the traveller in.
+          website_whatsapp: {
+            version: "website_enquiry_v1",
+            granted: access.kind === "guest" && body.website_whatsapp?.version === "website_enquiry_v1"
+              && body.website_whatsapp.granted === true,
+          },
           upload_only: false,
           anonymous_intent: false,
           lead_capture_classification: "actionable_lead",

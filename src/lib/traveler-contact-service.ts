@@ -1,3 +1,4 @@
+import type { whatsappChoice } from "./website-whatsapp";
 import { withReviewSession } from "./trip-review-session";
 import { supabase } from "@/integrations/supabase/client";
 
@@ -6,6 +7,7 @@ interface CaptureTravelerContactParams {
   full_name: string;
   mobile_number: string;
   email?: string | null;
+  website_whatsapp?: ReturnType<typeof whatsappChoice>;
   intent_snapshot?: Record<string, unknown>;
 }
 

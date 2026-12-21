@@ -1,3 +1,4 @@
+import type { whatsappChoice } from "./website-whatsapp";
 import { uploadLeadAttachment, attachmentRef } from "@/lib/attachments-service";
 import { logLeadCreated } from "@/lib/activity-service";
 import { triggerItineraryAnalysis } from "@/lib/itinerary-analysis-service";
@@ -9,6 +10,7 @@ export interface AgentQuoteReviewContact {
   full_name: string;
   mobile_number?: string | null;
   email?: string | null;
+  website_whatsapp?: ReturnType<typeof whatsappChoice>;
   company_name?: string | null;
 }
 
@@ -52,6 +54,7 @@ export async function saveAgentQuoteReviewLead(
     quote_file_url: uploaded.url,
     metadata_json: {
       confidence,
+      ...(contact.website_whatsapp && mobile ? { website_whatsapp: contact.website_whatsapp } : {}),
       anonymous_intent: false,
       lead_capture_classification: "actionable_lead",
       requires_contact_for_lead: false,

@@ -1,3 +1,4 @@
+import { EnquiryChat } from "@/components/WhatsAppSupportLink";
 import { useState } from "react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
@@ -31,9 +32,9 @@ interface SandboxLeadPayload {
 /**
  * Submits sandbox lead to Supabase leads table.
  */
-async function submitSandboxLead(payload: SandboxLeadPayload): Promise<void> {
+async function submitSandboxLead(payload: SandboxLeadPayload): Promise<string> {
   const { createLeadWithDedup } = await import("@/lib/leads-service");
-  await createLeadWithDedup({
+  const { lead } = await createLeadWithDedup({
     full_name: payload.fullName,
     email: payload.workEmail,
     company_name: payload.companyName,
@@ -43,9 +44,11 @@ async function submitSandboxLead(payload: SandboxLeadPayload): Promise<void> {
     audience_type: "developer",
     metadata_json: { apiNeeded: payload.apiNeeded },
   });
+  return lead.id;
 }
 
 const SandboxAccessModal = ({ open, onOpenChange }: SandboxAccessModalProps) => {
+  const [savedId, setSavedId] = useState("");
   const [submitted, setSubmitted] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -71,7 +74,7 @@ const SandboxAccessModal = ({ open, onOpenChange }: SandboxAccessModalProps) => 
 
     setSubmitting(true);
     try {
-      await submitSandboxLead(payload);
+      setSavedId(await submitSandboxLead(payload));
       trackSandboxRequestSubmit();
       setSubmitted(true);
     } catch {
@@ -102,6 +105,7 @@ const SandboxAccessModal = ({ open, onOpenChange }: SandboxAccessModalProps) => 
                 Our team will review your request and share sandbox credentials shortly.
               </DialogDescription>
             </DialogHeader>
+            <EnquiryChat leadId={savedId} topic="developer" />
             <p className="text-xs text-muted-foreground">
               You can also{" "}
               <a href={SANKASH_DOCS_URL} target="_blank" rel="noopener noreferrer" className="underline hover:text-foreground transition-colors">

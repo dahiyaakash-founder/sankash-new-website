@@ -1,0 +1,129 @@
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.4";
+import { chosenTemplate, template, generalTemplate, type Job } from "../_shared/website-hello.ts";
+import { runThread } from "../_shared/website-thread.ts";
+import { pilotPlan } from "../_shared/website-pilot-plan.ts";
+import { dispatchPinnedPilot } from "../_shared/website-pilot.mjs";
+import { processInbox, type InboxJob } from "../_shared/website-inbox.ts";
+
+const env = (key: string) => Deno.env.get(key)?.trim() ?? "";
+const empty = (status: number) => new Response(null,{ status,headers:{"Cache-Control":"no-store"} });
+const hash = async (s: string) => Array.from(new Uint8Array(await crypto.subtle.digest(
+  "SHA-256",new TextEncoder().encode(s)))).map(b=>b.toString(16).padStart(2,"0")).join("");
+
+// No public enqueue, caller-chosen lead, destination, URL, provider request or data return.
+// DB sets a 60s one-use wake token on an after-insert or the scheduled rescue run.
+Deno.serve(async req => {
+  if (req.method !== "POST") return empty(405);
+  const token = req.headers.get("x-website-dispatch") ?? "";
+  if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(token)) return empty(403);
+  const widget = env("MSG91_WEBSITE_WIDGET_TOKEN");
+  const mode = env("WEBSITE_INBOX_MODE");
+  const wa = env("WEBSITE_HELLO_MODE");
+  // Test only the isolated widget and its MSG91 routing rule. The pilot never
+  // needs ticket-edit privileges and must not consume customer message jobs.
+  const pilot = mode === "pilot" && (!wa || wa === "off");
+  const key = pilot ? "" : env("MSG91_AUTHKEY");
+  const agent = env("MSG91_WEBSITE_SERVICE_AGENT");
+  const hook = env("MSG91_WEBSITE_HOOK");
+  const approved = [env("WEBSITE_HELLO_APPROVED_TEMPLATE"),env("WEBSITE_HELLO_APPROVED_GENERAL")];
+  const isolatedChat=mode==="off" && wa==="pilot" && Boolean(env("WEBSITE_HELLO_PILOT_CHAT"))
+    && /^[0-9a-f]{64}$/.test(env("WEBSITE_HELLO_PILOT_HASH"))
+    && !!agent && agent!==widget && agent!==key && /^\d+$/.test(env("MSG91_WEBSITE_SERVICE_AGENT_ID"));
+  const allowChat = (mode==="live" || mode==="off") && ["pilot","live"].includes(wa)
+    && (approved[0]===template || approved[1]===generalTemplate)
+    && (isolatedChat || (!!key && !!agent && hook.length>=32 && new Set([key,agent,hook,widget]).size===4));
+  const allowWidget = !!widget && (pilot || (mode==="live" && !!key && key!==widget));
+  if ((!allowWidget && !allowChat) || (wa && wa !== "off" && !allowChat)) return empty(503);
+  try {
+    const db = createClient(env("SUPABASE_URL"),env("SUPABASE_SERVICE_ROLE_KEY"),
+      {auth:{persistSession:false,autoRefreshToken:false}});
+    const rpc = async (name:string, args:Record<string,unknown> = {}) => {
+      const {data,error} = await db.rpc(name,args);
+      if (error) throw Error("database");
+      return data;
+    };
+    if (await rpc("take_website_hello_wake",{_token:token}) !== true) return empty(403);
+    const staff = allowWidget ? await rpc("claim_website_inbox") as InboxJob | null : null;
+    if (staff) {
+      const lease = { _lead_id:staff.lead_id, _lease:staff.lease };
+      if (mode === "live" && staff.mode === mode && staff.source === "traveler_emi_enquiry" &&
+          staff.action === "create" && await rpc("website_inbox_permitted",lease) === true) {
+        // The leased record is selected by the database. Read only these two fields.
+        const {data} = await db.from("leads").select("destination:metadata_json->>enquiry_destination,month:metadata_json->>enquiry_travel_month")
+          .eq("id",staff.lead_id).eq("lead_source_type","traveler_emi_enquiry").maybeSingle();
+        if(data) { staff.month = data.month; staff.destination = data.destination; }
+      }
+      const result = mode === staff.mode
+        ? await processInbox(staff,key,widget,async()=>await rpc("website_inbox_permitted",lease) === true)
+        : {result:"review",reason:"mode_mismatch",channel:null,agent:null};
+      if (await rpc("finish_website_inbox",{...lease,_result:result.result,_reason:result.reason,
+        _agent_id:result.agent ?? null,_channel_id:result.channel ?? null}) !== true) return empty(503);
+    }
+    if (!allowChat) return empty(204);
+    const job = await rpc("claim_website_hello") as Job | null;
+    if (!job) return empty(204);
+    const lease = {_lead_id:job.lead_id,_lease:job.lease};
+    const pilotOk = wa === "live" || (wa === "pilot" && env("WEBSITE_HELLO_PILOT_HASH") === await hash(job.phone));
+    const permitted = async()=>pilotOk && approved.includes(chosenTemplate(job))
+      && await rpc("website_thread_permitted",{...lease,_mode:wa}) === true;
+    const finish = (result:string, reason:string, provider?:string, channel?:number, agent?:number) =>
+      rpc("finish_website_hello",{...lease,_result:result,_reason:reason,_provider_id:provider ?? null,
+        _channel_id:channel ?? null,_agent_id:agent ?? null});
+    if (!await permitted()) {
+      await finish("review","no_permission");
+      return empty(204);
+    }
+    // Only consented website jobs can reach this path. Never create a parallel
+    // widget conversation or serialize an arbitrary lead into the customer message.
+    const context = await rpc("website_thread_context",{...lease,_mode:wa});
+    if (!context?.lead || !context?.receipt) {
+      await finish("review","no_context");
+      return empty(204);
+    }
+    // Explicit, server-side pin for a consenting tester who already has a chat.
+    // A missing or changed chat is never a reason to compose another message.
+    const namespace = env("MSG91_WEBSITE_TEMPLATE_NAMESPACE");
+    if(!isolatedChat && !/^[0-9a-f]{8}(?:_[0-9a-f]{4}){3}_[0-9a-f]{12}$/i.test(namespace)){
+      await finish("review","invalid_namespace");
+      return empty(503);
+    }
+    job.namespace=namespace;
+    const testChat = env("WEBSITE_HELLO_PILOT_CHAT");
+    if (wa === "pilot" && testChat) {
+      const pin = Number(testChat);
+      try {
+        const proof = await dispatchPinnedPilot({
+          plan:pilotPlan(job,context.lead,pin), pin, mobile:job.phone,
+          closed:env("WEBSITE_HELLO_PILOT_STATE")==="closed",
+          operator:Number(env("MSG91_WEBSITE_SERVICE_AGENT_ID")), permitted,
+          request:async (path:string,data:Record<string,string>,method:string) => {
+            const query = method==="GET" ? "?"+new URLSearchParams(data) : "";
+            const res = await fetch("https://api.phone91.com"+path+query,{
+              method,redirect:"error",signal:AbortSignal.timeout(4500),
+              headers:{"hello-session":agent,"Content-Type":"application/json"},
+              body:method==="GET"?undefined:JSON.stringify(data),
+            });
+            if(!res.ok) throw Error("provider");
+            return await res.json();
+          },
+        });
+        if(proof.result==="suppressed") await rpc("suppress_website_hello",{_phone:job.phone});
+        const ok = proof.result==="assigned" && "button" in proof && proof.button===true
+          ? await finish("assigned","pilot_verified",proof.provider,proof.channel,proof.agent)
+          : await finish(proof.result==="suppressed"?"suppressed":"review",proof.reason);
+        return empty(ok===true || proof.result==="suppressed" ? 204 : 503);
+      } catch {
+        await finish("review","pilot_unconfirmed");
+        return empty(503);
+      }
+    }
+    const result = await runThread(job,context.lead,context.receipt,key,agent,wa==="pilot",permitted,
+      fetch,Number(env("MSG91_WEBSITE_SERVICE_AGENT_ID")));
+    if (result.result === "suppressed") await rpc("suppress_website_hello",{_phone:job.phone});
+    const ok = await finish(result.result,result.reason,result.provider,result.channel,result.agent);
+    return empty(ok === true || result.result === "suppressed" ? 204 : 503);
+  } catch {
+    // The lease is reconciled by the DB. Never log request bodies or retry an uncertain POST.
+    return empty(503);
+  }
+});

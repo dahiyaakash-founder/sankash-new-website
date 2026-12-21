@@ -44,7 +44,10 @@ const OpsLogin = () => {
   );
 
   if (user && profileStatus === "invited") return <Navigate to="/ops/accept-invite" replace />;
-  if (user && hasRole) return <Navigate to="/ops/dashboard" replace />;
+  if (user && hasRole) {
+    const enquiry = searchParams.get("enquiry") || "";
+    return <Navigate to={/^SK-[A-F0-9]{12}$/.test(enquiry) ? "/ops/hello/" + enquiry : "/ops/dashboard"} replace />;
+  }
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

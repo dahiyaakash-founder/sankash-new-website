@@ -354,7 +354,7 @@ const OpsLeads = () => {
           <div className="sk-lead-search relative flex-1 min-w-[200px] max-w-sm">
             <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
             <Input
-              aria-label="Search leads" placeholder="Search name, email, company, phone…"
+              aria-label="Search leads" placeholder="Name, email, company, phone or SK-…"
               value={search}
               onChange={(e) => { setSearch(e.target.value); setPage(1); }}
               className="pl-9 h-9 text-sm"

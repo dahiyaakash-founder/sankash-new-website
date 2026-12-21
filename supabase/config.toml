@@ -1,1 +1,9 @@
 project_id = "getrckogktmhklqtsjmu"
+
+# Only one-use, database-issued wake tokens are accepted.
+[functions.website-hello]
+verify_jwt = false
+
+# Dedicated secret header authenticated before processing MSG91 events.
+[functions.website-hello-events]
+verify_jwt = false

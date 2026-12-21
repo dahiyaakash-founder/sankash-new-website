@@ -1,3 +1,6 @@
+import { beforeEach as startPilotPreview, afterEach as endPilotPreview } from "vitest";
+startPilotPreview(() => window.history.replaceState(null, "", "/#website-pilot"));
+endPilotPreview(() => window.history.replaceState(null, "", "/"));
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import type { ReactNode } from "react";
@@ -37,6 +40,37 @@ import IntegrationQuestionModal from "@/components/developers/IntegrationQuestio
 describe("contact and integration submission flows", () => {
   beforeEach(() => {
     createLeadWithDedup.mockReset();
+  });
+
+  it.each([true, false])("passes the customer’s insurance choice (%s) from the insurance CTA", async (selected) => {
+    createLeadWithDedup.mockResolvedValueOnce({lead:{id:"lead-ti"}, isDuplicate:false});
+    const {container} = render(<MemoryRouter initialEntries={["/contact?intent=insurance"]}><Contact /></MemoryRouter>);
+    const topic = screen.getByRole("combobox", {name:/what do you need help with/i});
+    expect(topic).toHaveValue("insurance");
+    if (!selected) fireEvent.change(topic,{target:{value:"general"}});
+    fireEvent.change(container.querySelector('input[name="fullName"]')!, {target:{value:"Trial"}});
+    fireEvent.change(container.querySelector('input[name="email"]')!, {target:{value:"trial@example.com"}});
+    fireEvent.submit(screen.getByRole("button", {name:/submit/i}).closest("form")!);
+    await screen.findByText("Thank you!");
+    expect(createLeadWithDedup).toHaveBeenCalledWith(expect.objectContaining({
+      lead_source_type:"contact_form", lead_source_page:"contact", insurance_flag:selected,
+    }));
+  });
+
+  it.each(["onboarding","insurance","general"])("honours the final topic %s even for an agent", async (choice) => {
+    createLeadWithDedup.mockResolvedValueOnce({lead:{id:"lead-oa"}, isDuplicate:false});
+    const {container} = render(<MemoryRouter initialEntries={["/contact?intent=onboarding"]}><Contact /></MemoryRouter>);
+    const topic = screen.getByRole("combobox", {name:/what do you need help with/i});
+    expect(topic).toHaveValue("onboarding");
+    fireEvent.change(topic,{target:{value:choice}});
+    fireEvent.change(container.querySelector('input[name="fullName"]')!, {target:{value:"Trial"}});
+    fireEvent.change(container.querySelector('input[name="email"]')!, {target:{value:"trial@example.com"}});
+    fireEvent.submit(screen.getByRole("button", {name:/submit/i}).closest("form")!);
+    await screen.findByText("Thank you!");
+    const payload = createLeadWithDedup.mock.calls[0][0];
+    expect(payload.audience_type).toBe("agent");
+    expect(payload.insurance_flag).toBe(choice === "insurance");
+    expect(payload.metadata_json.website_intent).toBe(choice === "onboarding" ? "agent_onboarding" : undefined);
   });
 
   it("renders the contact thank-you state after a valid submission", async () => {
@@ -128,4 +162,12 @@ describe("contact and integration submission flows", () => {
       expect(screen.getByText("Something went wrong. Please try again.")).toBeInTheDocument();
     });
   });
+});
+
+it("regular visitors keep the original form without automatic contact controls", () => {
+  window.history.replaceState(null, "", "/contact");
+  const {container}=render(<MemoryRouter initialEntries={["/contact?intent=insurance"]}><Contact /></MemoryRouter>);
+  fireEvent.change(container.querySelector('input[name="phone"]')!, {target:{value:"9000000002"}});
+  expect(container.querySelector('[name="website-whatsapp"]')).toBeNull();
+  expect(container.querySelector('[name="topic"]')).toBeNull();
 });

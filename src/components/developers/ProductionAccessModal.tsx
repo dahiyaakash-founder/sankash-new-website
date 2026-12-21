@@ -1,3 +1,4 @@
+import { EnquiryChat } from "@/components/WhatsAppSupportLink";
 import { useState } from "react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
@@ -32,9 +33,9 @@ interface ProductionLeadPayload {
 /**
  * Submits production lead to Supabase leads table.
  */
-async function submitProductionLead(payload: ProductionLeadPayload): Promise<void> {
+async function submitProductionLead(payload: ProductionLeadPayload): Promise<string> {
   const { createLeadWithDedup } = await import("@/lib/leads-service");
-  await createLeadWithDedup({
+  const { lead } = await createLeadWithDedup({
     full_name: payload.fullName,
     email: payload.workEmail,
     company_name: payload.companyName,
@@ -44,9 +45,11 @@ async function submitProductionLead(payload: ProductionLeadPayload): Promise<voi
     audience_type: "developer",
     metadata_json: { apiGoingLive: payload.apiGoingLive, sandboxStatus: payload.sandboxStatus, timeline: payload.timeline },
   });
+  return lead.id;
 }
 
 const ProductionAccessModal = ({ open, onOpenChange }: ProductionAccessModalProps) => {
+  const [savedId, setSavedId] = useState("");
   const [submitted, setSubmitted] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -75,7 +78,7 @@ const ProductionAccessModal = ({ open, onOpenChange }: ProductionAccessModalProp
 
     setSubmitting(true);
     try {
-      await submitProductionLead(payload);
+      setSavedId(await submitProductionLead(payload));
       trackProductionRequestSubmit();
       setSubmitted(true);
     } catch {
@@ -107,6 +110,7 @@ const ProductionAccessModal = ({ open, onOpenChange }: ProductionAccessModalProp
                 Our team will review your integration and respond with next steps for production access.
               </DialogDescription>
             </DialogHeader>
+            <EnquiryChat leadId={savedId} topic="developer" />
             <Button onClick={handleClose} variant="outline" size="sm" className="mt-2">Close</Button>
           </div>
         ) : (

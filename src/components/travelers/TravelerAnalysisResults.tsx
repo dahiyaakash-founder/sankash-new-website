@@ -1077,13 +1077,13 @@ export default function TravelerAnalysisResults({
 
       {captured ? (
         <p role="status" className="rounded-xl bg-accent/40 p-4 text-sm text-primary-deep">
-          Review requested. Our team has your contact details and will follow up on WhatsApp.
+          Review requested. Our team has your contact details and will follow up.
         </p>
       ) : anyFound && (
         <div className="rounded-xl border bg-accent/30 p-4 space-y-2">
           <p className="font-heading font-bold text-sm">Get your detailed review</p>
           <p className="text-xs text-muted-foreground">
-            Share your mobile number for a review of savings, EMI options and trip recommendations on WhatsApp.
+            Share your mobile number for a review of savings, EMI options and trip recommendations.
           </p>
           <Button size="sm" className="gap-1.5 whitespace-normal h-auto min-h-10" onClick={onUnlock}>
             <Phone size={13} /> Request full review

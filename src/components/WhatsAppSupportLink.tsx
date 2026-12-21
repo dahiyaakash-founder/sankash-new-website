@@ -1,6 +1,8 @@
 import { MessageCircle, Phone } from "lucide-react";
 import { SANKASH_PUBLIC_CONTACT } from "@/lib/constants";
-import { trackSupportClick } from "@/lib/analytics";
+import { websiteEnquiryUI } from "@/lib/website-whatsapp";
+import { indianMobile } from "@/lib/indian-mobile";
+import { trackSupportClick, trackEvent } from "@/lib/analytics";
 
 interface WhatsAppSupportLinkProps {
   sourcePage: string;
@@ -36,3 +38,41 @@ const WhatsAppSupportLink = ({ sourcePage, onDark = false }: WhatsAppSupportLink
 );
 
 export default WhatsAppSupportLink;
+// A change of number always clears the choice, including on forms that stay mounted.
+export function WhatsAppOptIn({ phone, busy }: { phone: string; busy: boolean }) {
+  const mobile = indianMobile(phone);
+  if (!mobile || !websiteEnquiryUI()) return null;
+  return (
+    <label className="flex items-start gap-2.5 rounded-xl border bg-accent/25 p-3 text-left text-xs leading-relaxed cursor-pointer">
+      <input key={mobile} disabled={busy} type="checkbox" name="website-whatsapp" value="yes"
+        className="mt-0.5 h-4 w-4 shrink-0 accent-primary focus-visible:ring-2" />
+      <span>SanKash can message me on WhatsApp about this enquiry.
+        <span className="block text-muted-foreground">Optional. Reply STOP to opt out.</span>
+      </span>
+    </label>
+  );
+}
+
+const topics = {
+  emi: "holiday EMI", quote: "trip review", pricing: "trip pricing", agent: "agent quote review",
+  contact: "website", demo: "demo", developer: "integration",
+} as const;
+
+// Available after a confirmed save even if a customer prefers not to receive automated messages.
+// Never prefill contact details, trip data, document URLs, credentials or raw CRM IDs.
+export function EnquiryChat({ topic }: { leadId: string; topic: keyof typeof topics }) {
+  if (!websiteEnquiryUI()) return null;
+  const message = "Hi, I’d like to discuss my " + topics[topic] + " enquiry.";
+  return (
+    <div className="space-y-2 rounded-xl border border-primary/20 bg-accent/30 p-3 text-center" data-clarity-mask="true">
+      <a className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:bg-primary/90 focus-visible:ring-2"
+        href={SANKASH_PUBLIC_CONTACT.url + "?text=" + encodeURIComponent(message)} target="_blank" rel="noopener noreferrer"
+        onClick={() => trackEvent("website_whatsapp_open", { source_type: topic })}>
+        <MessageCircle size={16} aria-hidden="true" /> Chat on WhatsApp
+      </a>
+      <p className="text-xs text-muted-foreground leading-relaxed">
+        Tap Send to start the conversation in WhatsApp.
+      </p>
+    </div>
+  );
+}
