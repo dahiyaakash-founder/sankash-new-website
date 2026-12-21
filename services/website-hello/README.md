@@ -133,7 +133,18 @@ runNoteCompanion({ leadId, channelId, phone }, { db, hello }) returns { status }
 - hello.history(channelId): every message of that chat as [{ type, text, by }], with staff notes as type 'note' and customer messages as by 'client'.
 - hello.postNote(payload): posts the payload unchanged and returns { result: 'created' } or { result: 'refused' }. Anything else, or an error, counts as uncertain.
 
-Order: inspect, claim once, validate the strict payload, inspect again, post once, read back, confirm once. Statuses: note_verified; before any claim: invalid_input, ticket_mismatch, wrong_owner, stop_received, note_exists, history_invalid, inspect_failed, not_claimable; claimed but nothing posted (recorded failed): payload_rejected, stopped_before_post, or one of the inspect statuses; after the post: post_refused (failed), post_uncertain, readback_mismatch, readback_<inspect status> (uncertain), confirm_unverified. No write is ever repeated. The adapters that map the real Hello Official responses to these shapes are not written here.
+Order: inspect, claim once, validate the strict payload, inspect again, post once, read back, confirm once. Statuses: note_verified; before any claim: invalid_input, ticket_mismatch, wrong_owner, stop_received, note_exists, history_invalid, inspect_failed, not_claimable; claimed but nothing posted (recorded failed): payload_rejected, stopped_before_post, or one of the inspect statuses; after the post: post_refused (failed), post_uncertain, readback_mismatch, readback_<inspect status> (uncertain), confirm_unverified. No write is ever repeated. The adapter for the one approved run is note-bridge.mjs.
+
+### Note bridge (note-bridge.mjs, the single approved scheduled companion only)
+
+runPilotBrief(target, io) returns { status } only. It is not used by the browser or the website worker and imports only note-companion.mjs.
+
+- target: explicitApproval (must be exactly true), leadId (lowercase UUID), channelId (positive whole number), phone (10 digits), reference (SK- and 12 uppercase hex), expectedText (must equal the fixed approved note for that phone and reference). Nothing else in target is read.
+- io.sql(queryText) -> { rows: [{ result }] } on the private SQL connection. Only four fixed statements are sent: handoff status, note_ok, claim and confirm. A verified read-back is passed as lowercase hex and decoded by the database.
+- io.helloGet({ url, headers }) and io.helloPost({ url, headers, method: 'POST', body }) -> { ok, status, data }. body is a plain object for the connector to encode. The connector adds the Hello session; the bridge sends only Content-Type on POSTs.
+- Requests, all on https://api.phone91.com: GET /v2/pubnub-channels/{id}, POST /v3/get-history/ (read-only, first 50), and at most one POST /v2/send/ carrying exactly the claimed note.
+
+Still unproven against the real service: the field names of the ticket and history responses, how a staff note appears in history, the success shape of /v2/send/ (success true with the same chat_id is required), and whether the connector passes bodies and envelopes as assumed. Any other shape stops the run before the post, or records the note as uncertain after it.
 
 ## Offline checks
 
