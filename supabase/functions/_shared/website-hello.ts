@@ -125,7 +125,8 @@ const review = (reason: string): Outcome => ({ result: "review", reason });
 // Database leases ensure that a second run can only look up, never resend.
 export async function processJob(job: Job, key: string, permitted: () => Promise<boolean>,
   http: typeof fetch = fetch, matchesInbound: () => boolean = () => false,
-  inspect?: () => Promise<Ticket | null>): Promise<Outcome> {
+  inspect?: () => Promise<Ticket | null>,
+  assignOne?: (id:number,agent:number) => Promise<unknown>): Promise<Outcome> {
   if (!key || !/^[6-9]\d{9}$/.test(job.phone) || !/^SK-[A-F0-9]{12}$/.test(job.reference)
     || !Object.hasOwn(agents, job.route) || !["lookup","send"].includes(job.action)) return review("invalid_job");
   const rm = agents[job.route];
@@ -193,7 +194,7 @@ export async function processJob(job: Job, key: string, permitted: () => Promise
     }
     if (!await permitted()) return review("no_permission");
     phase = "assign";
-    const saved = await request("hello/ticket-assign", "PUT", {
+    const saved = assignOne ? await assignOne(ticket.id,rm.id) : await request("hello/ticket-assign", "PUT", {
       channel: ticket.id, type: "chat", assignee_id: rm.id, assignee_type: "agent",
     });
     if (!object(saved) || saved.success === false || saved.status === "Failure" || /permission|denied|failed|invalid/i.test(String(saved.message))) return review("assignment_rejected");

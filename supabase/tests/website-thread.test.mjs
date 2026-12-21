@@ -56,6 +56,13 @@ function fixture({job=j,owner=null,existing=false,conflict={},stop=false,delayed
       assert.equal(options.headers["hello-session"],"service");
     }
     if(path==="/v3/pubnub-channels/")return Response.json({chat_channels:empty?[]:[channel],total_chat_count:empty?0:1});
+    if(path==="/v3/pubnub-channels/1001" && options.method==="PUT"){
+      assert.deepEqual(Object.keys(data).sort(),["assignee_id","assignee_type"]);
+      assert.equal(data.assignee_type,"agent");
+      owner=data.assignee_id;
+      writes.push({...data,channel:1001});
+      return Response.json({success:true});
+    }
     if(path==="/v3/pubnub-channels/1001")return Response.json({...channel,assignee_id:owner?String(owner):null,
       assignee_type:owner?"agent":null,...conflict});
     if(path==="/v3/get-history/") {
@@ -69,11 +76,6 @@ function fixture({job=j,owner=null,existing=false,conflict={},stop=false,delayed
     }
     writes.push(data);
     if(path==="/api/v5/whatsapp/whatsapp-outbound-message/bulk/")return Response.json({status:"success",request_id:"fixture-1"});
-    if(path==="/api/v5/hello/ticket-assign") {
-      assert.equal(data.channel,channel.id);
-      owner=data.assignee_id;
-      return Response.json({success:true});
-    }
     if(path==="/v2/send/" && data.type==="note") {
       if(fail)throw Error("uncertain");
       posted=!missing;
