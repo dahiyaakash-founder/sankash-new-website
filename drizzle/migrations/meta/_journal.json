@@ -64,6 +64,13 @@
       "when": 1797829867450,
       "tag": "0008_website_hello_inbox_events_wake",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797854481751,
+      "tag": "0009_website_hello_ops_extension_and_single_chat",
+      "breakpoints": true
     }
   ]
 }

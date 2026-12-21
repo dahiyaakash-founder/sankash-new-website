@@ -1970,6 +1970,10 @@ export type Database = {
         }
         Returns: Json
       }
+      website_hello_callback: {
+        Args: { _ref: string; _staff: string }
+        Returns: Json
+      }
       website_hello_claim_once: { Args: { _nonce: string }; Returns: Json }
       website_hello_event: {
         Args: {
@@ -1996,6 +2000,14 @@ export type Database = {
       website_hello_status: { Args: { _lead_id: string }; Returns: Json }
       website_inbox_permitted: {
         Args: { _lead_id: string; _lease: string }
+        Returns: boolean
+      }
+      website_thread_context: {
+        Args: { _lead_id: string; _lease: string; _mode: string }
+        Returns: Json
+      }
+      website_thread_permitted: {
+        Args: { _lead_id: string; _lease: string; _mode: string }
         Returns: boolean
       }
     }
