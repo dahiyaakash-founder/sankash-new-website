@@ -138,6 +138,63 @@ test("the opt-in delivery trial checks all queues and cannot write a note, assig
     const j={...job,action:scenario==="lookup"?"lookup":"send"};
     const result=await deliveryTrial(j,lead,"test",async()=>scenario!=="expired" && (scenario!=="revoke"||calls.length===0),http);
     assert.equal(result.result,scenario==="fresh"?"accepted":"review");
+    assert.equal(result.reason,{
+      fresh:"await_ticket",previous:"ambiguous_match",blocked:"hello_open_http_403",expired:"no_permission",
+      unknown:"ambiguous_match",lookup:"no_permission",revoke:"no_permission",
+    }[scenario]);
+    assert.match(result.reason,/^[a-z0-9_]{1,40}$/);
     assert.equal(calls.filter(c=>c[1]!=="GET").length,scenario==="fresh"?1:0);
+    if(scenario==="fresh")assert.deepEqual(result,{result:"accepted",provider:"trial-001",reason:"await_ticket"});
+  }
+});
+
+test("delivery trial reports only the exact sanitized Hello GET or WhatsApp POST HTTP failure",async()=>{
+  const sendJob={...job,action:"send"};
+  const empty=()=>Response.json({chat_channels:[],total_ticket_count:0,total_chat_count:0});
+  for(const [at,type] of ["open","snooze","close"].entries()) {
+    for(const status of [401,403,503]) {
+      const calls=[];
+      const http=async(url,opts)=>{
+        const u=new URL(url);
+        calls.push(opts.method);
+        if(opts.method==="POST")return new Response("private provider body",{status:500});
+        if(u.searchParams.get("type")===type)return new Response("private provider body",{status});
+        return empty();
+      };
+      const out=await deliveryTrial(sendJob,lead,"sensitive-key",async()=>true,http);
+      assert.deepEqual(out,{result:"review",reason:`hello_${type}_http_${status}`});
+      assert.equal(calls.length,at+1);
+      assert.equal(calls.filter(method=>method==="POST").length,0);
+      assert.match(out.reason,/^[a-z0-9_]{1,40}$/);
+      assert.doesNotMatch(JSON.stringify(out),/private|sensitive|9000000002|SK-|https?:|authkey/);
+    }
+  }
+  for(const status of [401,403,429,500]) {
+    const calls=[];
+    const http=async(url,opts)=>{
+      calls.push(opts.method);
+      return opts.method==="POST" ? new Response("private provider body",{status}) : empty();
+    };
+    const out=await deliveryTrial(sendJob,lead,"sensitive-key",async()=>true,http);
+    assert.deepEqual(out,{result:"review",reason:`whatsapp_send_http_${status}`});
+    assert.deepEqual(calls,["GET","GET","GET","POST"]);
+    assert.match(out.reason,/^[a-z0-9_]{1,40}$/);
+    assert.doesNotMatch(JSON.stringify(out),/private|sensitive|9000000002|SK-|https?:|authkey/);
+  }
+});
+
+test("delivery trial keeps malformed or ambiguous sends contained with exactly one POST",async()=>{
+  for(const response of [Response.json({status:"success"}),new Error("synthetic lost response")]) {
+    const calls=[];
+    const http=async(_url,opts)=>{
+      calls.push(opts.method);
+      if(opts.method!=="POST")return Response.json({chat_channels:[],total_ticket_count:0,total_chat_count:0});
+      if(response instanceof Error)throw response;
+      return response.clone();
+    };
+    const out=await deliveryTrial({...job,action:"send"},lead,"sensitive-key",async()=>true,http);
+    assert.deepEqual(out,{result:"review",reason:"send_unconfirmed"});
+    assert.deepEqual(calls,["GET","GET","GET","POST"]);
+    assert.doesNotMatch(JSON.stringify(out),/sensitive|9000000002|SK-|https?:|authkey/);
   }
 });
