@@ -46,7 +46,7 @@ export function brief(job: InboxJob) {
   if (!/^SK-[A-F0-9]{12}$/.test(job.reference) || !Object.hasOwn(topics, job.source) ||
       !Object.hasOwn(agents, job.route)) throw Error("invalid_job");
   const trial = job.mode === "pilot";
-  const topic = job.route === "ayushi" ? topics.insurance_query : topics[job.source];
+  const topic = job.route === "nanci" ? topics.insurance_query : topics[job.source];
   const months = job.source === "traveler_emi_enquiry"
     ? /^(3|6|9|12|18|24)(?: months?)?$/i.exec(String(job.tenure))?.[1] : null;
   const emi = !trial && job.source === "traveler_emi_enquiry";

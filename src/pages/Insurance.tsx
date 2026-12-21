@@ -32,7 +32,7 @@ const Insurance = () => {
               Embed comprehensive travel insurance into your booking flow. Protect travelers 
               and earn ancillary revenue on every transaction.
             </p>
-            <Link to="/contact">
+            <Link to="/contact?intent=insurance">
               <Button size="xl" className="gap-2">Get Started <ArrowRight size={18} /></Button>
             </Link>
           </motion.div>

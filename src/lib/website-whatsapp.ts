@@ -1,6 +1,6 @@
 import { indianMobile } from "./indian-mobile";
 
-// An enquiry reference is safe to show. It grants no access to the underlying lead.
+// Used for internal reconciliation tests only. Keep this out of customer copy.
 export async function enquiryReference(id: string) {
   if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(id)) return "";
   const text = new TextEncoder().encode("website-hello-v1:" + id.toLowerCase());

@@ -1,11 +1,13 @@
 // The only customer-facing message is the approved acknowledgement for a new,
 // opted-in website submission. Never accept a recipient, owner or template from HTTP.
 export const sender = "919289306006";
-export const template = "sk_website_enquiry_v1";
+export const template = "sk_website_tnpl_v2";
+export const generalTemplate = "sk_website_enquiry_v2";
+export const chosenTemplate = (job: Job) => job.route === "jaya" ? template : generalTemplate;
 export const agents = {
   jaya: { id: 630635, name: "Jaya" },
   shibani: { id: 630640, name: "Shibani" },
-  ayushi: { id: 631180, name: "Ayushi" },
+  nanci: { id: 630633, name: "Nanci" },
 } as const;
 const integration = 8102;
 const contactCenter = 65514;
@@ -19,6 +21,8 @@ export type Job = {
   route: keyof typeof agents;
   reference: string;
   channel_id: number | null;
+  firstName?: string;
+  destination?: string;
 };
 export type Outcome = {
   result: "accepted" | "waiting" | "assigned" | "existing" | "review" | "suppressed";
@@ -32,7 +36,7 @@ export function object(input: unknown): input is Record<string, unknown> {
   return typeof input === "object" && input !== null && !Array.isArray(input);
 }
 export const positive = (n: unknown): n is number => Number.isSafeInteger(n) && Number(n) > 0;
-type Ticket = { id: number; owner: number | null; hasReference: boolean; stop: boolean };
+export type Ticket = { id: number; owner: number | null; hasReference: boolean; stop: boolean };
 export const isStop = (s: string) => /^(stop|unsubscribe|cancel|opt[\s-]?out|stop all|please stop|do not message me|stop messages)[.! ]*$/i.test(s.trim());
 
 function inboxMatches(item: Record<string, unknown>) {
@@ -62,7 +66,7 @@ function selectTicket(list: unknown, job: Job): Ticket | null {
   if (!unassigned && (row.assignee_type !== "agent" || !positive(row.assignee_id))) throw Error("protected_owner");
   const last = object(row.last_message) ? row.last_message : {};
   const message = object(last.message) ? last.message : last;
-  const text = [message.text, message.message, message.content, last.message]
+  const text = [message.text, message.message, message.content, object(message.content) && message.content.text, last.message]
     .filter((x): x is string => typeof x === "string");
   return {
     id: row.id,
@@ -75,17 +79,36 @@ function selectTicket(list: unknown, job: Job): Ticket | null {
   };
 }
 
+// Only allow short, single-line names and destinations. Never send form prose,
+// loan amounts, URLs, mobile numbers, reference codes or CRM identifiers.
+function words(value:unknown, fallback:string) {
+  if (typeof value !== "string") return fallback;
+  const normalized = value.trim().replace(/ +/g, " ");
+  return /^[\p{L}\p{M}][\p{L}\p{M} ’'-]{0,39}$/u.test(normalized) &&
+    !/\b(?:stop|unsubscribe|https?|www)\b/i.test(normalized) ? normalized : fallback;
+}
+export function copyFor(job:Job) {
+  const name = words(job.firstName, "there").split(" ")[0];
+  const place = words(job.destination, "your trip");
+  const trip = /^maldives$/i.test(place) ? "the Maldives" : place;
+  const tnpl = job.route === "jaya";
+  const topic = job.route === "nanci" ? "travel insurance enquiry" : "website enquiry";
+  const fields = tnpl ? [name, trip] : [name, topic, agents[job.route].name];
+  const body = tnpl
+    ? "Hi {{1}} 👋\n\nWe’ve received your holiday EMI enquiry for {{2}}.\n\n*Reply Hi* to discuss your EMI options with Jaya right here.\n\nReply STOP to opt out."
+    : "Hi {{1}} 👋\n\nWe’ve received your {{2}}.\n\n*Reply Hi* to discuss your enquiry with {{3}} right here.\n\nReply STOP to opt out.";
+  return { fields, body, text:body.replace(/\{\{(\d)\}\}/g,(_,i)=>fields[Number(i)-1]) };
+}
+
 export function acknowledgement(job: Job) {
+  const {fields} = copyFor(job);
   return {
     integrated_number: sender, content_type: "template",
     payload: { type: "template", template: {
-      name: template, language: { code: "en", policy: "deterministic" },
+      name: chosenTemplate(job), language: { code: "en", policy: "deterministic" },
       to_and_components: [{
         to: ["91" + job.phone],
-        components: {
-          body_1: { type: "text", value: job.reference },
-          body_2: { type: "text", value: agents[job.route].name },
-        },
+        components: Object.fromEntries(fields.map((value,i)=>["body_"+(i+1),{type:"text",value}])),
       }],
     } },
   };
@@ -96,7 +119,8 @@ const review = (reason: string): Outcome => ({ result: "review", reason });
 // A provider acceptance is neither a delivery receipt nor a Hello ticket.
 // Database leases ensure that a second run can only look up, never resend.
 export async function processJob(job: Job, key: string, permitted: () => Promise<boolean>,
-  http: typeof fetch = fetch, matchesInbound: () => boolean = () => false): Promise<Outcome> {
+  http: typeof fetch = fetch, matchesInbound: () => boolean = () => false,
+  inspect?: () => Promise<Ticket | null>): Promise<Outcome> {
   if (!key || !/^[6-9]\d{9}$/.test(job.phone) || !/^SK-[A-F0-9]{12}$/.test(job.reference)
     || !Object.hasOwn(agents, job.route) || !["lookup","send"].includes(job.action)) return review("invalid_job");
   const rm = agents[job.route];
@@ -110,6 +134,7 @@ export async function processJob(job: Job, key: string, permitted: () => Promise
     return await response.json() as unknown;
   };
   async function lookup() {
+    if (inspect) return await inspect();
     const query = new URLSearchParams({
       type: "open", cc_inboxes: String(contactCenter), queue: "91"+job.phone, page_size: "5",
     });
@@ -119,14 +144,23 @@ export async function processJob(job: Job, key: string, permitted: () => Promise
   try {
     const ticket = await lookup();
     if (ticket?.stop) return { result: "suppressed", reason: "stop_received" };
-    if (ticket?.owner) {
-      if (job.action === "lookup" && ticket.owner === rm.id && (ticket.hasReference || matchesInbound())) {
-        return { result: "assigned", channel: ticket.id, agent: ticket.owner, reason: "owner_verified" };
+    const reusable = inspect && ticket?.owner === rm.id && !ticket.hasReference && job.action === "send";
+    if (ticket?.owner && !reusable) {
+      if (inspect && job.action === "lookup" && ticket.owner === rm.id && !ticket.hasReference) {
+        return {result:"waiting",reason:"await_receipt",channel:ticket.id};
+      }
+      if (ticket.owner === rm.id && (ticket.hasReference || matchesInbound())) {
+        return { result: "assigned", channel: ticket.id, agent: ticket.owner, reason: job.action === "send" ? "inbound_verified" : "owner_verified" };
       }
       return { result: "existing", channel: ticket.id, agent: ticket.owner,
         reason: ticket.owner === rm.id ? "active_chat" : "keep_owner" };
     }
-    if (job.action === "send" && !ticket) {
+    if (job.action === "send" && (!ticket || reusable)) {
+      if (ticket) {
+        const live=await lookup();
+        if (!live || live.stop || live.id!==ticket.id || live.owner!==rm.id || live.hasReference)
+          return review("thread_changed");
+      }
       if (!await permitted()) return review("no_permission");
       if (matchesInbound()) return review("inbound_pending");
       phase = "send";
@@ -135,7 +169,7 @@ export async function processJob(job: Job, key: string, permitted: () => Promise
           typeof ack.request_id !== "string" || !/^[A-Za-z0-9_.:-]{6,64}$/.test(ack.request_id)) {
         return review("send_unconfirmed");
       }
-      return { result: "accepted", provider: ack.request_id, reason: "await_ticket" };
+      return { result: "accepted", provider: ack.request_id, reason: "await_ticket", ...(ticket && {channel:ticket.id}) };
     }
     if (!ticket) return { result: "waiting", reason: "await_ticket" };
     if (!ticket.hasReference && !matchesInbound()) {

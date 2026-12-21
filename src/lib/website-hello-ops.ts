@@ -3,7 +3,7 @@ import { supabase } from "@/integrations/supabase/client";
 export type HelloStatus = {
   state: string;
   reference: string;
-  route: "jaya" | "shibani" | "ayushi";
+  route: "jaya" | "shibani" | "ayushi" | "nanci";
   agent_id: number | null;
   channel_id: number | null;
   accepted: boolean;

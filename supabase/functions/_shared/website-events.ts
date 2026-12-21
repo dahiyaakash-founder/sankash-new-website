@@ -1,4 +1,4 @@
-import { isStop, object, sender, template } from "./website-hello.ts";
+import { isStop, object, sender, template, generalTemplate } from "./website-hello.ts";
 
 type Event = {phone:string; kind:"stop"|"reply"|"sent"|"delivered"|"read"|"failed";
   request?:string; reference?:string};
@@ -19,7 +19,7 @@ export function parseEvent(body: unknown): Event | null {
     if ((matches && matches.length > 1) || (!reference && !request)) return null;
     return {phone,kind:"reply",reference,request};
   }
-  if (body.templateName !== template) return null;
+  if (body.templateName !== template && body.templateName !== generalTemplate) return null;
   const request = id(body.requestId);
   const kind = body.kind;
   if (!request || (kind !== "sent" && kind !== "delivered" && kind !== "read" && kind !== "failed")) return null;

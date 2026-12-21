@@ -1,0 +1,494 @@
+-- Install with both dispatch gates OFF, after 0006–0008 and ops-extension.
+-- Existing jobs and historical staff assignments are deliberately unchanged.
+BEGIN;
+DO $check$
+BEGIN
+  IF EXISTS (SELECT FROM private.website_hello_settings WHERE id AND
+      (dispatch_enabled OR mode <> 'off' OR inbox_mode <> 'off')) THEN
+    RAISE EXCEPTION 'Pause website dispatch before applying single-chat';
+  END IF;
+END
+$check$;
+ALTER TABLE private.website_hello_jobs DROP CONSTRAINT website_hello_jobs_route_check,
+  ADD CONSTRAINT website_hello_jobs_route_check CHECK (route IN ('jaya', 'nanci', 'shibani', 'ayushi'));
+ALTER TABLE private.website_hello_owner_bindings DROP CONSTRAINT website_hello_owner_bindings_agent_id_check,
+  ADD CONSTRAINT website_hello_owner_bindings_agent_id_check CHECK (agent_id IN (630635,630640,630633,631180));
+
+CREATE OR REPLACE FUNCTION private.enqueue_website_hello()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
+DECLARE
+  _src text := NEW.lead_source_type::text;
+  _page text := NEW.lead_source_page;
+  _phone text;
+  _hash text;
+  _opted boolean;
+  _route text;
+  _state text;
+  _reason text;
+  _s private.website_hello_settings%ROWTYPE;
+BEGIN
+  BEGIN
+    IF NEW.import_batch_id IS NOT NULL OR _src IS NULL THEN RETURN NULL; END IF;
+    -- Website visitors are never signed in; any signed-in save is a staff save.
+    IF (SELECT auth.uid()) IS NOT NULL THEN RETURN NULL; END IF;
+    _phone := private.website_hello_phone(NEW.mobile_number);
+    IF TG_OP = 'UPDATE' THEN
+      IF (OLD.lead_source_type::text = 'itinerary_upload'
+          AND nullif(pg_catalog.btrim(coalesce(OLD.mobile_number, '')), '') IS NULL
+          AND nullif(pg_catalog.btrim(coalesce(OLD.email, '')), '') IS NULL
+          AND _src = 'traveler_quote_unlock' AND _page = 'for-travelers'
+          AND _phone IS NOT NULL) IS NOT TRUE THEN
+        RETURN NULL;
+      END IF;
+    ELSE
+      IF ((_src = 'traveler_emi_enquiry' AND _page = '/for-travelers')
+          OR (_src = 'traveler_quote_unlock' AND _page = 'for-travelers')
+          OR (_src = 'agent_quote_review' AND _page = 'for-travel-agents')
+          OR (_src IN ('contact_form', 'demo_request', 'insurance_query', 'support_request') AND _page = 'contact')
+          OR (_src IN ('sandbox_access_request', 'production_access_request') AND _page = 'integrations')
+          OR (_src = 'integration_query' AND _page = 'developers')) IS NOT TRUE THEN
+        RETURN NULL;
+      END IF;
+      IF _phone IS NULL
+         AND (pg_catalog.btrim(coalesce(NEW.email, '')) ~ '^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$') IS NOT TRUE THEN
+        RETURN NULL;
+      END IF;
+    END IF;
+    _route := CASE
+      WHEN _src = 'traveler_emi_enquiry' THEN 'jaya'
+      WHEN _src = 'insurance_query' OR (_src = 'contact_form' AND NEW.insurance_flag IS TRUE) THEN 'nanci'
+      ELSE 'shibani'
+    END;
+    _hash := CASE WHEN _phone IS NOT NULL THEN private.website_hello_hash(_phone) END;
+    _opted := _phone IS NOT NULL
+      AND coalesce((NEW.metadata_json -> 'website_whatsapp') = '{"version":"website_enquiry_v1","granted":true}'::jsonb, false);
+    SELECT * INTO _s FROM private.website_hello_settings WHERE id;
+    IF _phone IS NULL THEN
+      _state := 'manual'; _reason := 'no_phone';
+    ELSIF NOT _opted THEN
+      _state := 'manual'; _reason := 'no_opt_in';
+    ELSIF EXISTS (SELECT 1 FROM private.website_hello_stops st WHERE st.phone_hash = _hash) THEN
+      _state := 'suppressed'; _reason := 'opted_out';
+    ELSIF _s.id IS NULL OR _s.mode NOT IN ('pilot', 'live') THEN
+      _state := 'held'; _reason := 'gate_off';
+    ELSIF _s.enabled_from IS NULL OR pg_catalog.now() < _s.enabled_from THEN
+      _state := 'held'; _reason := 'before_cutoff';
+    ELSIF _s.mode = 'pilot' AND (_s.pilot_hash IS NULL OR _s.pilot_hash <> _hash) THEN
+      _state := 'held'; _reason := 'outside_pilot';
+    ELSE
+      _state := 'queued'; _reason := NULL;
+    END IF;
+    INSERT INTO private.website_hello_jobs (lead_id, reference, phone_hash, opted_in, route, state, reason)
+    VALUES (
+      NEW.id,
+      'SK-' || pg_catalog.upper(pg_catalog.left(pg_catalog.encode(pg_catalog.sha256(
+        pg_catalog.convert_to('website-hello-v1:' || pg_catalog.lower(NEW.id::text), 'UTF8')), 'hex'), 12)),
+      _hash, _opted, _route, _state, _reason
+    )
+    ON CONFLICT DO NOTHING;
+  EXCEPTION WHEN OTHERS THEN
+    RAISE WARNING 'website hello enqueue skipped (sqlstate %)', SQLSTATE;
+  END;
+  RETURN NULL;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION private.enqueue_website_inbox()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
+DECLARE
+  _s private.website_hello_settings%ROWTYPE;
+  _state text;
+  _reason text;
+BEGIN
+  BEGIN
+    SELECT * INTO _s FROM private.website_hello_settings WHERE id;
+    IF NEW.opted_in THEN
+      -- The consented lead belongs exclusively in the customer chat. Keep the
+      -- tracking row for Ops but never let the widget worker claim it.
+      _state := 'held'; _reason := 'whatsapp_only';
+    ELSIF _s.id IS NULL OR _s.inbox_mode NOT IN ('pilot', 'live') THEN
+      _state := 'held'; _reason := 'gate_off';
+    ELSIF _s.inbox_enabled_from IS NULL OR pg_catalog.now() < _s.inbox_enabled_from THEN
+      _state := 'held'; _reason := 'before_cutoff';
+    ELSIF _s.inbox_mode = 'pilot'
+          AND (_s.pilot_hash IS NULL OR NEW.phone_hash IS NULL OR _s.pilot_hash <> NEW.phone_hash) THEN
+      _state := 'held'; _reason := 'outside_pilot';
+    ELSE
+      _state := 'queued'; _reason := NULL;
+    END IF;
+    INSERT INTO private.website_hello_inbox (lead_id, state, reason)
+    VALUES (NEW.lead_id, _state, _reason)
+    ON CONFLICT DO NOTHING;
+  EXCEPTION WHEN OTHERS THEN
+    RAISE WARNING 'website inbox enqueue skipped (sqlstate %)', SQLSTATE;
+  END;
+  BEGIN
+    PERFORM private.kick_website_hello();
+  EXCEPTION WHEN OTHERS THEN
+    RAISE WARNING 'website hello wake skipped (sqlstate %)', SQLSTATE;
+  END;
+  RETURN NULL;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.finish_website_hello(_lead_id uuid, _lease uuid, _result text, _provider_id text, _channel_id bigint, _agent_id integer, _reason text)
+RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
+DECLARE
+  _j private.website_hello_jobs%ROWTYPE;
+  _now timestamptz := pg_catalog.clock_timestamp();
+  _pid text := CASE WHEN _provider_id ~ '^[A-Za-z0-9_.:-]{1,64}$' THEN _provider_id END;
+  _why text := CASE WHEN pg_catalog.lower(_reason) ~ '^[a-z0-9_]{1,40}$' THEN pg_catalog.lower(_reason) END;
+  _chan bigint := CASE WHEN _channel_id > 0 THEN _channel_id END;
+  _agent integer := CASE WHEN _agent_id > 0 THEN _agent_id END;
+  _due timestamptz;
+  _stopped boolean;
+BEGIN
+  IF _lead_id IS NULL OR _lease IS NULL OR _result IS NULL THEN RETURN false; END IF;
+  SELECT * INTO _j FROM private.website_hello_jobs WHERE lead_id = _lead_id FOR UPDATE;
+  IF NOT FOUND OR _j.lease IS NULL OR _j.lease <> _lease OR _j.state NOT IN ('sending', 'checking') THEN
+    RETURN false;
+  END IF;
+  _stopped := EXISTS (SELECT 1 FROM private.website_hello_stops st WHERE st.phone_hash = _j.phone_hash);
+  IF _j.state = 'sending' THEN
+    IF _result = 'assigned' THEN
+      -- Customer wrote first with this exact reference; no template was sent.
+      IF _why IS DISTINCT FROM 'inbound_verified' OR _provider_id IS NOT NULL OR _j.provider_id IS NOT NULL
+         OR _chan IS NULL OR _agent IS NULL
+         OR _agent IS DISTINCT FROM (CASE _j.route WHEN 'jaya' THEN 630635 WHEN 'shibani' THEN 630640 WHEN 'nanci' THEN 630633 WHEN 'ayushi' THEN 631180 END) THEN
+        RETURN false;
+      END IF;
+      UPDATE private.website_hello_jobs
+         SET state = 'assigned', channel_id = _chan, agent_id = _agent, reason = 'inbound_verified', lease = NULL
+       WHERE lead_id = _lead_id;
+      RETURN true;
+    END IF;
+    _pid := coalesce(_j.provider_id, _pid);
+    _chan := coalesce(_j.channel_id, _chan);
+    _agent := coalesce(_agent, _j.agent_id);
+    IF _result = 'accepted' THEN
+      IF _pid IS NULL THEN RETURN false; END IF;
+      IF _stopped THEN
+        UPDATE private.website_hello_jobs
+           SET state = 'suppressed', provider_id = _pid, channel_id = _chan, agent_id = _agent, reason = 'opted_out',
+               lease = NULL, accepted_at = _now
+         WHERE lead_id = _lead_id;
+        RETURN true;
+      END IF;
+      UPDATE private.website_hello_jobs
+         SET state = 'waiting', provider_id = _pid, channel_id = _chan, agent_id = _agent, reason = NULL,
+             lease = NULL, accepted_at = _now, next_lookup_at = _now + interval '30 seconds', lookup_count = 0
+       WHERE lead_id = _lead_id;
+      RETURN true;
+    ELSIF _result IN ('review', 'suppressed', 'existing') THEN
+      UPDATE private.website_hello_jobs
+         SET state = _result, provider_id = _pid, channel_id = _chan, agent_id = _agent, reason = _why, lease = NULL
+       WHERE lead_id = _lead_id;
+      RETURN true;
+    END IF;
+    RETURN false;
+  END IF;
+  -- checking
+  _chan := coalesce(_j.channel_id, _chan);
+  _agent := coalesce(_agent, _j.agent_id);
+  IF _result = 'waiting' THEN
+    IF _stopped THEN
+      UPDATE private.website_hello_jobs
+         SET state = 'suppressed', reason = 'opted_out', channel_id = _chan, agent_id = _agent, lease = NULL
+       WHERE lead_id = _lead_id;
+      RETURN true;
+    END IF;
+    _due := _now + CASE _j.lookup_count
+      WHEN 1 THEN interval '2 minutes'
+      WHEN 2 THEN interval '5 minutes'
+      WHEN 3 THEN interval '15 minutes'
+      ELSE interval '60 minutes'
+    END;
+    IF _j.accepted_at IS NULL OR _due >= _j.accepted_at + interval '24 hours' THEN
+      UPDATE private.website_hello_jobs
+         SET state = 'review', reason = 'lookup_expired', channel_id = _chan, agent_id = _agent, lease = NULL
+       WHERE lead_id = _lead_id;
+    ELSE
+      UPDATE private.website_hello_jobs
+         SET state = 'waiting', next_lookup_at = _due, channel_id = _chan, agent_id = _agent, reason = _why, lease = NULL
+       WHERE lead_id = _lead_id;
+    END IF;
+    RETURN true;
+  ELSIF _result = 'assigned' THEN
+    IF _agent IS NULL OR _chan IS NULL OR _stopped
+       OR (_j.channel_id IS NOT NULL AND _j.channel_id IS DISTINCT FROM _chan)
+       OR _agent IS DISTINCT FROM (CASE _j.route WHEN 'jaya' THEN 630635 WHEN 'shibani' THEN 630640 WHEN 'nanci' THEN 630633 END)
+    THEN RETURN false; END IF;
+    UPDATE private.website_hello_jobs
+       SET state = 'assigned', channel_id = _chan, agent_id = _agent, reason = _why, lease = NULL
+     WHERE lead_id = _lead_id;
+    RETURN true;
+  ELSIF _result IN ('existing', 'review', 'suppressed') THEN
+    UPDATE private.website_hello_jobs
+       SET state = _result, channel_id = _chan, agent_id = _agent, reason = _why, lease = NULL
+     WHERE lead_id = _lead_id;
+    RETURN true;
+  END IF;
+  RETURN false;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.finish_website_inbox(_lead_id uuid, _lease uuid, _result text, _channel_id bigint, _agent_id integer, _reason text)
+RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
+DECLARE
+  _i private.website_hello_inbox%ROWTYPE;
+  _now timestamptz := pg_catalog.clock_timestamp();
+  _why text := CASE WHEN pg_catalog.lower(_reason) ~ '^[a-z0-9_]{1,40}$' THEN pg_catalog.lower(_reason) END;
+  _chan bigint;
+  _agent integer;
+  _routed integer;
+BEGIN
+  IF _lead_id IS NULL OR _lease IS NULL OR _result IS NULL THEN RETURN false; END IF;
+  IF (_reason IS NOT NULL AND _why IS NULL) OR _channel_id <= 0 OR _agent_id <= 0 THEN RETURN false; END IF;
+  SELECT * INTO _i FROM private.website_hello_inbox WHERE lead_id = _lead_id FOR UPDATE;
+  IF NOT FOUND OR _i.lease IS NULL OR _i.lease <> _lease OR _i.state NOT IN ('creating', 'verifying') THEN
+    RETURN false;
+  END IF;
+  _chan := coalesce(_i.channel_id, _channel_id);
+  _agent := coalesce(_agent_id, _i.agent_id);
+  SELECT CASE j.route WHEN 'jaya' THEN 630635 WHEN 'shibani' THEN 630640 WHEN 'nanci' THEN 630633 WHEN 'ayushi' THEN 631180 END
+    INTO _routed FROM private.website_hello_jobs j WHERE j.lead_id = _lead_id;
+  IF _result = 'assigned' THEN
+    IF _chan IS NULL OR _agent IS NULL OR _agent IS DISTINCT FROM _routed THEN RETURN false; END IF;
+    UPDATE private.website_hello_inbox
+       SET state = 'assigned', channel_id = _chan, agent_id = _agent, reason = _why, lease = NULL
+     WHERE lead_id = _lead_id;
+    RETURN true;
+  ELSIF _result = 'existing' THEN
+    IF _chan IS NULL THEN RETURN false; END IF;
+    UPDATE private.website_hello_inbox
+       SET state = 'existing', channel_id = _chan, agent_id = _agent, reason = _why, lease = NULL
+     WHERE lead_id = _lead_id;
+    RETURN true;
+  ELSIF _result = 'review' THEN
+    UPDATE private.website_hello_inbox
+       SET state = 'review', channel_id = _chan, agent_id = _agent, reason = _why, lease = NULL
+     WHERE lead_id = _lead_id;
+    RETURN true;
+  ELSIF _result = 'waiting' THEN
+    IF _chan IS NULL THEN RETURN false; END IF;
+    IF _i.state = 'verifying' AND _i.verify_count >= 5 THEN
+      UPDATE private.website_hello_inbox
+         SET state = 'review', reason = 'verify_exhausted', channel_id = _chan, agent_id = _agent, lease = NULL
+       WHERE lead_id = _lead_id;
+    ELSE
+      UPDATE private.website_hello_inbox
+         SET state = 'waiting', next_verify_at = _now + interval '30 seconds',
+             channel_id = _chan, agent_id = _agent, reason = _why, lease = NULL
+       WHERE lead_id = _lead_id;
+    END IF;
+    RETURN true;
+  END IF;
+  RETURN false;
+END;
+$$;
+
+-- A database mode mismatch, a previous widget queue entry, or a missing binding
+-- must never enable an outbound send. This is checked again before every write.
+CREATE FUNCTION public.website_thread_permitted(_lead_id uuid, _lease uuid, _mode text)
+RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
+  SELECT public.website_hello_permitted(_lead_id,_lease)
+    AND EXISTS (SELECT FROM private.website_hello_settings s
+      JOIN private.website_hello_jobs j ON j.lead_id=_lead_id
+      JOIN private.website_hello_inbox i ON i.lead_id=j.lead_id
+      JOIN public.leads l ON l.id=j.lead_id
+      JOIN private.website_hello_owner_bindings b ON b.agent_id=CASE j.route
+        WHEN 'jaya' THEN 630635 WHEN 'nanci' THEN 630633 WHEN 'shibani' THEN 630640 END
+      JOIN public.profiles p ON p.user_id=b.staff_id AND p.status::text='active'
+      WHERE s.id AND s.dispatch_enabled AND s.mode=_mode AND _mode IN ('pilot','live')
+        AND i.state='held' AND i.reason='whatsapp_only' AND i.channel_id IS NULL
+        AND j.created_at>=b.enabled_from AND b.staff_id=l.assigned_to
+        AND public.is_ops_member(b.staff_id) AND l.import_batch_id IS NULL);
+$$;
+REVOKE ALL ON FUNCTION public.website_thread_permitted(uuid,uuid,text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.website_thread_permitted(uuid,uuid,text) TO service_role;
+
+CREATE FUNCTION public.website_thread_context(_lead_id uuid, _lease uuid, _mode text)
+RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
+  SELECT pg_catalog.jsonb_build_object(
+    'lead',pg_catalog.jsonb_build_object(
+      'id',l.id,'full_name',l.full_name,'mobile_number',l.mobile_number,
+      'email',l.email,'company_name',l.company_name,'city',l.city,
+      'lead_source_type',l.lead_source_type,'insurance_flag',l.insurance_flag,
+      'message',pg_catalog.left(l.message,800),'destination_type',l.destination_type,
+      'metadata_json',pg_catalog.jsonb_build_object(
+        'website_whatsapp',l.metadata_json->'website_whatsapp',
+        'enquiry_budget_label',l.metadata_json->'enquiry_budget_label',
+        'enquiry_trip_amount',l.metadata_json->'enquiry_trip_amount',
+        'enquiry_destination',l.metadata_json->'enquiry_destination',
+        'enquiry_travel_month',l.metadata_json->'enquiry_travel_month')),
+    'receipt',pg_catalog.jsonb_build_object('created_at',j.created_at,'accepted_at',j.accepted_at,
+      'provider_id',j.provider_id,'delivery',j.delivery))
+  FROM private.website_hello_jobs j JOIN public.leads l ON l.id=j.lead_id
+  WHERE j.lead_id=_lead_id AND public.website_thread_permitted(_lead_id,_lease,_mode);
+$$;
+REVOKE ALL ON FUNCTION public.website_thread_context(uuid,uuid,text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.website_thread_context(uuid,uuid,text) TO service_role;
+
+-- Preserve the intake RPC signature, grants, session minting and deduplication.
+-- Verify both bindings before installing this routing change.
+CREATE OR REPLACE FUNCTION public.upsert_lead_with_dedup(_full_name text, _email text DEFAULT NULL::text, _mobile_number text DEFAULT NULL::text, _company_name text DEFAULT NULL::text, _message text DEFAULT NULL::text, _audience_type public.audience_type DEFAULT NULL::public.audience_type, _lead_source_page text DEFAULT NULL::text, _lead_source_type public.lead_source_type DEFAULT NULL::public.lead_source_type, _quote_file_url text DEFAULT NULL::text, _quote_file_name text DEFAULT NULL::text, _quote_amount numeric DEFAULT NULL::numeric, _city text DEFAULT NULL::text, _destination_type text DEFAULT NULL::text, _detected_trip_type text DEFAULT 'unknown'::text, _emi_flag boolean DEFAULT false, _insurance_flag boolean DEFAULT false, _pg_flag boolean DEFAULT false, _website_url text DEFAULT NULL::text, _metadata_json jsonb DEFAULT '{}'::jsonb)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+DECLARE
+  _existing_id uuid;
+  _existing_assignee uuid;
+  _result_id uuid;
+  _cutoff timestamptz := pg_catalog.now() - interval '24 hours';
+  _assignee uuid;
+  _normalized_mobile text := pg_catalog.regexp_replace(coalesce(_mobile_number, ''), '[^0-9]+', '', 'g');
+  _normalized_email text := nullif(pg_catalog.lower(pg_catalog.btrim(coalesce(_email, ''))), '');
+  _incoming_metadata jsonb := coalesce(_metadata_json, '{}'::jsonb);
+  _source_text text := _lead_source_type::text;
+  _mints_session boolean;
+  _scope text;
+  _fingerprint bytea;
+  _lock_key bigint;
+  _review_token uuid;
+  _uid_shibani  uuid := '301e2938-8952-4cf1-ba33-4c26d2f88bc6';
+  _target_agent integer;
+BEGIN
+  IF _normalized_mobile IS NOT NULL AND _normalized_mobile <> '' AND pg_catalog.length(_normalized_mobile) > 10 THEN
+    _normalized_mobile := pg_catalog.right(_normalized_mobile, 10);
+  END IF;
+  IF _normalized_mobile = '' THEN _normalized_mobile := NULL; END IF;
+  IF _normalized_mobile IS NOT NULL THEN
+    IF pg_catalog.length(_normalized_mobile) <> 10 THEN
+      RETURN jsonb_build_object('error', 'Invalid mobile number: must be 10 digits', 'id', null, 'is_duplicate', false);
+    END IF;
+    IF pg_catalog.left(_normalized_mobile, 1) NOT IN ('6', '7', '8', '9') THEN
+      RETURN jsonb_build_object('error', 'Invalid mobile number: must start with 6, 7, 8, or 9', 'id', null, 'is_duplicate', false);
+    END IF;
+  END IF;
+  -- The reserved scope key never reaches lead data.
+  IF pg_catalog.jsonb_typeof(_incoming_metadata) = 'object' THEN
+    IF pg_catalog.jsonb_typeof(_incoming_metadata -> '__submission_scope') = 'string' THEN
+      _scope := _incoming_metadata ->> '__submission_scope';
+    END IF;
+    _incoming_metadata := _incoming_metadata - '__submission_scope';
+  END IF;
+  _mints_session := coalesce(_source_text IN ('itinerary_upload', 'agent_quote_review', 'traveler_quote_unlock'), false);
+  -- Other sources: collapse only a byte-identical submission from the same page nonce within 24h.
+  IF NOT _mints_session AND _scope IS NOT NULL AND pg_catalog.length(_scope) BETWEEN 32 AND 200 THEN
+    _fingerprint := pg_catalog.sha256(pg_catalog.convert_to(
+      jsonb_build_object(
+        'scope', _scope,
+        'full_name', _full_name,
+        'email', _normalized_email,
+        'mobile', _normalized_mobile,
+        'company_name', _company_name,
+        'message', _message,
+        'audience_type', _audience_type::text,
+        'lead_source_page', _lead_source_page,
+        'lead_source_type', _source_text,
+        'quote_file_url', _quote_file_url,
+        'quote_file_name', _quote_file_name,
+        'quote_amount', _quote_amount,
+        'city', _city,
+        'destination_type', _destination_type,
+        'detected_trip_type', _detected_trip_type,
+        'emi_flag', _emi_flag,
+        'insurance_flag', _insurance_flag,
+        'pg_flag', _pg_flag,
+        'website_url', _website_url,
+        'metadata', _incoming_metadata
+      )::text, 'UTF8'));
+    -- Serialise concurrent identical submissions so exactly one inserts.
+    _lock_key := pg_catalog.hashtextextended(pg_catalog.encode(_fingerprint, 'hex'), 0);
+    PERFORM pg_catalog.pg_advisory_xact_lock(_lock_key);
+    SELECT f.lead_id, l.assigned_to INTO _existing_id, _existing_assignee
+    FROM private.lead_submission_fingerprints f
+    JOIN public.leads l ON l.id = f.lead_id
+    WHERE f.fingerprint = _fingerprint
+      AND f.created_at >= _cutoff;
+    IF _existing_id IS NOT NULL THEN
+      -- Same submission repeated: no update, no activity, no session.
+      RETURN jsonb_build_object('id', _existing_id, 'is_duplicate', true, 'assigned_to', _existing_assignee);
+    END IF;
+    DELETE FROM private.lead_submission_fingerprints WHERE fingerprint = _fingerprint;
+  END IF;
+  CASE _source_text
+    WHEN 'contact_form' THEN _assignee := _uid_shibani;
+    WHEN 'demo_request' THEN _assignee := _uid_shibani;
+    WHEN 'support_request' THEN _assignee := _uid_shibani;
+    WHEN 'traveler_quote_unlock' THEN _assignee := _uid_shibani;
+    WHEN 'agent_quote_review' THEN _assignee := _uid_shibani;
+    WHEN 'itinerary_upload' THEN _assignee := _uid_shibani;
+    WHEN 'traveler_emi_enquiry' THEN _target_agent := 630635;
+    WHEN 'sandbox_access_request' THEN _assignee := _uid_shibani;
+    WHEN 'production_access_request' THEN _assignee := _uid_shibani;
+    WHEN 'integration_query' THEN _assignee := _uid_shibani;
+    WHEN 'insurance_query' THEN _target_agent := 630633;
+    ELSE
+      SELECT ur.user_id INTO _assignee
+      FROM public.user_roles ur
+      JOIN public.profiles p ON p.user_id = ur.user_id AND p.status = 'active'
+      WHERE ur.role::text IN ('team_supervisor', 'admin', 'super_admin')
+      ORDER BY (
+        SELECT count(*) FROM public.leads l
+        WHERE l.assigned_to = ur.user_id AND l.status::text NOT IN ('converted', 'closed_lost')
+      ) ASC, ur.user_id
+      LIMIT 1;
+  END CASE;
+  IF _insurance_flag IS TRUE AND (_lead_source_type IS NULL OR _source_text='contact_form') THEN
+    _target_agent := 630633;
+  END IF;
+  IF _target_agent IS NOT NULL THEN
+    -- A missing or disabled mapping goes to unassigned review, never another RM.
+    SELECT b.staff_id INTO _assignee
+      FROM private.website_hello_owner_bindings b JOIN public.profiles p ON p.user_id=b.staff_id
+     WHERE b.agent_id=_target_agent AND b.enabled_from<=pg_catalog.now()
+       AND p.status::text='active' AND public.is_ops_member(b.staff_id);
+  END IF;
+  _result_id := pg_catalog.gen_random_uuid();
+  INSERT INTO public.leads (
+    id, full_name, email, mobile_number, company_name, message,
+    audience_type, lead_source_page, lead_source_type,
+    quote_file_url, quote_file_name, quote_amount,
+    city, destination_type, detected_trip_type,
+    emi_flag, insurance_flag, pg_flag,
+    website_url, metadata_json, assigned_to
+  ) VALUES (
+    _result_id, _full_name, _normalized_email, _normalized_mobile,
+    _company_name, _message, _audience_type, _lead_source_page, _lead_source_type,
+    _quote_file_url, _quote_file_name, _quote_amount,
+    _city, _destination_type, _detected_trip_type,
+    _emi_flag, _insurance_flag, _pg_flag,
+    _website_url, _incoming_metadata, _assignee
+  );
+  IF _fingerprint IS NOT NULL THEN
+    INSERT INTO private.lead_submission_fingerprints (fingerprint, lead_id)
+    VALUES (_fingerprint, _result_id);
+  END IF;
+  IF _mints_session THEN
+    -- Opaque secret returned once; only its SHA-256 digest is stored.
+    _review_token := pg_catalog.gen_random_uuid();
+    INSERT INTO private.trip_access_sessions (token_digest, lead_id, source, expires_at)
+    VALUES (
+      pg_catalog.sha256(pg_catalog.uuid_send(_review_token)),
+      _result_id,
+      _lead_source_type,
+      pg_catalog.now() + interval '2 hours'
+    );
+    RETURN jsonb_build_object(
+      'id', _result_id,
+      'is_duplicate', false,
+      'assigned_to', _assignee,
+      'review_token', _review_token
+    );
+  END IF;
+  RETURN jsonb_build_object(
+    'id', _result_id,
+    'is_duplicate', false,
+    'assigned_to', _assignee
+  );
+END;
+$function$;
+COMMIT;

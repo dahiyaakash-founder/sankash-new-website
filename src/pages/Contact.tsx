@@ -86,6 +86,7 @@ const escalationPaths = [
 
 const Contact = () => {
   const [searchParams] = useSearchParams();
+  const insuranceIntent = searchParams.get("intent") === "insurance";
   const isDemoIntent = searchParams.get("intent") === "demo";
   const [savedId, setSavedId] = useState("");
   const [phone, setPhone] = useState("");
@@ -96,14 +97,15 @@ const Contact = () => {
   const formRef = useRef<HTMLFormElement>(null);
   const formSectionRef = useRef<HTMLDivElement>(null);
 
-  // Auto-scroll to form if intent=demo
+  // Preselect the product on the insurance landing path.
   useEffect(() => {
-    if (isDemoIntent && formSectionRef.current) {
-      setTimeout(() => {
-        formSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    if ((isDemoIntent || insuranceIntent) && formSectionRef.current) {
+      const timer = setTimeout(() => {
+        formSectionRef.current?.scrollIntoView?.({ behavior: "smooth", block: "start" });
       }, 400);
+      return () => clearTimeout(timer);
     }
-  }, [isDemoIntent]);
+  }, [isDemoIntent, insuranceIntent]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -134,6 +136,7 @@ const Contact = () => {
         company_name: (data.get("company") as string)?.trim() || null,
         message: (data.get("message") as string)?.trim() || null,
         audience_type: audienceMap[(data.get("audience") as string)] ?? "other",
+        insurance_flag: !isDemoIntent && data.get("travelInsurance") === "yes",
         lead_source_page: "contact",
         lead_source_type: isDemoIntent ? "demo_request" : "contact_form",
       });
@@ -373,7 +376,14 @@ const Contact = () => {
                       <option>Other</option>
                     </select>
                   </div>
-                  <div>
+                  {!isDemoIntent && (
+                  <label className="flex items-center gap-2 text-sm font-medium">
+                    <input key={String(insuranceIntent)} type="checkbox" name="travelInsurance" value="yes"
+                      defaultChecked={insuranceIntent} className="h-4 w-4 accent-primary" />
+                    My enquiry is about travel insurance
+                  </label>
+                )}
+                <div>
                     <label className="block text-xs font-medium mb-1.5">Message</label>
                     <textarea name="message" rows={3} className="w-full px-4 py-2.5 rounded-xl border bg-background text-sm focus:outline-none focus:ring-2 focus:ring-ring resize-none" />
                   </div>

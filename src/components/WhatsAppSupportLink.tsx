@@ -1,8 +1,6 @@
 import { MessageCircle, Phone } from "lucide-react";
 import { SANKASH_PUBLIC_CONTACT } from "@/lib/constants";
-import { useEffect, useState } from "react";
 import { indianMobile } from "@/lib/indian-mobile";
-import { enquiryReference } from "@/lib/website-whatsapp";
 import { trackSupportClick, trackEvent } from "@/lib/analytics";
 
 interface WhatsAppSupportLinkProps {
@@ -61,17 +59,8 @@ const topics = {
 
 // Available after a confirmed save even if a customer prefers not to receive automated messages.
 // Never prefill contact details, trip data, document URLs, credentials or raw CRM IDs.
-export function EnquiryChat({ leadId, topic }: { leadId: string; topic: keyof typeof topics }) {
-  const [receipt, setReceipt] = useState<{ id: string; ref: string }>();
-  useEffect(() => {
-    let active = true;
-    enquiryReference(leadId).then(ref => {
-      if (active && ref) setReceipt({ id: leadId, ref });
-    }).catch(() => {}); // Basic chat still works in browsers without Web Crypto.
-    return () => { active = false; };
-  }, [leadId]);
-  const ref = receipt?.id === leadId ? receipt?.ref : "";
-  const message = "Hi SanKash, please help with my " + topics[topic] + " enquiry" + (ref ? " (" + ref + ")" : "") + ". What’s the next step?";
+export function EnquiryChat({ topic }: { leadId: string; topic: keyof typeof topics }) {
+  const message = "Hi, I’d like to discuss my " + topics[topic] + " enquiry.";
   return (
     <div className="space-y-2 rounded-xl border border-primary/20 bg-accent/30 p-3 text-center" data-clarity-mask="true">
       <a className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:bg-primary/90 focus-visible:ring-2"
@@ -80,7 +69,7 @@ export function EnquiryChat({ leadId, topic }: { leadId: string; topic: keyof ty
         <MessageCircle size={16} aria-hidden="true" /> Chat on WhatsApp
       </a>
       <p className="text-xs text-muted-foreground leading-relaxed">
-        Tap Send in WhatsApp to start the chat.{ref && <span className="block">Reference {ref}</span>}
+        Tap Send to start the conversation in WhatsApp.
       </p>
     </div>
   );

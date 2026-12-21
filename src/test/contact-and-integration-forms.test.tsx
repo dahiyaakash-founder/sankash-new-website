@@ -39,6 +39,21 @@ describe("contact and integration submission flows", () => {
     createLeadWithDedup.mockReset();
   });
 
+  it.each([true, false])("passes the customer’s insurance choice (%s) from the insurance CTA", async (selected) => {
+    createLeadWithDedup.mockResolvedValueOnce({lead:{id:"lead-ti"}, isDuplicate:false});
+    const {container} = render(<MemoryRouter initialEntries={["/contact?intent=insurance"]}><Contact /></MemoryRouter>);
+    const box = screen.getByRole("checkbox", {name:/about travel insurance/i});
+    expect(box).toBeChecked();
+    if (!selected) fireEvent.click(box);
+    fireEvent.change(container.querySelector('input[name="fullName"]')!, {target:{value:"Trial"}});
+    fireEvent.change(container.querySelector('input[name="email"]')!, {target:{value:"trial@example.com"}});
+    fireEvent.submit(screen.getByRole("button", {name:/submit/i}).closest("form")!);
+    await screen.findByText("Thank you!");
+    expect(createLeadWithDedup).toHaveBeenCalledWith(expect.objectContaining({
+      lead_source_type:"contact_form", lead_source_page:"contact", insurance_flag:selected,
+    }));
+  });
+
   it("renders the contact thank-you state after a valid submission", async () => {
     createLeadWithDedup.mockResolvedValue({
       lead: { id: "lead-1" },

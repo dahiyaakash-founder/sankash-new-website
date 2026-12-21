@@ -4,9 +4,9 @@ import { getHelloStatus, stopHello, type HelloStatus } from "@/lib/website-hello
 import { Button } from "@/components/ui/button";
 
 const names: Record<number, string> = {
-  630635: "Jaya", 630640: "Shibani", 631180: "Ayushi", 630633: "Nayansi",
+  630635: "Jaya", 630640: "Shibani", 631180: "Ayushi", 630633: "Nanci",
 };
-const routes = { jaya: "Jaya", shibani: "Shibani", ayushi: "Ayushi" };
+const routes = { jaya: "Jaya", shibani: "Shibani", ayushi: "Ayushi", nanci: "Nanci" };
 function explain(s: HelloStatus) {
   switch (s.state) {
     case "held": return "WhatsApp automation is off for this enquiry. Follow up directly.";

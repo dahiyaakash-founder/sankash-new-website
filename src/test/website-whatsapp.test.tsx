@@ -39,15 +39,15 @@ describe("SanKash website handoff",()=>{
     expect(screen.queryByRole("checkbox")).toBeNull();
   });
 
-  it("shares only an opaque reference and category, with no lead ID in analytics or chat",async()=>{
+  it("keeps the internal reference out of the customer message, page and analytics",async()=>{
     vi.stubGlobal("crypto",webcrypto);
     expect(await enquiryReference(lead.toUpperCase())).toEqual("SK-17BB3D808618");
     render(<EnquiryChat leadId={lead} topic="emi"/>);
-    await screen.findByText("Reference SK-17BB3D808618");
+    expect(screen.queryByText(/SK-/)).toBeNull();
     const link=screen.getByRole("link");
     const url = new URL(link.getAttribute("href")!);
     expect(url.origin+url.pathname).toEqual("https://wa.me/919289306006");
-    expect(url.searchParams.get("text")).toContain("holiday EMI enquiry (SK-17BB3D808618)");
+    expect(url.searchParams.get("text")).toBe("Hi, I’d like to discuss my holiday EMI enquiry.");
     expect(link.getAttribute("href")).not.toContain(lead);
     link.addEventListener("click",event=>event.preventDefault());
     fireEvent.click(link);

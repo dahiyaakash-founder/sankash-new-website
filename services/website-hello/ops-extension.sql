@@ -3,7 +3,7 @@
 -- It does not enable pg_net, pg_cron, ticket creation or WhatsApp.
 BEGIN;
 CREATE TABLE private.website_hello_owner_bindings (
-  agent_id integer PRIMARY KEY CHECK (agent_id IN (630635,630640,631180)),
+  agent_id integer PRIMARY KEY CHECK (agent_id IN (630635,630640,630633,631180)),
   staff_id uuid NOT NULL UNIQUE REFERENCES auth.users(id) ON DELETE CASCADE,
   enabled_from timestamptz NOT NULL DEFAULT clock_timestamp()
 );
@@ -35,7 +35,7 @@ RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
     AND s.dispatch_enabled AND s.inbox_mode='live' AND i.created_at >= s.inbox_enabled_from
     AND i.created_at >= b.enabled_from AND i.created_at > pg_catalog.now()-interval '7 days'
     AND i.state='assigned' AND i.channel_id IS NOT NULL
-    AND j.route = CASE i.agent_id WHEN 630635 THEN 'jaya' WHEN 630640 THEN 'shibani' WHEN 631180 THEN 'ayushi' END
+    AND j.route = CASE i.agent_id WHEN 630635 THEN 'jaya' WHEN 630640 THEN 'shibani' WHEN 630633 THEN 'nanci' WHEN 631180 THEN 'ayushi' END
     AND p.status::text='active' AND public.is_ops_member(_staff)
     AND l.import_batch_id IS NULL AND l.outcome::text='open' AND l.closed_at IS NULL
     AND l.status::text NOT IN ('converted','closed_lost')

@@ -5,8 +5,8 @@ import { Button } from "@/components/ui/button";
 import OpsLayout from "@/components/ops/OpsLayout";
 import { listHello, type HelloRow } from "@/lib/website-hello-ops";
 
-const owners: Record<number,string> = {628583:"Akash",630635:"Jaya",630640:"Shibani",631180:"Ayushi"};
-const routes = {jaya:"Jaya",shibani:"Shibani",ayushi:"Ayushi"};
+const owners: Record<number,string> = {628583:"Akash",630635:"Jaya",630640:"Shibani",631180:"Ayushi",630633:"Nanci"};
+const routes = {jaya:"Jaya",shibani:"Shibani",ayushi:"Ayushi",nanci:"Nanci"};
 const topics: Record<string,string> = {
   traveler_emi_enquiry:"Holiday EMI", agent_quote_review:"Agent quote review",
   traveler_quote_unlock:"Trip review", insurance_query:"Travel insurance",
@@ -16,6 +16,11 @@ const topics: Record<string,string> = {
 const when = new Intl.DateTimeFormat("en-IN",{timeZone:"Asia/Kolkata",day:"numeric",month:"short",hour:"numeric",minute:"2-digit"});
 const owner = (n:number) => owners[n] ?? "Agent "+n;
 function staff(row:HelloRow) {
+  if (row.inbox_reason === "whatsapp_only") {
+    if (row.state === "assigned" && row.agent_id) return "WhatsApp · " + owner(row.agent_id);
+    if (row.state === "review" || row.state === "existing") return "Check WhatsApp handoff";
+    return "WhatsApp only";
+  }
   const id=row.inbox_agent_id;
   if (row.inbox_state === "assigned" && id) return "Assigned to "+owner(id);
   if (row.inbox_state === "existing" && id) return (row.inbox_reason === "pilot_admin" ? "Test with " : "Owner retained · ")+owner(id);
@@ -88,7 +93,7 @@ export default function OpsHello() {
             <div><time dateTime={row.created_at}>{when.format(new Date(row.created_at))}</time>
               <Link to={"/ops/leads/"+row.lead_id} className="block font-mono text-sm font-semibold text-primary underline underline-offset-4">{row.reference}</Link>
             </div>
-            <div><strong>{row.route === "ayushi" ? "Travel insurance" : topics[row.source] ?? "Website enquiry"}</strong>
+            <div><strong>{["ayushi", "nanci"].includes(row.route) ? "Travel insurance" : topics[row.source] ?? "Website enquiry"}</strong>
               <p className="text-xs text-muted-foreground">Intended for {routes[row.route]}</p></div>
             <div><span className="block lg:hidden text-xs text-muted-foreground">Website ticket</span>
               <span className={row.inbox_state === "review" ? "font-semibold text-destructive" : ""}>{staff(row)}</span>

@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { MapPin, IndianRupee, CalendarDays, Phone, CheckCircle2, Loader2 } from "lucide-react";
+import { MapPin, IndianRupee, CalendarDays, UserRound, Phone, CheckCircle2, Loader2 } from "lucide-react";
 import { createLeadWithDedup } from "@/lib/leads-service";
 import { toast } from "sonner";
 import { trackEvent, trackLeadFormOpen, trackLeadFormError } from "@/lib/analytics";
@@ -28,6 +28,7 @@ const BUDGET_OPTIONS = [
 const rangeFor = (amount: number) => amount <= 100000 ? "50k_1l" : amount <= 200000 ? "1l_2l" : "2l_5l";
 
 const TravelerEmiEnquiry = ({requested, requestId}:{requested?:number; requestId?:number}) => {
+  const [name, setName] = useState("");
   const [destination, setDestination] = useState("");
   const [budget, setBudget] = useState("");
   const [error, setError] = useState("");
@@ -58,7 +59,7 @@ const TravelerEmiEnquiry = ({requested, requestId}:{requested?:number; requestId
   };
 
   const mobileValid = indianMobile(mobile);
-  const canSubmit = destination.trim() && budget && travelMonth && mobileValid && !submitting;
+  const canSubmit = name.trim() && destination.trim() && budget && travelMonth && mobileValid && !submitting;
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -69,7 +70,7 @@ const TravelerEmiEnquiry = ({requested, requestId}:{requested?:number; requestId
     try {
       const budgetLabel = BUDGET_OPTIONS.find(b => b.value === budget)?.label ?? budget;
       const { lead } = await createLeadWithDedup({
-        full_name: "Traveler Enquiry",
+        full_name: name.trim(),
         mobile_number: mobileValid,
         audience_type: "traveler",
         lead_source_page: "/for-travelers",
@@ -96,6 +97,7 @@ const TravelerEmiEnquiry = ({requested, requestId}:{requested?:number; requestId
 
       setSavedId(lead.id);
       setSubmitted(true);
+      setName("");
       setMobile("");
       setDestination("");
       setTravelMonth("");
@@ -208,6 +210,14 @@ const TravelerEmiEnquiry = ({requested, requestId}:{requested?:number; requestId
         </div>
 
         <div className="space-y-1.5">
+          <Label htmlFor="emi-name" className="text-xs font-medium flex items-center gap-1.5">
+            <UserRound size={12} aria-hidden="true" className="text-primary" /> Your name
+          </Label>
+          <Input id="emi-name" autoComplete="name" value={name} required maxLength={80}
+            onChange={(e) => setName(e.target.value)} />
+        </div>
+
+        <div className="space-y-1.5">
           <Label htmlFor="emi-mobile" className="text-xs font-medium flex items-center gap-1.5">
             <Phone size={12} className="text-primary" /> Mobile number
           </Label>
@@ -240,7 +250,7 @@ const TravelerEmiEnquiry = ({requested, requestId}:{requested?:number; requestId
       {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
       {!canSubmit && !submitting && <p role="status" className="text-xs text-muted-foreground">
         To continue, add {[
-          !destination.trim() && "your destination", !budget && "a budget",
+          !name.trim() && "your name", !destination.trim() && "your destination", !budget && "a budget",
           !travelMonth && "a travel month", !mobileValid && "a valid mobile number",
         ].filter(Boolean).join(", ")}.
       </p>}

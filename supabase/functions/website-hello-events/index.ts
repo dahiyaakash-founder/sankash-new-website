@@ -6,7 +6,7 @@ const env = (k:string) => Deno.env.get(k)?.trim() ?? "";
 const maxSize = 16384;
 function verified(given:string) {
   const secret = env("MSG91_WEBSITE_HOOK");
-  if (secret.length < 32 || secret === env("MSG91_AUTHKEY") || secret === env("MSG91_WEBSITE_WIDGET_TOKEN")
+  if (secret.length < 32 || secret === env("MSG91_WEBSITE_SERVICE_AGENT") || secret === env("MSG91_AUTHKEY") || secret === env("MSG91_WEBSITE_WIDGET_TOKEN")
       || secret.length !== given.length) return false;
   let different = 0;
   for(let i=0; i<secret.length; i++) different |= secret.charCodeAt(i) ^ given.charCodeAt(i);

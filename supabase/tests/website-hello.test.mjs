@@ -3,10 +3,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import { brief, processInbox, confirmedOwner } from "../functions/_shared/website-inbox.ts";
-import { processJob, sender, template } from "../functions/_shared/website-hello.ts";
+import { processJob, sender, template, generalTemplate, copyFor, acknowledgement } from "../functions/_shared/website-hello.ts";
 import { parseEvent as inbound } from "../functions/_shared/website-events.ts";
 
-const job = { lead_id:"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", lease:"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", action:"send", phone:"9000000000", route:"jaya", reference:"SK-17BB3D808618", channel_id:null };
+const job = { lead_id:"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", lease:"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", action:"send", firstName:"Test", destination:"Maldives", phone:"9000000000", route:"jaya", reference:"SK-17BB3D808618", channel_id:null };
 const lookup = { ...job, action:"lookup" };
 const channel = { origin:"whatsapp", inbox_ids:[{origin:"whatsapp",inbox_id:8102}], id:101, customer_number:"91"+job.phone,
   is_deleted:false, is_blocked:false, assignee_id:null, assignee_type:null, last_message_by:"client",
@@ -26,7 +26,7 @@ function mock(...responses) {
   return { calls, http, run: (row=job)=>processJob(row,"fixture",async()=>true,http) };
 }
 
-for(const [route,name] of [["jaya","Jaya"],["shibani","Shibani"],["ayushi","Ayushi"]]) {
+for(const [route,name] of [["jaya","Jaya"],["shibani","Shibani"],["nanci","Nanci"]]) {
   test("a new "+route+" enquiry sends one minimal template and awaits a ticket", async()=>{
     const {calls, run}=mock(list(),accepted);
     const result=await run({...job,route,notes:"private",message:"private",quote_file_url:"secret"});
@@ -38,9 +38,12 @@ for(const [route,name] of [["jaya","Jaya"],["shibani","Shibani"],["ayushi","Ayus
     assert.equal(calls[1].opts.redirect,"error");
     assert.equal(calls[1].url.host,"control.msg91.com");
     assert.equal(calls[1].json.integrated_number,"919289306006");
-    assert.equal(calls[1].json.payload.template.name,"sk_website_enquiry_v1");
-    assert.deepEqual(calls[1].json.payload.template.to_and_components,[{to:["91"+job.phone],
-      components:{body_1:{type:"text",value:job.reference},body_2:{type:"text",value:name}}}]);
+    assert.equal(calls[1].json.payload.template.name,route==="jaya"?template:generalTemplate);
+    const parts=calls[1].json.payload.template.to_and_components;
+    assert.deepEqual(parts.map(x=>x.to),[["91"+job.phone]]);
+    assert.deepEqual(Object.values(parts[0].components).map(x=>x.value),route==="jaya" ?
+      ["Test","the Maldives"] : ["Test",route==="nanci"?"travel insurance enquiry":"website enquiry",name]);
+    assert.doesNotMatch(calls[1].opts.body,/SK-|reference/);
     assert.doesNotMatch(calls[1].opts.body,/private|secret|lead_id|quote_file/);
   });
 }
@@ -150,7 +153,7 @@ function widgetMock(...responses){
 for(const [route,id,source,topic] of [
   ["jaya",630635,"traveler_emi_enquiry","Travel Now Pay Later"],
   ["shibani",630640,"agent_quote_review","agent"],
-  ["ayushi",631180,"insurance_query","insurance"],
+  ["nanci",630633,"insurance_query","insurance"],
   ["shibani",630640,"sandbox_access_request","sandbox"],
 ]) test("staff ticket for "+source+" before any WhatsApp activity",async()=>{
   const fixture=widgetMock(list(),info,identity,submitted,list(chat),list(chat),{success:true},list(assigned(id)));
