@@ -8,6 +8,6 @@ verify_jwt = false
 [functions.website-hello-events]
 verify_jwt = false
 
-# Scheduled queue check. Authenticated in code by the platform job credential; no schedule is attached yet.
-[functions.website-hello-tick]
+# Pilot insurance enquiry only. Submits as the anonymous visitor; origin, size and shape are checked in code.
+[functions.website-enquiry]
 verify_jwt = false

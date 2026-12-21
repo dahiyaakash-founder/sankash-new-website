@@ -71,7 +71,8 @@ Deno.serve(async req => {
         _agent_id:result.agent ?? null,_channel_id:result.channel ?? null}) !== true) return empty(503);
     }
     if (!allowChat) return empty(204);
-    const job = await rpc("claim_website_hello") as Job | null;
+    // The extra pilot authorisation has its own claim, reachable only in the delivery-only stage.
+    const job = (await rpc("claim_website_hello") ?? (probe ? await rpc("claim_website_hello_pilot") : null)) as Job | null;
     if (!job) return empty(204);
     const lease = {_lead_id:job.lead_id,_lease:job.lease};
     const pilotOk = wa === "live" || (wa === "pilot" && env("WEBSITE_HELLO_PILOT_HASH") === await hash(job.phone));

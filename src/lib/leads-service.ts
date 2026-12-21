@@ -154,12 +154,33 @@ export async function createLead(lead: LeadInsert) {
   return { ...lead, id, assigned_to: assignedTo } as LeadRow;
 }
 
+// Only the consented insurance enquiry on the pilot Contact form goes through the
+// server wrapper. Every other form, page and signed-in save keeps the direct call.
+async function pilotInsuranceEnquiry(args: Record<string, unknown>) {
+  const choice = isRecord(args._metadata_json) ? args._metadata_json.website_whatsapp : null;
+  if (typeof window === "undefined" || window.location.hash !== "#website-pilot" ||
+      args._lead_source_type !== "contact_form" || args._lead_source_page !== "contact" ||
+      args._insurance_flag !== true || !isRecord(choice) || choice.granted !== true ||
+      JSON.stringify(args).length > 6000) return false;
+  const { data } = await supabase.auth.getSession();
+  return !data.session;
+}
+
+// Same arguments, same answer and same error as the direct call. Never retried.
+async function submitPilotEnquiry(args: Record<string, unknown>): Promise<{ data: unknown; error: unknown }> {
+  const { data, error } = await supabase.functions.invoke("website-enquiry", { body: args });
+  if (!error) return { data, error: null };
+  const response = (error as { context?: unknown }).context;
+  const detail = response instanceof Response ? await response.json().then(v => v, () => null) : null;
+  return { data: null, error: isRecord(detail) && typeof detail.message === "string" ? detail : error };
+}
+
 /**
  * Identical form retries can be collapsed within this page session.
  * The backend supplies a separate, private receipt for a new trip.
  */
 export async function createLeadWithDedup(lead: LeadInsert): Promise<{ lead: LeadRow; isDuplicate: boolean }> {
-  const { data, error } = await supabase.rpc("upsert_lead_with_dedup" as any, {
+  const args = {
     _full_name: lead.full_name,
     _email: lead.email ?? null,
     _mobile_number: lead.mobile_number ?? null,
@@ -182,7 +203,10 @@ export async function createLeadWithDedup(lead: LeadInsert): Promise<{ lead: Lea
       ...(isRecord(lead.metadata_json) ? lead.metadata_json : {}),
       __submission_scope: pageSubmissionScope(),
     },
-  } as any);
+  };
+  const { data, error } = (await pilotInsuranceEnquiry(args))
+    ? await submitPilotEnquiry(args)
+    : await supabase.rpc("upsert_lead_with_dedup" as any, args as any);
 
   if (error) throw error;
 
