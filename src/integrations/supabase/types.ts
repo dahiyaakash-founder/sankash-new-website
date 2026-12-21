@@ -1866,6 +1866,10 @@ export type Database = {
         Returns: boolean
       }
       claim_website_hello: { Args: Record<PropertyKey, never>; Returns: Json }
+      claim_website_hello_pilot: {
+        Args: Record<PropertyKey, never>
+        Returns: Json
+      }
       claim_website_inbox: { Args: Record<PropertyKey, never>; Returns: Json }
       finish_website_hello: {
         Args: {
@@ -2012,6 +2016,10 @@ export type Database = {
       website_hello_v5_proof: {
         Args: { _lead_id: string; _lease: string; _mode: string }
         Returns: Json
+      }
+      website_hello_wake_due: {
+        Args: { _new_lead_id: string }
+        Returns: string
       }
       website_inbox_permitted: {
         Args: { _lead_id: string; _lease: string }
