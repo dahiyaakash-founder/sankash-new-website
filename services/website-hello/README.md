@@ -1,54 +1,67 @@
-# Website enquiries in MSG91 Hello
+# SanKash website enquiries in MSG91 Hello
 
-This branch is for review. Database and worker modes default to **off**. Never use a ChatGPT session, staff browser login or a campaign credential to run this service. The website can offer a customer-initiated chat even with the sender off. A tap opens WhatsApp and the enquirer chooses whether to send.
+This is a release candidate. Keep production off until the private test has passed. There is no Node host, ChatGPT runtime, local browser or team laptop in the proposed execution path.
 
-## Scope and ownership
+## What the team sees
 
-Keep the original lead and assignment in Ops. Eligible new website enquiries receive a reference beginning with SK-. Staff can paste the complete reference into Ops search under their existing lead permissions. It never confers access. Do not use the reference for identity verification.
+Use **Hello → Website Enquiries** for staff tickets. A form submission is identified as a website handoff from a distinct server-managed widget contact. Staff replies on this channel stay internal. Use the customer’s actual WhatsApp thread for messages to them. No email integration is used.
 
-| Website event | Intended Hello owner |
+| Form | Intended relationship manager |
 | --- | --- |
-| Holiday EMI enquiry | Jaya |
-| Agent quote, contact, demo, trip review and trip pricing | Shibani |
-| Insurance query or insurance-flagged contact | Ayushi |
-| Email-only requests, including developer forms | Manual follow-up in Ops. The enquirer can open chat. |
-| Anonymous upload or unpriced draft without contact, import or staff edit | No outbound job |
+| Holiday EMI / Travel Now Pay Later | Jaya |
+| Agent quote, demo, general enquiry, support, traveller request or developer enquiry | Shibani |
+| Insurance or insurance-flagged contact | Ayushi |
 
-A mobile number and a separate, explicit WhatsApp opt-in are both required for automated contact. A phone number alone proves neither consent nor ownership. Before widening a pilot, review abuse protections on public forms and check the shared opt-out process. This service only suppresses website acknowledgements. It cannot enforce opt-outs in unrelated systems.
+A fresh contactable website record or the first unlock of an anonymous itinerary creates one internal job even if there is no phone or WhatsApp consent. Imports, anonymous uploads, repeated edits, held jobs and historical records are excluded. The integration only covers new website records. The existing app, campaigns, OTP messages and CRM lead owner are outside this service.
 
-## Release order
+**Website Enquiries** is integration 56619, contact centre inbox 65737. A separate, random form identity per submission prevents automatic merging with an unverified visitor phone or email. No agent browser session is used. Keep this integration private and disable any bot, forwarding or email notification on it before a test. Do not publish its widget script or client credentials. Check the client token format, permission scope, creation response, channel origin and actual assignment against the provider in a single admin-only test. The client UUID and widget token order is provisional pending that test. Stop if the server-mediated widget client is unsupported. Do not try credentials of another product.
 
-1. Review the [isolated database draft](https://lovable.dev/projects/f3637cff-ff4a-4ee4-be18-4feb3d95829c?thread=thr_yg4cits1uvx7). It contains tracked Drizzle migrations 0006 and 0007 including the generated metadata. Land them through the project migration process once, confirm the new private settings row is off and check authenticated Ops access. No replay of held rows.
-2. Deploy the receipt-checked capture-traveler-contact function, website-hello relay and website code together after the SQL is present. Verify the existing staff and website smoke tests and security findings. Open a saved enquiry, check status and try an authorized reference search. Leave the sender off.
-3. Run one copy of Node 24 on an approved SanKash host with a stable outbound IP. Start with `node services/website-hello/worker.mjs` from the repo root. Use a service manager with automatic restart and monitoring. Use a separate OS account. Do not put operational secrets in the checkout, CI logs, URLs, tickets, chat, the browser or frontend environment.
-4. Generate a dedicated Ed25519 signing key pair on the worker host using its key manager. Mount the private key there as a read-only PKCS8 PEM file accessible only to the service. Put just its 32-byte raw public key (standard base64) in the website function setting `WEBSITE_HELLO_WORKER_PUBLIC_KEY`. Use a different pair per environment and keep clocks synchronized. Invalid or unsigned calls fail closed. No Supabase service key leaves the website backend.
-5. Register a dedicated, scoped MSG91 key for the approved server IP with WhatsApp template send and Hello ticket lookup and assignment. Keep the organisation-wide IP rules, OTP, campaigns, inbox settings, staff accounts and other webhooks unchanged. Use the host's secret manager. Verify the key's available inboxes and sender before enabling sends. Never use a personal agent session as a workaround.
-6. Route only HTTPS POST `/website-hello/inbound` through the host's TLS proxy to loopback port 9182. Rate-limit, cap bodies to 16 KiB and exclude request bodies, credentials and phone query strings from logs and tracing. Use a separate inbound webhook for the SanKash WhatsApp number ending 6006, scoped to customer text. Confirm the provider securely substitutes and JSON-escapes fields. Send the independent shared hook value as `x-sk-website-hook`. Avoid duplicating other inbox traffic. The worker discards unrelated text. A STOP is sent to the website as a suppression request with the number alone. An exact reference in an inbound message creates a short-lived local matching hint. Failures need monitoring and a verified retry process.
-7. Confirm template name, language, Utility approval and variables in MSG91. A change to the approved text or category requires review. Verify the first pilot with an approved staff number and explicit go-ahead for a single send. Do not use a real customer in testing.
+The private brief includes the request type, reference, constrained travel fields and at most four phone digits. Customer contact details belong behind the signed-in callback link. The optional callback feature only works for a verified current owner of a newly assigned, still open ticket with a matching, individually approved staff binding and active Ops membership. It expires after seven days, checks the number has not changed and withholds stopped leads. An email-only record still requires normal Ops visibility. No notes, uploads or account histories are exposed. No binding is shipped. A staff account needs its own existing Ops account and a separately verified Hello ID.
 
-### Server settings
+**Ops → MSG91** lists only accessible website records. It separates confirmed handoff, customer acknowledgement, provider delivery and matched replies. It refreshes while visible every 30 seconds. Recheck in Hello before following up. When Hello is unavailable, use Leads for follow-up.
 
-| Name | Value |
+## Rollout and rollback
+
+1. Review the [isolated Lovable database draft](https://lovable.dev/projects/f3637cff-ff4a-4ee4-be18-4feb3d95829c?thread=thr_yg4cits1uvx7) and its rollback tests. The tracked migrations 0006–0008 and metadata belong to the draft. Apply once through its change process. Review ops-extension.sql separately after 0008. This optional deployment extension defines the callback helper, initially empty staff bindings and an unscheduled recovery function. It grants no browser access. Review the SQL on a test DB before installing. Keep all three gates off.
+2. Deploy website-hello, website-hello-events, website-hello-callback, the receipt-checked capture-traveler-contact and the website build. Check protected login and lead capture with all automation disabled. Verify the Supabase host in private.kick_website_hello matches the deployed project. Never point draft test data at the production runner. Install pg_net and pg_cron through the approved database change. A deployment admin can then run SELECT private.install_website_hello_cron() once. Check the named schedule. No cron or extension is installed by default.
+3. Use Lovable server Secrets only. Never put keys in frontend code, SQL, URLs, logs or messages. Verify the dedicated Authkey with the production egress restrictions before making writes. Confirm that MSG91 permits ticket lookup and assignment from this runtime. Do not disable account-wide security or reuse Shubham’s key. Do not log phone numbers in outgoing GET URLs, webhook bodies, bearer tokens or authentication headers.
+4. Test one newly submitted synthetic record first. Use an authorized staff test phone hash, fresh cutoff and limit 1. Set the internal ticket mode to pilot in the database and Edge, dispatch_enabled true and WhatsApp mode off. Check that admin Akash alone receives the assignment in Website Enquiries and there is no customer or email traffic. The pilot is marked as a test and cannot send a WhatsApp message. Verify a single provider ticket, timestamp, UTF-8 rendering and owner via a separate read. A successful API call alone does not prove this. Stop on mismatch or duplicate. Target one verified ticket within 60 seconds. The scanner, access checks and paid plan must also be clear before live launch.
+5. After the private test and approval for staff rollout, restrict access to the new inbox to admins and individually assigned agents. Verify per-agent visibility with one fresh example per route. Create only verified staff bindings with a new cutoff. Confirm other agents cannot fetch the contact card. Switch the database and Edge inbox modes together for new traffic only. No replay. Use an appropriate reviewed daily cap. The draft defaults to one internal ticket per India day and supports a maximum of 500.
+6. Customer WhatsApp requires separate approval. Verify the Utility template and sender, anti-abuse controls, STOP and reliable delivery callbacks before a controlled WhatsApp pilot. Staff ticket ownership is checked before the customer acknowledgement. Any mismatch, missing permission, unconfirmed assignment or uncertain write needs human review. The existing WhatsApp inbox remains 8102 / 65514. Previously owned conversations keep their owner. A reply without a verified enquiry reference or a matching provider ID stays in Hello for manual triage. Do not infer identity from a phone number alone.
+7. Monitor new jobs, oldest outstanding job, review reasons, unconfirmed writes and delivery failures. The database wakes the function immediately and the recovery timer can wake it for due work. Only one-use database-issued headers may start a run. After an uncertain ticket creation the service checks once and requires a pinned chat ID for later verification. It never automatically replays an uncertain write. Ticket handoff is best effort and a failed wake should leave the underlying lead saved.
+8. To stop, disable dispatch_enabled, inbox_mode and mode in the website settings and turn off the Edge modes including the optional callback gate. Keep authenticated STOP handling enabled. Check in-flight jobs manually and use fresh cutoffs on reactivation.
+
+### Server-only settings
+
+| Variable | Use |
 | --- | --- |
-| WEBSITE_HELLO_URL | Exact HTTPS website relay URL ending in /functions/v1/website-hello |
-| WEBSITE_HELLO_KEY_FILE | Path to the private signing key mounted on the worker |
-| WEBSITE_HELLO_HOOK | Independent random header secret with at least 32 bytes of entropy |
-| MSG91_AUTHKEY | Dedicated sender credential available only to this worker |
-| WEBSITE_HELLO_MODE | off, pilot or live. Keep off until authorised. |
-| WEBSITE_HELLO_APPROVED_TEMPLATE | Leave blank until actual approval of sk_website_enquiry_v1 in English en |
-| WEBSITE_HELLO_PILOT_HASH | Lowercase SHA-256 hex of the approved ten-digit staff mobile during pilot |
+| MSG91_AUTHKEY | Dedicated Hello ticket lookup and edit key. Add access to the approved WhatsApp sender only at a separately approved stage. |
+| MSG91_WEBSITE_WIDGET_TOKEN | Separate token for the new website chat integration only |
+| WEBSITE_INBOX_MODE | off, pilot or live. Must match the database inbox_mode. |
+| WEBSITE_CALLBACK_MODE | Leave unset until the staff binding and owner check are both validated. Use enabled to activate. |
+| MSG91_WEBSITE_HOOK | Independent high-entropy random header secret, at least 32 bytes. Required before enabling any customer send. |
+| WEBSITE_HELLO_MODE | off, pilot or live. Keep off throughout the admin-only ticket test. |
+| WEBSITE_HELLO_APPROVED_TEMPLATE | Leave blank until sk_website_enquiry_v1 is approved in English en and release is authorized. |
+| WEBSITE_HELLO_PILOT_HASH | Lowercase SHA-256 of the authorized ten-digit internal mobile number for a WhatsApp pilot |
 
-Sample inbound webhook body
+## Webhook contract
+
+Set up separate HTTPS POST JSON events for SanKash’s WhatsApp sender ending 6006 to /functions/v1/website-hello-events. Do not replace any existing provider callbacks. Set x-sk-website-hook using the dedicated secret. Cap request size, configure rate limits and ensure MSG91 safely escapes JSON. Use minimum event fields. The inbound handler discards uncorrelated text and never stores transcripts. STOP only suppresses this website service.
+
+Inbound customer text
 
 ```json
-{"kind":"website_whatsapp_inbound_v1","customerNumber":"{{customerNumber}}","integratedNumber":"{{integratedNumber}}","text":"{{text}}"}
+{"kind":"website_whatsapp_inbound_v1","integratedNumber":"{{integratedNumber}}","customerNumber":"{{customerNumber}}","text":"{{text}}","replyMsgId":"{{replyMsgId}}"}
 ```
 
-### Acceptance and stop conditions
+Use a separate status rule restricted to the website template for each of sent, delivered, read and failed. Set kind to the corresponding fixed value.
 
-- Test offline with `npm test`, `node --test supabase/tests/*.test.mjs` and `npm run build`. Provider, user and routing data in automated tests are synthetic. Never enable a listening public port for these tests.
-- Exercise the authenticated STOP webhook before any pilot and verify suppression in Ops. Confirm normal lead capture with the worker offline. Ensure no previous queued rows are eligible when changing settings.
-- For an authorised staff pilot only, set the database mode to pilot, a fresh start timestamp, matching pilot hash and daily maximum 1. Set the worker to pilot for the same number. Submit one new opted-in enquiry. Compare timestamps for Ops save, provider acceptance, actual delivery, any open Hello ticket before reply, first reply and verified owner. A successful provider request does not prove delivery or ticket creation. Confirm a reply of just “Hi” reaches staff. Check mobile and desktop. If assignment before reply cannot be demonstrated, keep general activation off.
-- Existing owners are preserved. Assignment requires a single unassigned match in inbox 8102 (contact centre inbox 65514), exact mobile, matching inbound reference, fresh lease and a second ownership check. Ownership can change between the last read and write, so verify after writing. With a missing reference, a generic reply can still need manual routing. No bulk assignment, synthetic inbound messages or automatic retries of uncertain writes.
-- Idle polling is every 30 seconds. A missed ten-minute send window goes to manual follow-up. There is a rolling limit of one attempt per number per 24 hours and a maximum of 25 daily attempts in India time. Limits are based on extant lead rows. Deleting a lead also deletes its attempt history. Review assignments and STOP handling before any increase.
-- Monitor service errors, queued age, provider acceptance, manual exceptions, ambiguous sends and owner readback. On unexpected traffic, missed STOP or disputed assignment switch the database mode off immediately, disable outbound mode on the worker and retain inbound opt-out processing. Check in-flight messages with MSG91. Confirm customer enquiries still save and leave recovery to staff. Never backfill.
+```json
+{"kind":"delivered","integratedNumber":"{{integratedNumber}}","customerNumber":"{{customerNumber}}","requestId":"{{requestId}}","templateName":"{{templateName}}"}
+```
+
+Confirm the real provider message IDs and request IDs before enabling sends. Missing correlations are never guessed. The pilot must include an out-of-order receipt, duplicate event, a generic reply, a referenced reply and a STOP.
+
+## Offline checks
+
+Run npm test, node --test supabase/tests/*.test.mjs and npm run build. All provider fixtures in these tests are synthetic. Confirm the frontend contains no credentials. Before enabling a live mode, verify in both the Ops screen and the actual Hello inbox.

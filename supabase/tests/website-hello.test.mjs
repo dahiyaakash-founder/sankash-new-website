@@ -2,9 +2,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
-import { generateKeyPairSync, createHash } from "node:crypto";
-import { processJob, inbound, sender, template } from "../../services/website-hello/provider.ts";
-import { makeRelay, messageHints, runOne, hookHandler } from "../../services/website-hello/worker.mjs";
+import { brief, processInbox, confirmedOwner } from "../functions/_shared/website-inbox.ts";
+import { processJob, sender, template } from "../functions/_shared/website-hello.ts";
+import { parseEvent as inbound } from "../functions/_shared/website-events.ts";
 
 const job = { lead_id:"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", lease:"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", action:"send", phone:"9000000000", route:"jaya", reference:"SK-17BB3D808618", channel_id:null };
 const lookup = { ...job, action:"lookup" };
@@ -100,7 +100,7 @@ test("STOP wins, and the inbound webhook only matches the intended sender",async
   const result=await mock(list({...owned,last_message:{message:{text:"STOP"}}})).run();
   assert.equal(result.result,"suppressed");
   const body={kind:"website_whatsapp_inbound_v1",customerNumber:"91"+job.phone,integratedNumber:sender,text:" stop "};
-  assert.deepEqual(inbound(body),{phone:job.phone,stop:true});
+  assert.deepEqual(inbound(body),{phone:job.phone,kind:"stop"});
   assert.equal(inbound({...body,integratedNumber:"other"}),null);
   assert.equal(inbound({...body,text:"please do not stop this booking"}),null);
   assert.equal(inbound({...body,kind:"outbound"}),null);
@@ -123,109 +123,228 @@ test("a revoked lease or STOP before either write prevents it",async()=>{
     assert.ok(net.calls.every(call=>call.opts.method==="GET"));
   }
 });
+
+const staffJob = {lead_id:job.lead_id,lease:job.lease,reference:job.reference,route:"jaya",mode:"live",
+  action:"create",source:"traveler_emi_enquiry",tenure:"6 months",phone_tail:"0101",channel_id:null};
+const chat = {id:177,origin:"chat",customer_name:"SanKash Web SK17BB3D808618",inbox_ids:[{origin:"chat",inbox_id:56619}],
+  is_blocked:false,is_deleted:false,assignee_id:null,assignee_type:null};
+const assigned = (id=630635) => ({...chat,assignee_id:id,assignee_type:"agent"});
+const info={inbox_id:56619,chatbot_enable:false,bot_id:null};
+const identity={channels:[],uuid:"650000000000000000000001"};
+const submitted={success:true,data:{chat_id:177,ticket_id:191}};
+const verify={...staffJob,action:"verify",channel_id:177};
+function widgetMock(...responses){
+  const calls=[];
+  const http=async(url,opts)=>{
+    const json=opts.body && JSON.parse(opts.body);
+    const path=new URL(url);
+    calls.push({path,json,opts});
+    const response=responses.shift();
+    if (response instanceof Error) throw response;
+    if (response instanceof Response) return response;
+    return Response.json(response===identity ? {...identity,customer_name:json.name,unique_id:json.unique_id}:response);
+  };
+  return {calls,http,run:(row=staffJob,allow=async()=>true)=>processInbox(row,"fixture","widget",allow,http)};
+}
+for(const [route,id,source,topic] of [
+  ["jaya",630635,"traveler_emi_enquiry","Travel Now Pay Later"],
+  ["shibani",630640,"agent_quote_review","agent"],
+  ["ayushi",631180,"insurance_query","insurance"],
+  ["shibani",630640,"sandbox_access_request","sandbox"],
+]) test("staff ticket for "+source+" before any WhatsApp activity",async()=>{
+  const fixture=widgetMock(list(),info,identity,submitted,list(chat),list(chat),{success:true},list(assigned(id)));
+  const result=await fixture.run({...staffJob,route,source,message:"private notes",email:"secret@example.com",mobile_number:job.phone});
+  assert.deepEqual(result,{result:"assigned",reason:"owner_verified",agent:id,channel:177});
+  const {calls}=fixture;
+  assert.deepEqual(calls.map(x=>x.opts.method),["GET","GET","POST","POST","GET","GET","PUT","GET"]);
+  assert.equal(calls[0].path.searchParams.get("cc_inboxes"),"65737");
+  assert.equal(calls[0].path.searchParams.get("queue"),"SK17BB3D808618");
+  assert.equal(calls[3].json.type,"widget");
+  assert.ok(calls[3].json.content.text.includes(topic));
+  assert.ok(calls[3].json.content.text.includes(job.reference));
+  assert.match(calls[2].json.unique_id,/^sanweb-/);
+  assert.deepEqual(Object.keys(calls[2].json).sort(),["name","unique_id"]);
+  assert.deepEqual(calls[6].json,{channel:177,type:"chat",assignee_id:id,assignee_type:"agent"});
+  for(const c of calls) {
+    assert.equal(c.opts.redirect,"error");
+    assert.doesNotMatch(JSON.stringify(c.json??""),/private notes|secret@|9000000000|mailto|recipient|^mail$/);
+    assert.ok(!c.path.pathname.includes("whatsapp"));
+    if(c.path.hostname==="api.phone91.com") assert.equal(c.opts.headers.authkey,undefined);
+    else {assert.equal(c.path.hostname,"control.msg91.com"); assert.equal(c.opts.headers.Authorization,undefined);}
+  }
+});
+test("pilot only assigns to Akash with no lead link or contact information",async()=>{
+  const f=widgetMock(list(),info,identity,submitted,list(chat),list(chat),{success:true},list(assigned(628583)));
+  assert.equal((await f.run({...staffJob,mode:"pilot"})).reason,"pilot_admin");
+  assert.equal(f.calls[6].json.assignee_id,628583);
+  assert.match(f.calls[3].json.content.text,/INTERNAL TEST/);
+  assert.doesNotMatch(f.calls[3].json.content.text,/https:|0101|Jaya/);
+});
+test("unknown or conflicting records, bots and permission failures stop writes",async()=>{
+  for(const collection of [[list(chat)],[list(chat,chat)],[list(channel)],[list(),{...info,inbox_id:8102}],
+    [list(),{...info,chatbot_enable:true}],[list(),info,{...identity,channels:[chat]}],
+    [new Response("",{status:403})],[list({...chat,assignee_type:"team",assignee_id:14})]]) {
+    const f=widgetMock(...collection);
+    assert.equal((await f.run()).result,"review");
+    assert.ok(f.calls.every(x=>!x.path.pathname.includes("/send") && x.opts.method!=="PUT"));
+  }
+  assert.throws(()=>brief({...staffJob,source:"__proto__"}));
+  assert.doesNotMatch(brief({...staffJob,tenure:"6 months https://bad.invalid"}),/bad.invalid/);
+});
+test("later verification cannot submit a second form, steal an owner or select another channel",async()=>{
+  for(const [rows,result] of [[list(),"waiting"],[list(assigned(630640)),"existing"],[list({...chat,id:178}),"review"],
+    [list({...chat,inbox_ids:[{origin:"chat",inbox_id:5}]}),"review"],[list({...chat,customer_name:"different"}),"review"]]) {
+    const f=widgetMock(rows);
+    assert.equal((await f.run(verify)).result,result);
+    assert.equal(f.calls.length,1);
+    assert.equal(f.calls[0].opts.method,"GET");
+  }
+  const f=widgetMock(list(chat),list(assigned(630640)));
+  assert.equal((await f.run(verify)).reason,"thread_changed");
+  assert.ok(f.calls.every(x=>x.opts.method==="GET"));
+});
+test("indexing lag schedules only a pinned read. A lost create needs manual review",async()=>{
+  const f=widgetMock(list(),info,identity,submitted,list());
+  assert.deepEqual(await f.run(),{result:"waiting",reason:"await_inbox",channel:177});
+  const g=widgetMock(list(),info,identity,new Error("network"),list());
+  assert.equal((await g.run()).reason,"create_unconfirmed");
+  assert.equal(g.calls.filter(x=>x.path.pathname==="/v2/send/").length,1);
+  assert.equal(g.calls.at(-1).opts.method,"GET");
+});
+test("stop on lost permission before each external write or unverified owner",async()=>{
+  for(const count of [0,1,2]){
+    let left=count;
+    const f=widgetMock(list(),info,identity,submitted,list(chat),list(chat));
+    assert.equal((await f.run(staffJob,async()=>left-->0)).reason,"no_permission");
+    assert.equal(f.calls.filter(x=>x.opts.method!=="GET").length,count);
+  }
+  assert.equal(await confirmedOwner(job,"test",widgetMock(list(assigned())).http),true);
+  assert.equal(await confirmedOwner(job,"test",widgetMock(list(assigned(630640))).http),false);
+  assert.equal(await confirmedOwner(job,"test",widgetMock(list()).http),false);
+});
 let handler;
-const { publicKey, privateKey }=generateKeyPairSync("ed25519");
-const publicPart=Buffer.from(publicKey.export({format:"jwk"}).x,"base64url").toString("base64");
 const env={SUPABASE_SERVICE_ROLE_KEY:"website-only",SUPABASE_URL:"https://local.invalid",
-  WEBSITE_HELLO_WORKER_PUBLIC_KEY:publicPart};
+  MSG91_WEBSITE_HOOK:"q".repeat(48),MSG91_AUTHKEY:"fixture",MSG91_WEBSITE_WIDGET_TOKEN:"widget",WEBSITE_INBOX_MODE:"pilot"};
 const calls=[];
-let claimed=job;
 const seen=new Set();
+let callbackData=null;
+let available=null;
 globalThis.Deno={env:{get:name=>env[name]},serve:fn=>{handler=fn;}};
-globalThis.fixtureClient=()=>({rpc:async (name,args)=>{
+globalThis.fixtureClient=()=>({
+  auth:{getUser:async token=>({data:{user:token==="member"?{id:"staff",is_anonymous:false}:null}})},
+  rpc:async (name,args)=>{
   calls.push({name,args});
-  if (name!=="website_hello_claim_once") return {data:true};
-  if (seen.has(args._nonce)) return {data:null};
-  seen.add(args._nonce);
-  return {data:claimed};
+  if (name==="take_website_hello_wake"){
+    if (seen.has(args._token)) return {data:false};
+    seen.add(args._token);
+    return {data:true};
+  }
+  if(name==="website_hello_callback") return {data:callbackData};
+  if(name==="claim_website_inbox") return {data:available};
+  if(name==="claim_website_hello") return {data:job};
+  return {data:true};
 }});
 const hooks=registerHooks({resolve(spec,ctx,next) {
   if(spec.startsWith("https://esm.sh/@supabase/")) return {shortCircuit:true,url:"data:text/javascript,export const createClient=globalThis.fixtureClient"};
   return next(spec,ctx);
 }});
 await import("../functions/website-hello/index.ts");
+const dispatch=handler;
+await import("../functions/website-hello-callback/index.ts");
+const callback=handler;
+await import("../functions/website-hello-events/index.ts");
 hooks.deregister();
 const url="https://local.invalid/functions/v1/website-hello";
-const record=[];
-const transport=async(endpoint,opts)=>{
-  assert.equal(endpoint,url);
-  assert.equal(opts.redirect,"error");
-  assert.doesNotMatch(JSON.stringify(opts),/provider-key|website-only/);
-  record.push(opts);
-  return handler(new Request(endpoint,opts));
-};
-const relay=makeRelay(url,privateKey,transport);
-const pilotHash=createHash("sha256").update(job.phone).digest("hex");
-const config={auth:"provider-key",approved:template,mode:"pilot",pilotHash};
-
-test("a browser, a different signer, an altered request and a stale signature cannot access the queue",async()=>{
+const signal=(token)=>dispatch(new Request(url,{method:"POST",headers:{"x-website-dispatch":token},body:"{}"}));
+const event=(payload,secret=env.MSG91_WEBSITE_HOOK)=>handler(new Request(url+"-events",{method:"POST",
+  headers:{"x-sk-website-hook":secret,"Content-Type":"application/json"},body:JSON.stringify(payload)}));
+const inboundMsg={kind:"website_whatsapp_inbound_v1",customerNumber:"91"+job.phone,integratedNumber:sender,text:"Hi "+job.reference};
+test("no wake, no key, duplicate wake and pilot mismatch fail closed",async()=>{
   calls.length=0;
-  assert.equal((await handler(new Request(url,{method:"POST",body:"{}"}))).status,403);
-  await assert.rejects(makeRelay(url,generateKeyPairSync("ed25519").privateKey,transport)({op:"claim"}));
+  assert.equal((await signal("")).status,403);
+  const token=crypto.randomUUID();
+  env.WEBSITE_INBOX_MODE="off";
+  assert.equal((await signal(token)).status,503);
   assert.equal(calls.length,0);
-  const old=Date.now;
-  try {
-    Date.now=()=>old()-60_000;
-    await makeRelay(url,privateKey,async(_,opts)=>{record.push(opts);return new Response(null,{status:204})})({op:"claim"});
-  } finally { Date.now=old; }
-  assert.equal((await handler(new Request(url,record.at(-1)))).status,403);
-  assert.equal(calls.length,0);
-  await assert.rejects(relay({op:"claim",phone:"other"}));
-  assert.equal(calls.length,0);
-  await relay({op:"claim"});
-  const saved=record.at(-1);
-  assert.equal((await handler(new Request(url,{...saved,body:saved.body.replace("claim","other")}))).status,403);
-  assert.equal((await handler(new Request(url,saved))).status,204);
-  assert.equal(calls[0].args._nonce,calls[1].args._nonce);
+  env.WEBSITE_INBOX_MODE="pilot";
+  available=staffJob;
+  assert.equal((await signal(token)).status,204);
+  assert.equal((await signal(token)).status,403);
+  assert.equal(calls.filter(x=>x.name==="claim_website_inbox").length,1);
+  assert.equal(calls.find(x=>x.name==="finish_website_inbox").args._reason,"mode_mismatch");
+  assert.equal(calls.some(x=>x.name==="claim_website_hello"),false);
+  available=null;
 });
-test("both switches and a pilot allowlist are required before outbound access",async()=>{
+test("edge runs admin-only ticket end to end without customer or agent communications",async()=>{
+  const before=globalThis.fetch;
+  const f=widgetMock(list(),info,identity,submitted,list(chat),list(chat),{success:true},list(assigned(628583)));
+  globalThis.fetch=f.http;
+  available={...staffJob,mode:"pilot"};
   calls.length=0;
-  const net=mock();
-  for(const setting of [{mode:"off"},{auth:""},{pilotHash:""},{approved:"other"}]) {
-    assert.equal(await runOne({...config,...setting},relay,messageHints(),net.http),"off");
+  try {
+    const result=await signal(crypto.randomUUID());
+    assert.equal(result.status,204);
+    assert.equal(await result.text(),"");
+    assert.equal(calls.at(-1).name,"finish_website_inbox");
+    assert.equal(calls.at(-1).args._agent_id,628583);
+    assert.equal(f.calls.filter(c=>c.path.pathname.includes("whatsapp")).length,0);
+  } finally {globalThis.fetch=before;available=null;}
+});
+test("inbound hook requires an independent secret and ignores unknown senders or unrelated traffic",async()=>{
+  calls.length=0;
+  assert.equal((await event(inboundMsg,"wrong")).status,403);
+  assert.equal((await event({...inboundMsg,text:"x".repeat(20000)})).status,413);
+  for(const payload of [{...inboundMsg,integratedNumber:"other"},{...inboundMsg,text:"hello"},
+    {...inboundMsg,text:job.reference+" SK-000011112222"},{kind:"sent",...inboundMsg,text:"no"}]) {
+    assert.equal((await event(payload)).status,204);
   }
   assert.equal(calls.length,0);
-  assert.equal(await runOne({...config,pilotHash:"a".repeat(64)},relay,messageHints(),net.http),"review");
-  assert.equal(calls.at(-1).args._reason,"pilot_mismatch");
-  assert.equal(net.calls.length,0);
+  await event(inboundMsg);
+  assert.deepEqual(calls[0].args,{_kind:"reply",_phone:job.phone,_provider_id:null,_reference:job.reference});
+  await event({...inboundMsg,text:"STOP"});
+  assert.deepEqual(calls[1],{name:"suppress_website_hello",args:{_phone:job.phone}});
 });
-test("signed handoff contacts only the provider with its key and verifies assignment in a second job",async()=>{
+test("delivery events are limited to the website template and contain no transcripts",async()=>{
   calls.length=0;
-  claimed=job;
-  const net=mock(list(),accepted,list(channel),list(channel),{success:true},list(owned));
-  assert.equal(await runOne(config,relay,messageHints(),net.http),"accepted");
-  assert.deepEqual(calls.map(x=>x.name),["website_hello_claim_once","website_hello_permitted","finish_website_hello"]);
-  assert.equal(calls[2].args._lead_id,job.lead_id);
-  assert.equal(calls[2].args._lease,job.lease);
-  assert.equal(calls[2].args._provider_id,"synthetic123");
-  claimed=lookup;
-  assert.equal(await runOne(config,relay,messageHints(),net.http),"assigned");
-  assert.equal(calls.at(-1).args._agent_id,630635);
-  assert.equal(calls.at(-1).args._channel_id,101);
-  assert.deepEqual(net.calls.map(x=>x.opts.method),["GET","POST","GET","GET","PUT","GET"]);
-  assert.ok(net.calls.every(x=>x.url.host==="control.msg91.com" && x.opts.headers.authkey==="provider-key"));
-  claimed=null;
-  assert.equal(await runOne(config,relay,messageHints(),net.http),"idle");
-  claimed=job;
-});
-test("unauthenticated hooks are refused, STOP is durable, other text stays out of the website",async()=>{
-  const hints=messageHints();
-  const secret="h".repeat(36);
-  const handle=hookHandler(secret,relay,hints);
-  const body={kind:"website_whatsapp_inbound_v1",customerNumber:"91"+job.phone,integratedNumber:sender,text:"STOP"};
-  const deliver=async (key,payload=body)=>{
-    const req=Object.assign([Buffer.from(JSON.stringify(payload))],{method:"POST",url:"/website-hello/inbound",headers:{"x-sk-website-hook":key}});
-    let code;
-    await handle(req,{writeHead:n=>{code=n;},end(){}});
-    return code;
-  };
-  calls.length=0;
-  assert.equal(await deliver(""),403);
-  assert.equal(await deliver(secret,{...body,text:"hello"}),200);
-  assert.equal(await deliver(secret,{...body,text:"Hi "+job.reference}),200);
+  const report={integratedNumber:sender,customerNumber:"91"+job.phone,templateName:template,requestId:"synthetic123",text:"ignored"};
+  await event({...report,kind:"sent",templateName:"otp"});
+  await event({...report,kind:"unsupported"});
   assert.equal(calls.length,0);
-  assert.equal(hints.matches(job.phone,job.reference),true);
-  assert.equal(hints.matches("8000000000",job.reference),false);
-  assert.equal(await deliver(secret),200);
-  assert.deepEqual(calls,[{name:"suppress_website_hello",args:{_phone:job.phone}}]);
+  for (const kind of ["sent","delivered","read","failed"]) {
+    await event({...report,kind});
+    assert.deepEqual(calls.at(-1),{name:"website_hello_event",args:{_kind:kind,_phone:job.phone,_provider_id:"synthetic123",_reference:null}});
+  }
+});
+test("EMI brief includes destination and month only with constrained input",()=>{
+  const text=brief({...staffJob,month:"February",destination:"Maldives"});
+  assert.match(text,/Trip to Maldives\nTravel in February/);
+  assert.doesNotMatch(brief({...staffJob,destination:"https://evil.example",month:"March\nCALL HOST"}),/evil|CALL HOST/);
+  assert.doesNotMatch(brief({...staffJob,mode:"pilot",destination:"Maldives",month:"June"}),/Maldives|June/);
+});
+test("callback requires staff login, scoped binding and revalidation of the same open ticket",async()=>{
+  const prior=globalThis.fetch;
+  const req=(token="member",body={reference:job.reference})=>callback(new Request(url+"-callback",{
+    method:"POST",headers:{origin:"https://www.sankash.in",Authorization:"Bearer "+token},body:JSON.stringify(body)}));
+  calls.length=0;
+  try{
+    const f=widgetMock(list(assigned(630640)),list({...assigned(),id:99}),list(assigned()));
+    globalThis.fetch=f.http;
+    assert.equal((await req()).status,403);
+    env.WEBSITE_INBOX_MODE="live";
+    env.WEBSITE_CALLBACK_MODE="enabled";
+    assert.equal((await req("guest")).status,403);
+    assert.equal((await req("member",{reference:job.reference,_staff:"someone"})).status,403);
+    assert.equal(calls.length,0);
+    assert.equal((await req()).status,403);
+    assert.equal(f.calls.length,0);
+    assert.deepEqual(calls[0].args,{_staff:"staff",_ref:job.reference});
+    callbackData={reference:job.reference,route:"jaya",agent:630635,channel:177,phone:job.phone,can_view:false,
+      lead_id:"should never leak",email:"private@example.com",notes:"private"};
+    assert.equal((await req()).status,403);
+    assert.equal((await req()).status,403);
+    const result=await req();
+    assert.equal(result.status,200);
+    assert.match(result.headers.get("cache-control"),/no-store/);
+    assert.deepEqual(await result.json(),{phone:job.phone,email:null,lead_id:null});
+  }finally{globalThis.fetch=prior;env.WEBSITE_INBOX_MODE="pilot";delete env.WEBSITE_CALLBACK_MODE;callbackData=null;}
 });

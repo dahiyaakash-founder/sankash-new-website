@@ -9,7 +9,7 @@ export const agents = {
 } as const;
 const integration = 8102;
 const contactCenter = 65514;
-const base = "https://control.msg91.com/api/v5/";
+export const base = "https://control.msg91.com/api/v5/";
 
 export type Job = {
   lead_id: string;
@@ -28,12 +28,12 @@ export type Outcome = {
   agent?: number;
 };
 
-function object(input: unknown): input is Record<string, unknown> {
+export function object(input: unknown): input is Record<string, unknown> {
   return typeof input === "object" && input !== null && !Array.isArray(input);
 }
-const positive = (n: unknown): n is number => Number.isSafeInteger(n) && Number(n) > 0;
+export const positive = (n: unknown): n is number => Number.isSafeInteger(n) && Number(n) > 0;
 type Ticket = { id: number; owner: number | null; hasReference: boolean; stop: boolean };
-const isStop = (s: string) => /^(stop|unsubscribe|cancel|opt[\s-]?out|stop all|please stop|do not message me|stop messages)[.! ]*$/i.test(s.trim());
+export const isStop = (s: string) => /^(stop|unsubscribe|cancel|opt[\s-]?out|stop all|please stop|do not message me|stop messages)[.! ]*$/i.test(s.trim());
 
 function inboxMatches(item: Record<string, unknown>) {
   // MSG91 has both a WhatsApp integration id and a distinct CC inbox id.
@@ -41,7 +41,7 @@ function inboxMatches(item: Record<string, unknown>) {
   const origins = ids.filter(x => object(x) && x.origin === "whatsapp");
   if (item.inbox_id == null && !origins.length) return false;
   return (item.inbox_id == null || [integration, contactCenter].includes(Number(item.inbox_id)))
-    && origins.every(x => [integration, contactCenter].includes(Number(x.inbox_id)));
+    && ids.length === origins.length && origins.every(x => [integration, contactCenter].includes(Number(x.inbox_id)));
 }
 
 function selectTicket(list: unknown, job: Job): Ticket | null {
@@ -113,7 +113,7 @@ export async function processJob(job: Job, key: string, permitted: () => Promise
     const query = new URLSearchParams({
       type: "open", cc_inboxes: String(contactCenter), queue: "91"+job.phone, page_size: "5",
     });
-    return selectTicket(await request("hello/tickets/tickets/?" + query, "GET"), job);
+    return selectTicket(await request("hello/tickets/tickets?" + query, "GET"), job);
   }
   let phase = "lookup";
   try {
@@ -153,10 +153,10 @@ export async function processJob(job: Job, key: string, permitted: () => Promise
     }
     if (!await permitted()) return review("no_permission");
     phase = "assign";
-    const saved = await request("hello/ticket-assign/", "PUT", {
+    const saved = await request("hello/ticket-assign", "PUT", {
       channel: ticket.id, type: "chat", assignee_id: rm.id, assignee_type: "agent",
     });
-    if (!object(saved) || saved.success === false || saved.status === "Failure") return review("assignment_rejected");
+    if (!object(saved) || saved.success === false || saved.status === "Failure" || /permission|denied|failed|invalid/i.test(String(saved.message))) return review("assignment_rejected");
     const verified = await lookup();
     return verified?.id === ticket.id && verified.owner === rm.id
       ? { result: "assigned", agent: rm.id, channel: ticket.id,
@@ -169,15 +169,4 @@ export async function processJob(job: Job, key: string, permitted: () => Promise
     if (phase === "lookup" && job.action === "lookup") return { result: "waiting", reason: "retry_lookup" };
     return review(phase + "_unconfirmed");
   }
-}
-
-// Dedicated inbound-only MSG91 custom payload. No transcript or contact data is logged.
-export function inbound(body: unknown) {
-  if (!object(body) || body.kind !== "website_whatsapp_inbound_v1" ||
-      String(body.integratedNumber) !== sender || typeof body.customerNumber !== "string" ||
-      !/^91[6-9]\d{9}$/.test(body.customerNumber) || typeof body.text !== "string") return null;
-  const phone = body.customerNumber.slice(2);
-  if (isStop(body.text)) return { phone, stop: true };
-  const matches = body.text.match(/\bSK-[A-F0-9]{12}\b/g);
-  return matches?.length === 1 ? { phone, reference: matches[0] } : null;
 }

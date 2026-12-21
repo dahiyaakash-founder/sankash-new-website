@@ -1,5 +1,9 @@
 project_id = "getrckogktmhklqtsjmu"
 
-# Authenticated with a pinned Ed25519 worker public key. No browser access.
+# Only one-use, database-issued wake tokens are accepted.
 [functions.website-hello]
+verify_jwt = false
+
+# Dedicated secret header authenticated before processing MSG91 events.
+[functions.website-hello-events]
 verify_jwt = false

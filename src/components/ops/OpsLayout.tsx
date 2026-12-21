@@ -2,7 +2,7 @@ import { type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useAuth } from "@/hooks/use-auth";
 import { Button } from "@/components/ui/button";
-import { LayoutDashboard, Users, LogOut, Shield } from "lucide-react";
+import { LayoutDashboard, Users, LogOut, Shield, Inbox } from "lucide-react";
 
 const OpsLayout = ({ children }: { children: ReactNode }) => {
   const { user, role, signOut } = useAuth();
@@ -14,6 +14,7 @@ const OpsLayout = ({ children }: { children: ReactNode }) => {
   const navItems = [
     { to: "/ops/dashboard", label: "Dashboard", icon: LayoutDashboard, visible: true },
     { to: "/ops/leads", label: "Leads", icon: Users, visible: true },
+    { to: "/ops/hello", label: "MSG91", icon: Inbox, visible: true },
     { to: "/ops/team", label: "Team", icon: Shield, visible: canSeeTeam },
   ].filter((i) => i.visible);
 
@@ -41,7 +42,7 @@ const OpsLayout = ({ children }: { children: ReactNode }) => {
             </nav>
           </div>
           <div className="flex items-center gap-3">
-            <div className="hidden md:flex items-center gap-2">
+            <div className="hidden lg:flex items-center gap-2">
               <span className="text-xs text-muted-foreground">{user?.email}</span>
               {role && (
                 <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-primary/10 text-primary capitalize">
@@ -54,7 +55,7 @@ const OpsLayout = ({ children }: { children: ReactNode }) => {
             </Button>
           </div>
         </div>
-        <nav className="flex md:hidden items-center gap-1 px-4 pb-2">
+        <nav className="grid grid-cols-2 min-[400px]:flex md:hidden gap-1 px-3 pb-2">
           {navItems.map((item) => (
             <Link key={item.to} to={item.to}>
               <Button

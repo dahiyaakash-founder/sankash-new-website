@@ -27,6 +27,8 @@ const LinkRedirect = lazy(() => import("./pages/LinkRedirect"));
 // Ops pages — lazy loaded
 const OpsLogin = lazy(() => import("./pages/ops/OpsLogin"));
 const OpsDashboard = lazy(() => import("./pages/ops/OpsDashboard"));
+const OpsCallback = lazy(() => import("./pages/ops/OpsCallback"));
+const OpsHello = lazy(() => import("./pages/ops/OpsHello"));
 const OpsLeads = lazy(() => import("./pages/ops/OpsLeads"));
 const OpsLeadDetail = lazy(() => import("./pages/ops/OpsLeadDetail"));
 const OpsTeamManagement = lazy(() => import("./pages/ops/OpsTeamManagement"));
@@ -113,6 +115,8 @@ export const routeElements = (
         <Route element={<ProtectedOpsRoute><Outlet /></ProtectedOpsRoute>}>
           <Route path="dashboard" element={<OpsDashboard />} />
           <Route path="leads" element={<OpsLeads />} />
+          <Route path="hello" element={<OpsHello />} />
+          <Route path="hello/:reference" element={<OpsCallback />} />
           <Route path="leads/:id" element={<OpsLeadDetail />} />
           <Route path="team" element={<OpsTeamManagement />} />
         </Route>

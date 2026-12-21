@@ -1,86 +1,76 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.4";
+import { processJob, template, type Job } from "../_shared/website-hello.ts";
+import { confirmedOwner, processInbox, type InboxJob } from "../_shared/website-inbox.ts";
 
-// The MSG91 key and the worker's signing key stay on SanKash infrastructure.
-// This relay can only lease one item, recheck it, close its lease or record STOP.
-const uuid = (x: unknown) => typeof x === "string" &&
-  /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(x);
-const positive = (x: unknown) => Number.isSafeInteger(x) && Number(x) > 0;
-const decode = (s: string) => Uint8Array.from(atob(s), c => c.charCodeAt(0));
-const fail = (status: number) => new Response(null, { status });
-const ok = (value: unknown) => Response.json(value, { headers: { "cache-control": "no-store" } });
+const env = (key: string) => Deno.env.get(key)?.trim() ?? "";
+const empty = (status: number) => new Response(null,{ status,headers:{"Cache-Control":"no-store"} });
+const hash = async (s: string) => Array.from(new Uint8Array(await crypto.subtle.digest(
+  "SHA-256",new TextEncoder().encode(s)))).map(b=>b.toString(16).padStart(2,"0")).join("");
 
-async function readLimited(req: Request) {
-  if (!req.body || Number(req.headers.get("content-length")) > 2048) return null;
-  const reader = req.body.getReader();
-  let raw = "";
-  const decoder = new TextDecoder("utf8", { fatal: true });
-  let size = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) return raw + decoder.decode();
-    if ((size += value.byteLength) > 2048) {
-      await reader.cancel();
-      return null;
-    }
-    raw += decoder.decode(value, { stream: true });
-  }
-}
-
-async function authenticate(req: Request) {
-  const publicKey = Deno.env.get("WEBSITE_HELLO_WORKER_PUBLIC_KEY");
-  const sig = req.headers.get("x-website-signature");
-  if (!publicKey || !sig || sig.length !== 88 || req.method !== "POST" ||
-      req.headers.get("content-type") !== "application/json") return null;
-  const raw = await readLimited(req);
-  if (!raw) return null;
-  const key = await crypto.subtle.importKey("raw", decode(publicKey), "Ed25519", false, ["verify"]);
-  const signed = new TextEncoder().encode("sankash:website-hello:v1\n" + raw);
-  if (!await crypto.subtle.verify("Ed25519", key, decode(sig), signed)) return null;
-  const input = JSON.parse(raw) as Record<string, unknown>;
-  if (!input || !Number.isSafeInteger(input.ts) || Math.abs(Date.now() - Number(input.ts)) > 45000 ||
-      !uuid(input.nonce)) return null;
-  return input;
-}
-
+// No public enqueue, caller-chosen lead, destination, URL, provider request or data return.
+// DB sets a 60s one-use wake token on an after-insert or the scheduled rescue run.
 Deno.serve(async req => {
-  const input = await authenticate(req).catch(() => null);
-  if (!input) return fail(403);
-  const service = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
-  const url = Deno.env.get("SUPABASE_URL");
-  if (!url || !service) return fail(503);
+  if (req.method !== "POST") return empty(405);
+  const token = req.headers.get("x-website-dispatch") ?? "";
+  if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(token)) return empty(403);
+  const key = env("MSG91_AUTHKEY");
+  const widget = env("MSG91_WEBSITE_WIDGET_TOKEN");
+  const mode = env("WEBSITE_INBOX_MODE");
+  const wa = env("WEBSITE_HELLO_MODE");
+  const staffEnabled = widget && ["pilot","live"].includes(mode);
+  const allowChat = mode === "live" && ["pilot","live"].includes(wa) && env("WEBSITE_HELLO_APPROVED_TEMPLATE") === template
+    && env("MSG91_WEBSITE_HOOK").length >= 32 && env("MSG91_WEBSITE_HOOK") !== key &&
+    env("MSG91_WEBSITE_HOOK") !== widget;
+  if (!key || !staffEnabled || key === widget) return empty(503);
   try {
-    const db = createClient(url, service, { auth: { persistSession: false, autoRefreshToken: false } });
-    const call = async (name: string, args: Record<string, unknown>) => {
-      const { data, error } = await db.rpc(name, args);
-      if (error) throw Error("rpc");
+    const db = createClient(env("SUPABASE_URL"),env("SUPABASE_SERVICE_ROLE_KEY"),
+      {auth:{persistSession:false,autoRefreshToken:false}});
+    const rpc = async (name:string, args:Record<string,unknown> = {}) => {
+      const {data,error} = await db.rpc(name,args);
+      if (error) throw Error("database");
       return data;
     };
-    if (input.op === "claim") {
-      if (Object.keys(input).length !== 3) return fail(400);
-      // A unique, time-limited nonce is consumed even if the queue is empty.
-      const job = await call("website_hello_claim_once", { _nonce: input.nonce });
-      return job ? ok(job) : fail(204);
+    if (await rpc("take_website_hello_wake",{_token:token}) !== true) return empty(403);
+    const staff = await rpc("claim_website_inbox") as InboxJob | null;
+    if (staff) {
+      const lease = { _lead_id:staff.lead_id, _lease:staff.lease };
+      if (mode === "live" && staff.mode === mode && staff.source === "traveler_emi_enquiry" &&
+          staff.action === "create" && await rpc("website_inbox_permitted",lease) === true) {
+        // The leased record is selected by the database. Read only these two fields.
+        const {data} = await db.from("leads").select("destination:metadata_json->>enquiry_destination,month:metadata_json->>enquiry_travel_month")
+          .eq("id",staff.lead_id).eq("lead_source_type","traveler_emi_enquiry").maybeSingle();
+        if(data) { staff.month = data.month; staff.destination = data.destination; }
+      }
+      const result = mode === staff.mode
+        ? await processInbox(staff,key,widget,async()=>await rpc("website_inbox_permitted",lease) === true)
+        : {result:"review",reason:"mode_mismatch",channel:null,agent:null};
+      if (await rpc("finish_website_inbox",{...lease,_result:result.result,_reason:result.reason,
+        _agent_id:result.agent ?? null,_channel_id:result.channel ?? null}) !== true) return empty(503);
     }
-    if (input.op === "stop") {
-      if (typeof input.phone !== "string" || !/^[6-9]\d{9}$/.test(input.phone)) return fail(400);
-      return await call("suppress_website_hello", { _phone: input.phone }) === true ? ok(true) : fail(503);
+    if (!allowChat) return empty(204);
+    const job = await rpc("claim_website_hello") as Job | null;
+    if (!job) return empty(204);
+    const lease = {_lead_id:job.lead_id,_lease:job.lease};
+    const pilotOk = wa === "live" || (wa === "pilot" && env("WEBSITE_HELLO_PILOT_HASH") === await hash(job.phone));
+    const permitted = async()=>pilotOk && await rpc("website_hello_permitted",lease) === true;
+    const finish = (result:string, reason:string, provider?:string, channel?:number, agent?:number) =>
+      rpc("finish_website_hello",{...lease,_result:result,_reason:reason,_provider_id:provider ?? null,
+        _channel_id:channel ?? null,_agent_id:agent ?? null});
+    if (!await permitted()) {
+      await finish("review","no_permission");
+      return empty(204);
     }
-    if (!uuid(input.id) || !uuid(input.lease)) return fail(400);
-    const lease = { _lead_id: input.id, _lease: input.lease };
-    if (input.op === "check") return ok(await call("website_hello_permitted", lease) === true);
-    if (input.op !== "finish" || typeof input.result !== "string" ||
-        !["existing","accepted","waiting","review","suppressed","assigned"].includes(input.result) ||
-        typeof input.reason !== "string" || !/^[a-z0-9_]{1,40}$/.test(input.reason) ||
-        (input.provider != null && (typeof input.provider !== "string" || !/^[A-Za-z0-9_.:-]{1,64}$/.test(input.provider))) ||
-        (input.channel != null && !positive(input.channel)) ||
-        (input.agent != null && !positive(input.agent))) return fail(400);
-    const saved = await call("finish_website_hello", {
-      ...lease, _result: input.result, _provider_id: input.provider ?? null,
-      _channel_id: input.channel ?? null, _agent_id: input.agent ?? null, _reason: input.reason,
-    });
-    return saved === true ? ok(true) : fail(409);
+    if (job.action === "send" && !await confirmedOwner(job,key)) {
+      await finish("review","no_confirmed_rm");
+      return empty(204);
+    }
+    const matched = await rpc("website_hello_matched",lease) === true;
+    const result = await processJob(job,key,permitted,fetch,()=>matched);
+    if (result.result === "suppressed") await rpc("suppress_website_hello",{_phone:job.phone});
+    const ok = await finish(result.result,result.reason,result.provider,result.channel,result.agent);
+    return empty(ok === true || result.result === "suppressed" ? 204 : 503);
   } catch {
-    // Never log the signed body, a lead ID, a phone number or a provider response.
-    return fail(503);
+    // The lease is reconciled by the DB. Never log request bodies or retry an uncertain POST.
+    return empty(503);
   }
 });
