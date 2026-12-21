@@ -7,11 +7,6 @@ export type Json =
   | Json[]
 
 export type Database = {
-  // Allows to automatically instantiate createClient with right options
-  // instead of createClient<Database, { PostgrestVersion: 'XX' }>(URL, KEY)
-  __InternalSupabase: {
-    PostgrestVersion: "14.4"
-  }
   public: {
     Tables: {
       import_batches: {
@@ -31,7 +26,6 @@ export type Database = {
           updated_rows: number
           valid_rows: number
         }
-        ComputedFields: never
         Insert: {
           batch_name?: string | null
           duplicate_action?: string
@@ -91,9 +85,9 @@ export type Database = {
           extracted_completeness_score: number | null
           extracted_fields_json: Json | null
           extracted_snippets_json: Json | null
-          extraction_warnings_json: NonNullable<Json>
+          extraction_warnings_json: Json
           file_count: number
-          file_names_json: NonNullable<Json>
+          file_names_json: Json
           flight_arrival_time: string | null
           flight_departure_time: string | null
           hotel_check_in: string | null
@@ -125,7 +119,6 @@ export type Database = {
           uploaded_by_audience: string | null
           visa_mentioned: boolean | null
         }
-        ComputedFields: never
         Insert: {
           additional_destinations_json?: Json | null
           adults_count?: number | null
@@ -150,9 +143,9 @@ export type Database = {
           extracted_completeness_score?: number | null
           extracted_fields_json?: Json | null
           extracted_snippets_json?: Json | null
-          extraction_warnings_json?: NonNullable<Json>
+          extraction_warnings_json?: Json
           file_count?: number
-          file_names_json?: NonNullable<Json>
+          file_names_json?: Json
           flight_arrival_time?: string | null
           flight_departure_time?: string | null
           hotel_check_in?: string | null
@@ -208,9 +201,9 @@ export type Database = {
           extracted_completeness_score?: number | null
           extracted_fields_json?: Json | null
           extracted_snippets_json?: Json | null
-          extraction_warnings_json?: NonNullable<Json>
+          extraction_warnings_json?: Json
           file_count?: number
-          file_names_json?: NonNullable<Json>
+          file_names_json?: Json
           flight_arrival_time?: string | null
           flight_departure_time?: string | null
           hotel_check_in?: string | null
@@ -270,7 +263,6 @@ export type Database = {
           old_value: string | null
           performed_by: string | null
         }
-        ComputedFields: never
         Insert: {
           activity_type: string
           created_at?: string
@@ -314,7 +306,6 @@ export type Database = {
           uploaded_at: string
           uploaded_by: string | null
         }
-        ComputedFields: never
         Insert: {
           category?: string
           file_name: string
@@ -356,17 +347,16 @@ export type Database = {
           deletion_reason: string
           id: string
           lead_id: string
-          lead_snapshot: NonNullable<Json>
+          lead_snapshot: Json
           notes: string | null
         }
-        ComputedFields: never
         Insert: {
           deleted_at?: string
           deleted_by: string
           deletion_reason: string
           id?: string
           lead_id: string
-          lead_snapshot?: NonNullable<Json>
+          lead_snapshot?: Json
           notes?: string | null
         }
         Update: {
@@ -375,7 +365,7 @@ export type Database = {
           deletion_reason?: string
           id?: string
           lead_id?: string
-          lead_snapshot?: NonNullable<Json>
+          lead_snapshot?: Json
           notes?: string | null
         }
         Relationships: []
@@ -388,7 +378,6 @@ export type Database = {
           lead_id: string
           note_text: string
         }
-        ComputedFields: never
         Insert: {
           created_at?: string
           created_by: string
@@ -416,148 +405,147 @@ export type Database = {
       lead_ops_copilot: {
         Row: {
           benchmark_price_position: string
-          benchmark_summary_json: NonNullable<Json>
+          benchmark_summary_json: Json
           best_pitch_angle: string | null
-          blocking_missing_input_json: NonNullable<Json>
-          call_talking_points_json: NonNullable<Json>
+          blocking_missing_input_json: Json
+          call_talking_points_json: Json
           conversion_probability_band: string
           decision_stage: string | null
           first_question_to_ask: string | null
           id: string
-          immediate_next_action_json: NonNullable<Json>
-          important_missing_items_json: NonNullable<Json>
+          immediate_next_action_json: Json
+          important_missing_items_json: Json
           intent_confidence: string | null
           intent_explanation: string | null
           intent_score: number
-          intent_summary_json: NonNullable<Json>
+          intent_summary_json: Json
           lead_classification: string
           lead_id: string
           lead_mode: string | null
           lead_quality_score: number
           likely_customer_motive: string | null
-          multi_itinerary_read_json: NonNullable<Json>
-          next_best_action_json: NonNullable<Json>
+          multi_itinerary_read_json: Json
+          next_best_action_json: Json
           ops_copilot_version: string
           ops_summary: string | null
-          outcome_learning_summary_json: NonNullable<Json>
+          outcome_learning_summary_json: Json
           outcome_learning_version: string | null
-          pitch_sequence_json: NonNullable<Json>
-          product_fit_flags_json: NonNullable<Json>
+          pitch_sequence_json: Json
+          product_fit_flags_json: Json
           recommendation_summary: string | null
           recommended_pitch_angle: string | null
-          recommended_products_json: NonNullable<Json>
+          recommended_products_json: Json
           refreshed_at: string
-          sankash_opportunity_json: NonNullable<Json>
+          sankash_opportunity_json: Json
           sankash_read: string | null
-          similar_trip_summary_json: NonNullable<Json>
-          source_likelihood_json: NonNullable<Json>
-          suggested_alternative_destinations_json: NonNullable<Json>
-          suggested_pitch_sequence_json: NonNullable<Json>
-          top_recommendations_json: NonNullable<Json>
+          similar_trip_summary_json: Json
+          source_likelihood_json: Json
+          suggested_alternative_destinations_json: Json
+          suggested_pitch_sequence_json: Json
+          top_recommendations_json: Json
           travel_read: string | null
           traveler_trust_score: number
           unified_case_id: string
           urgency_score: number
-          what_looks_wrong_json: NonNullable<Json>
+          what_looks_wrong_json: Json
           whatsapp_follow_up: string | null
-          why_the_system_thinks_this_json: NonNullable<Json>
+          why_the_system_thinks_this_json: Json
         }
-        ComputedFields: never
         Insert: {
           benchmark_price_position?: string
-          benchmark_summary_json?: NonNullable<Json>
+          benchmark_summary_json?: Json
           best_pitch_angle?: string | null
-          blocking_missing_input_json?: NonNullable<Json>
-          call_talking_points_json?: NonNullable<Json>
+          blocking_missing_input_json?: Json
+          call_talking_points_json?: Json
           conversion_probability_band?: string
           decision_stage?: string | null
           first_question_to_ask?: string | null
           id?: string
-          immediate_next_action_json?: NonNullable<Json>
-          important_missing_items_json?: NonNullable<Json>
+          immediate_next_action_json?: Json
+          important_missing_items_json?: Json
           intent_confidence?: string | null
           intent_explanation?: string | null
           intent_score?: number
-          intent_summary_json?: NonNullable<Json>
+          intent_summary_json?: Json
           lead_classification?: string
           lead_id: string
           lead_mode?: string | null
           lead_quality_score?: number
           likely_customer_motive?: string | null
-          multi_itinerary_read_json?: NonNullable<Json>
-          next_best_action_json?: NonNullable<Json>
+          multi_itinerary_read_json?: Json
+          next_best_action_json?: Json
           ops_copilot_version?: string
           ops_summary?: string | null
-          outcome_learning_summary_json?: NonNullable<Json>
+          outcome_learning_summary_json?: Json
           outcome_learning_version?: string | null
-          pitch_sequence_json?: NonNullable<Json>
-          product_fit_flags_json?: NonNullable<Json>
+          pitch_sequence_json?: Json
+          product_fit_flags_json?: Json
           recommendation_summary?: string | null
           recommended_pitch_angle?: string | null
-          recommended_products_json?: NonNullable<Json>
+          recommended_products_json?: Json
           refreshed_at?: string
-          sankash_opportunity_json?: NonNullable<Json>
+          sankash_opportunity_json?: Json
           sankash_read?: string | null
-          similar_trip_summary_json?: NonNullable<Json>
-          source_likelihood_json?: NonNullable<Json>
-          suggested_alternative_destinations_json?: NonNullable<Json>
-          suggested_pitch_sequence_json?: NonNullable<Json>
-          top_recommendations_json?: NonNullable<Json>
+          similar_trip_summary_json?: Json
+          source_likelihood_json?: Json
+          suggested_alternative_destinations_json?: Json
+          suggested_pitch_sequence_json?: Json
+          top_recommendations_json?: Json
           travel_read?: string | null
           traveler_trust_score?: number
           unified_case_id: string
           urgency_score?: number
-          what_looks_wrong_json?: NonNullable<Json>
+          what_looks_wrong_json?: Json
           whatsapp_follow_up?: string | null
-          why_the_system_thinks_this_json?: NonNullable<Json>
+          why_the_system_thinks_this_json?: Json
         }
         Update: {
           benchmark_price_position?: string
-          benchmark_summary_json?: NonNullable<Json>
+          benchmark_summary_json?: Json
           best_pitch_angle?: string | null
-          blocking_missing_input_json?: NonNullable<Json>
-          call_talking_points_json?: NonNullable<Json>
+          blocking_missing_input_json?: Json
+          call_talking_points_json?: Json
           conversion_probability_band?: string
           decision_stage?: string | null
           first_question_to_ask?: string | null
           id?: string
-          immediate_next_action_json?: NonNullable<Json>
-          important_missing_items_json?: NonNullable<Json>
+          immediate_next_action_json?: Json
+          important_missing_items_json?: Json
           intent_confidence?: string | null
           intent_explanation?: string | null
           intent_score?: number
-          intent_summary_json?: NonNullable<Json>
+          intent_summary_json?: Json
           lead_classification?: string
           lead_id?: string
           lead_mode?: string | null
           lead_quality_score?: number
           likely_customer_motive?: string | null
-          multi_itinerary_read_json?: NonNullable<Json>
-          next_best_action_json?: NonNullable<Json>
+          multi_itinerary_read_json?: Json
+          next_best_action_json?: Json
           ops_copilot_version?: string
           ops_summary?: string | null
-          outcome_learning_summary_json?: NonNullable<Json>
+          outcome_learning_summary_json?: Json
           outcome_learning_version?: string | null
-          pitch_sequence_json?: NonNullable<Json>
-          product_fit_flags_json?: NonNullable<Json>
+          pitch_sequence_json?: Json
+          product_fit_flags_json?: Json
           recommendation_summary?: string | null
           recommended_pitch_angle?: string | null
-          recommended_products_json?: NonNullable<Json>
+          recommended_products_json?: Json
           refreshed_at?: string
-          sankash_opportunity_json?: NonNullable<Json>
+          sankash_opportunity_json?: Json
           sankash_read?: string | null
-          similar_trip_summary_json?: NonNullable<Json>
-          source_likelihood_json?: NonNullable<Json>
-          suggested_alternative_destinations_json?: NonNullable<Json>
-          suggested_pitch_sequence_json?: NonNullable<Json>
-          top_recommendations_json?: NonNullable<Json>
+          similar_trip_summary_json?: Json
+          source_likelihood_json?: Json
+          suggested_alternative_destinations_json?: Json
+          suggested_pitch_sequence_json?: Json
+          top_recommendations_json?: Json
           travel_read?: string | null
           traveler_trust_score?: number
           unified_case_id?: string
           urgency_score?: number
-          what_looks_wrong_json?: NonNullable<Json>
+          what_looks_wrong_json?: Json
           whatsapp_follow_up?: string | null
-          why_the_system_thinks_this_json?: NonNullable<Json>
+          why_the_system_thinks_this_json?: Json
         }
         Relationships: []
       }
@@ -570,7 +558,6 @@ export type Database = {
           new_status: string
           old_status: string | null
         }
-        ComputedFields: never
         Insert: {
           changed_at?: string
           changed_by: string
@@ -599,24 +586,24 @@ export type Database = {
       }
       lead_trip_brains: {
         Row: {
-          additional_destinations_json: NonNullable<Json>
+          additional_destinations_json: Json
           adults_count: number | null
-          airline_names_json: NonNullable<Json>
+          airline_names_json: Json
           analysis_count: number
           attachment_count: number
           audience_type: string | null
           benchmark_engine_version: string
           benchmark_key: string | null
           benchmark_price_position: string
-          benchmark_summary_json: NonNullable<Json>
+          benchmark_summary_json: Json
           children_count: number | null
-          conflicting_fields_json: NonNullable<Json>
+          conflicting_fields_json: Json
           contact_present: boolean
           conversion_probability_band: string
           currency: string | null
-          customer_conversion_json: NonNullable<Json>
+          customer_conversion_json: Json
           customer_name: string | null
-          decision_flags_json: NonNullable<Json>
+          decision_flags_json: Json
           decision_stage: string | null
           destination_city: string | null
           destination_country: string | null
@@ -625,79 +612,78 @@ export type Database = {
           duration_nights: number | null
           exclusions_text: string | null
           extracted_completeness_score: number | null
-          extraction_warnings_json: NonNullable<Json>
-          hotel_names_json: NonNullable<Json>
+          extraction_warnings_json: Json
+          hotel_names_json: Json
           id: string
           inclusions_text: string | null
           infants_count: number | null
-          inspiration_capture_json: NonNullable<Json>
+          inspiration_capture_json: Json
           intelligence_refreshed_at: string
           intent_confidence: string | null
           intent_explanation: string | null
           intent_score: number
-          intent_signals_json: NonNullable<Json>
+          intent_signals_json: Json
           latest_analysis_id: string | null
           latest_conversion_status: string | null
           lead_classification: string
           lead_id: string
           likely_customer_motive: string | null
-          missing_fields_json: NonNullable<Json>
-          multi_itinerary_summary_json: NonNullable<Json>
+          missing_fields_json: Json
+          multi_itinerary_summary_json: Json
           multi_itinerary_type: string
           ops_copilot_version: string
-          optional_missing_prompts_json: NonNullable<Json>
-          outcome_learning_summary_json: NonNullable<Json>
+          optional_missing_prompts_json: Json
+          outcome_learning_summary_json: Json
           outcome_learning_version: string | null
           package_mode: string
-          pain_signals_json: NonNullable<Json>
+          pain_signals_json: Json
           parsing_confidence: string | null
-          pleasure_signals_json: NonNullable<Json>
+          pleasure_signals_json: Json
           price_per_person: number | null
-          product_fit_flags_json: NonNullable<Json>
-          recommendation_engine_json: NonNullable<Json>
+          product_fit_flags_json: Json
+          recommendation_engine_json: Json
           recommended_pitch_angle: string | null
-          recommended_products_json: NonNullable<Json>
-          sectors_json: NonNullable<Json>
-          seller_questions_json: NonNullable<Json>
-          similar_case_summary_json: NonNullable<Json>
-          source_likelihood_json: NonNullable<Json>
+          recommended_products_json: Json
+          sectors_json: Json
+          seller_questions_json: Json
+          similar_case_summary_json: Json
+          source_likelihood_json: Json
           source_page: string | null
           source_profile_confidence: string | null
           source_profile_label: string | null
-          suggested_alternative_destinations_json: NonNullable<Json>
-          suggested_pitch_sequence_json: NonNullable<Json>
-          top_recommendations_json: NonNullable<Json>
+          suggested_alternative_destinations_json: Json
+          suggested_pitch_sequence_json: Json
+          top_recommendations_json: Json
           total_price: number | null
           travel_agent_name: string | null
           travel_end_date: string | null
           travel_start_date: string | null
           traveler_intelligence_version: string
-          traveler_output_json: NonNullable<Json>
-          traveler_questions_json: NonNullable<Json>
+          traveler_output_json: Json
+          traveler_questions_json: Json
           traveller_count_total: number | null
           unified_summary: string | null
-          unlockable_modules_json: NonNullable<Json>
+          unlockable_modules_json: Json
         }
-        ComputedFields: never
         Insert: {
-          additional_destinations_json?: NonNullable<Json>
+          additional_destinations_json?: Json
           adults_count?: number | null
-          airline_names_json?: NonNullable<Json>
+          airline_names_json?: Json
           analysis_count?: number
           attachment_count?: number
           audience_type?: string | null
           benchmark_engine_version?: string
           benchmark_key?: string | null
           benchmark_price_position?: string
-          benchmark_summary_json?: NonNullable<Json>
+          benchmark_summary_json?: Json
           children_count?: number | null
-          conflicting_fields_json?: NonNullable<Json>
+          conflicting_fields_json?: Json
           contact_present?: boolean
           conversion_probability_band?: string
           currency?: string | null
-          customer_conversion_json?: NonNullable<Json>
+          customer_conversion_json?: Json
           customer_name?: string | null
-          decision_flags_json?: NonNullable<Json>
+          decision_flags_json?: Json
           decision_stage?: string | null
           destination_city?: string | null
           destination_country?: string | null
@@ -706,78 +692,78 @@ export type Database = {
           duration_nights?: number | null
           exclusions_text?: string | null
           extracted_completeness_score?: number | null
-          extraction_warnings_json?: NonNullable<Json>
-          hotel_names_json?: NonNullable<Json>
+          extraction_warnings_json?: Json
+          hotel_names_json?: Json
           id?: string
           inclusions_text?: string | null
           infants_count?: number | null
-          inspiration_capture_json?: NonNullable<Json>
+          inspiration_capture_json?: Json
           intelligence_refreshed_at?: string
           intent_confidence?: string | null
           intent_explanation?: string | null
           intent_score?: number
-          intent_signals_json?: NonNullable<Json>
+          intent_signals_json?: Json
           latest_analysis_id?: string | null
           latest_conversion_status?: string | null
           lead_classification?: string
           lead_id: string
           likely_customer_motive?: string | null
-          missing_fields_json?: NonNullable<Json>
-          multi_itinerary_summary_json?: NonNullable<Json>
+          missing_fields_json?: Json
+          multi_itinerary_summary_json?: Json
           multi_itinerary_type?: string
           ops_copilot_version?: string
-          optional_missing_prompts_json?: NonNullable<Json>
-          outcome_learning_summary_json?: NonNullable<Json>
+          optional_missing_prompts_json?: Json
+          outcome_learning_summary_json?: Json
           outcome_learning_version?: string | null
           package_mode?: string
-          pain_signals_json?: NonNullable<Json>
+          pain_signals_json?: Json
           parsing_confidence?: string | null
-          pleasure_signals_json?: NonNullable<Json>
+          pleasure_signals_json?: Json
           price_per_person?: number | null
-          product_fit_flags_json?: NonNullable<Json>
-          recommendation_engine_json?: NonNullable<Json>
+          product_fit_flags_json?: Json
+          recommendation_engine_json?: Json
           recommended_pitch_angle?: string | null
-          recommended_products_json?: NonNullable<Json>
-          sectors_json?: NonNullable<Json>
-          seller_questions_json?: NonNullable<Json>
-          similar_case_summary_json?: NonNullable<Json>
-          source_likelihood_json?: NonNullable<Json>
+          recommended_products_json?: Json
+          sectors_json?: Json
+          seller_questions_json?: Json
+          similar_case_summary_json?: Json
+          source_likelihood_json?: Json
           source_page?: string | null
           source_profile_confidence?: string | null
           source_profile_label?: string | null
-          suggested_alternative_destinations_json?: NonNullable<Json>
-          suggested_pitch_sequence_json?: NonNullable<Json>
-          top_recommendations_json?: NonNullable<Json>
+          suggested_alternative_destinations_json?: Json
+          suggested_pitch_sequence_json?: Json
+          top_recommendations_json?: Json
           total_price?: number | null
           travel_agent_name?: string | null
           travel_end_date?: string | null
           travel_start_date?: string | null
           traveler_intelligence_version?: string
-          traveler_output_json?: NonNullable<Json>
-          traveler_questions_json?: NonNullable<Json>
+          traveler_output_json?: Json
+          traveler_questions_json?: Json
           traveller_count_total?: number | null
           unified_summary?: string | null
-          unlockable_modules_json?: NonNullable<Json>
+          unlockable_modules_json?: Json
         }
         Update: {
-          additional_destinations_json?: NonNullable<Json>
+          additional_destinations_json?: Json
           adults_count?: number | null
-          airline_names_json?: NonNullable<Json>
+          airline_names_json?: Json
           analysis_count?: number
           attachment_count?: number
           audience_type?: string | null
           benchmark_engine_version?: string
           benchmark_key?: string | null
           benchmark_price_position?: string
-          benchmark_summary_json?: NonNullable<Json>
+          benchmark_summary_json?: Json
           children_count?: number | null
-          conflicting_fields_json?: NonNullable<Json>
+          conflicting_fields_json?: Json
           contact_present?: boolean
           conversion_probability_band?: string
           currency?: string | null
-          customer_conversion_json?: NonNullable<Json>
+          customer_conversion_json?: Json
           customer_name?: string | null
-          decision_flags_json?: NonNullable<Json>
+          decision_flags_json?: Json
           decision_stage?: string | null
           destination_city?: string | null
           destination_country?: string | null
@@ -786,58 +772,58 @@ export type Database = {
           duration_nights?: number | null
           exclusions_text?: string | null
           extracted_completeness_score?: number | null
-          extraction_warnings_json?: NonNullable<Json>
-          hotel_names_json?: NonNullable<Json>
+          extraction_warnings_json?: Json
+          hotel_names_json?: Json
           id?: string
           inclusions_text?: string | null
           infants_count?: number | null
-          inspiration_capture_json?: NonNullable<Json>
+          inspiration_capture_json?: Json
           intelligence_refreshed_at?: string
           intent_confidence?: string | null
           intent_explanation?: string | null
           intent_score?: number
-          intent_signals_json?: NonNullable<Json>
+          intent_signals_json?: Json
           latest_analysis_id?: string | null
           latest_conversion_status?: string | null
           lead_classification?: string
           lead_id?: string
           likely_customer_motive?: string | null
-          missing_fields_json?: NonNullable<Json>
-          multi_itinerary_summary_json?: NonNullable<Json>
+          missing_fields_json?: Json
+          multi_itinerary_summary_json?: Json
           multi_itinerary_type?: string
           ops_copilot_version?: string
-          optional_missing_prompts_json?: NonNullable<Json>
-          outcome_learning_summary_json?: NonNullable<Json>
+          optional_missing_prompts_json?: Json
+          outcome_learning_summary_json?: Json
           outcome_learning_version?: string | null
           package_mode?: string
-          pain_signals_json?: NonNullable<Json>
+          pain_signals_json?: Json
           parsing_confidence?: string | null
-          pleasure_signals_json?: NonNullable<Json>
+          pleasure_signals_json?: Json
           price_per_person?: number | null
-          product_fit_flags_json?: NonNullable<Json>
-          recommendation_engine_json?: NonNullable<Json>
+          product_fit_flags_json?: Json
+          recommendation_engine_json?: Json
           recommended_pitch_angle?: string | null
-          recommended_products_json?: NonNullable<Json>
-          sectors_json?: NonNullable<Json>
-          seller_questions_json?: NonNullable<Json>
-          similar_case_summary_json?: NonNullable<Json>
-          source_likelihood_json?: NonNullable<Json>
+          recommended_products_json?: Json
+          sectors_json?: Json
+          seller_questions_json?: Json
+          similar_case_summary_json?: Json
+          source_likelihood_json?: Json
           source_page?: string | null
           source_profile_confidence?: string | null
           source_profile_label?: string | null
-          suggested_alternative_destinations_json?: NonNullable<Json>
-          suggested_pitch_sequence_json?: NonNullable<Json>
-          top_recommendations_json?: NonNullable<Json>
+          suggested_alternative_destinations_json?: Json
+          suggested_pitch_sequence_json?: Json
+          top_recommendations_json?: Json
           total_price?: number | null
           travel_agent_name?: string | null
           travel_end_date?: string | null
           travel_start_date?: string | null
           traveler_intelligence_version?: string
-          traveler_output_json?: NonNullable<Json>
-          traveler_questions_json?: NonNullable<Json>
+          traveler_output_json?: Json
+          traveler_questions_json?: Json
           traveller_count_total?: number | null
           unified_summary?: string | null
-          unlockable_modules_json?: NonNullable<Json>
+          unlockable_modules_json?: Json
         }
         Relationships: []
       }
@@ -861,10 +847,10 @@ export type Database = {
           lead_id: string
           likely_customer_motive: string | null
           os_name: string | null
-          page_types_json: NonNullable<Json>
-          pages_visited_json: NonNullable<Json>
+          page_types_json: Json
+          pages_visited_json: Json
           quote_size_band: string
-          raw_signal_snapshot_json: NonNullable<Json>
+          raw_signal_snapshot_json: Json
           recommended_pitch_angle: string | null
           referrer: string | null
           refreshed_at: string
@@ -884,7 +870,6 @@ export type Database = {
           viewed_emi_section: boolean
           viewed_traveler_page: boolean
         }
-        ComputedFields: never
         Insert: {
           audience_type?: string | null
           browser_name?: string | null
@@ -904,10 +889,10 @@ export type Database = {
           lead_id: string
           likely_customer_motive?: string | null
           os_name?: string | null
-          page_types_json?: NonNullable<Json>
-          pages_visited_json?: NonNullable<Json>
+          page_types_json?: Json
+          pages_visited_json?: Json
           quote_size_band?: string
-          raw_signal_snapshot_json?: NonNullable<Json>
+          raw_signal_snapshot_json?: Json
           recommended_pitch_angle?: string | null
           referrer?: string | null
           refreshed_at?: string
@@ -946,10 +931,10 @@ export type Database = {
           lead_id?: string
           likely_customer_motive?: string | null
           os_name?: string | null
-          page_types_json?: NonNullable<Json>
-          pages_visited_json?: NonNullable<Json>
+          page_types_json?: Json
+          pages_visited_json?: Json
           quote_size_band?: string
-          raw_signal_snapshot_json?: NonNullable<Json>
+          raw_signal_snapshot_json?: Json
           recommended_pitch_angle?: string | null
           referrer?: string | null
           refreshed_at?: string
@@ -998,20 +983,19 @@ export type Database = {
           outcome_learning_version: string | null
           owner_user_id: string | null
           pitch_angle_that_worked: string | null
-          product_converted_json: NonNullable<Json>
-          product_fit_snapshot_json: NonNullable<Json>
+          product_converted_json: Json
+          product_fit_snapshot_json: Json
           quote_amount_at_outcome: number | null
-          recommendation_outputs_json: NonNullable<Json>
+          recommendation_outputs_json: Json
           source_page: string | null
           source_profile_label: string | null
           source_type: string | null
           time_from_contact_capture_to_conversion_hours: number | null
           time_from_first_upload_to_conversion_hours: number | null
-          traveler_profile_json: NonNullable<Json>
+          traveler_profile_json: Json
           unified_case_id: string | null
           upload_count: number
         }
-        ComputedFields: never
         Insert: {
           active_for_learning?: boolean
           benchmark_confidence_weight?: number
@@ -1038,16 +1022,16 @@ export type Database = {
           outcome_learning_version?: string | null
           owner_user_id?: string | null
           pitch_angle_that_worked?: string | null
-          product_converted_json?: NonNullable<Json>
-          product_fit_snapshot_json?: NonNullable<Json>
+          product_converted_json?: Json
+          product_fit_snapshot_json?: Json
           quote_amount_at_outcome?: number | null
-          recommendation_outputs_json?: NonNullable<Json>
+          recommendation_outputs_json?: Json
           source_page?: string | null
           source_profile_label?: string | null
           source_type?: string | null
           time_from_contact_capture_to_conversion_hours?: number | null
           time_from_first_upload_to_conversion_hours?: number | null
-          traveler_profile_json?: NonNullable<Json>
+          traveler_profile_json?: Json
           unified_case_id?: string | null
           upload_count?: number
         }
@@ -1077,16 +1061,16 @@ export type Database = {
           outcome_learning_version?: string | null
           owner_user_id?: string | null
           pitch_angle_that_worked?: string | null
-          product_converted_json?: NonNullable<Json>
-          product_fit_snapshot_json?: NonNullable<Json>
+          product_converted_json?: Json
+          product_fit_snapshot_json?: Json
           quote_amount_at_outcome?: number | null
-          recommendation_outputs_json?: NonNullable<Json>
+          recommendation_outputs_json?: Json
           source_page?: string | null
           source_profile_label?: string | null
           source_type?: string | null
           time_from_contact_capture_to_conversion_hours?: number | null
           time_from_first_upload_to_conversion_hours?: number | null
-          traveler_profile_json?: NonNullable<Json>
+          traveler_profile_json?: Json
           unified_case_id?: string | null
           upload_count?: number
         }
@@ -1133,7 +1117,6 @@ export type Database = {
           updated_at: string
           website_url: string | null
         }
-        ComputedFields: never
         Insert: {
           assigned_to?: string | null
           audience_type?: Database["public"]["Enums"]["audience_type"] | null
@@ -1225,7 +1208,6 @@ export type Database = {
           supervisor_id: string | null
           user_id: string
         }
-        ComputedFields: never
         Insert: {
           created_at?: string
           full_name: string
@@ -1248,9 +1230,9 @@ export type Database = {
         Row: {
           avg_total_price: number | null
           benchmark_key: string
-          common_exclusions_json: NonNullable<Json>
-          common_hotels_json: NonNullable<Json>
-          common_inclusions_json: NonNullable<Json>
+          common_exclusions_json: Json
+          common_hotels_json: Json
+          common_inclusions_json: Json
           destination_city: string | null
           destination_country: string | null
           domestic_or_international: string | null
@@ -1260,19 +1242,18 @@ export type Database = {
           median_total_price: number | null
           min_total_price: number | null
           package_mode: string | null
-          product_fit_summary_json: NonNullable<Json>
+          product_fit_summary_json: Json
           rebuilt_at: string
           sample_count: number
           traveler_bucket: string | null
           weighted_sample_score: number | null
         }
-        ComputedFields: never
         Insert: {
           avg_total_price?: number | null
           benchmark_key: string
-          common_exclusions_json?: NonNullable<Json>
-          common_hotels_json?: NonNullable<Json>
-          common_inclusions_json?: NonNullable<Json>
+          common_exclusions_json?: Json
+          common_hotels_json?: Json
+          common_inclusions_json?: Json
           destination_city?: string | null
           destination_country?: string | null
           domestic_or_international?: string | null
@@ -1282,7 +1263,7 @@ export type Database = {
           median_total_price?: number | null
           min_total_price?: number | null
           package_mode?: string | null
-          product_fit_summary_json?: NonNullable<Json>
+          product_fit_summary_json?: Json
           rebuilt_at?: string
           sample_count?: number
           traveler_bucket?: string | null
@@ -1291,9 +1272,9 @@ export type Database = {
         Update: {
           avg_total_price?: number | null
           benchmark_key?: string
-          common_exclusions_json?: NonNullable<Json>
-          common_hotels_json?: NonNullable<Json>
-          common_inclusions_json?: NonNullable<Json>
+          common_exclusions_json?: Json
+          common_hotels_json?: Json
+          common_inclusions_json?: Json
           destination_city?: string | null
           destination_country?: string | null
           domestic_or_international?: string | null
@@ -1303,7 +1284,7 @@ export type Database = {
           median_total_price?: number | null
           min_total_price?: number | null
           package_mode?: string | null
-          product_fit_summary_json?: NonNullable<Json>
+          product_fit_summary_json?: Json
           rebuilt_at?: string
           sample_count?: number
           traveler_bucket?: string | null
@@ -1316,8 +1297,8 @@ export type Database = {
           anonymous_origin_win_rate: number | null
           benchmark_confidence_score: number | null
           benchmark_key: string
-          common_converted_products_json: NonNullable<Json>
-          common_winning_pitch_angles_json: NonNullable<Json>
+          common_converted_products_json: Json
+          common_winning_pitch_angles_json: Json
           conversion_rate_weighted: number | null
           guidance_summary: string | null
           id: string
@@ -1328,13 +1309,12 @@ export type Database = {
           sample_count: number
           won_case_count: number
         }
-        ComputedFields: never
         Insert: {
           anonymous_origin_win_rate?: number | null
           benchmark_confidence_score?: number | null
           benchmark_key: string
-          common_converted_products_json?: NonNullable<Json>
-          common_winning_pitch_angles_json?: NonNullable<Json>
+          common_converted_products_json?: Json
+          common_winning_pitch_angles_json?: Json
           conversion_rate_weighted?: number | null
           guidance_summary?: string | null
           id?: string
@@ -1349,8 +1329,8 @@ export type Database = {
           anonymous_origin_win_rate?: number | null
           benchmark_confidence_score?: number | null
           benchmark_key?: string
-          common_converted_products_json?: NonNullable<Json>
-          common_winning_pitch_angles_json?: NonNullable<Json>
+          common_converted_products_json?: Json
+          common_winning_pitch_angles_json?: Json
           conversion_rate_weighted?: number | null
           guidance_summary?: string | null
           id?: string
@@ -1374,7 +1354,6 @@ export type Database = {
           id: string
           rebuilt_at: string
         }
-        ComputedFields: never
         Insert: {
           avg_total_price?: number | null
           destination_city?: string | null
@@ -1409,7 +1388,6 @@ export type Database = {
           requested_at: string
           status: string
         }
-        ComputedFields: never
         Insert: {
           attempts?: number
           due_at?: string
@@ -1438,7 +1416,7 @@ export type Database = {
         Row: {
           active_for_benchmark: boolean
           adults_count: number | null
-          airline_names_json: NonNullable<Json>
+          airline_names_json: Json
           audience_type: string | null
           benchmark_engine_version: string | null
           benchmark_key: string | null
@@ -1448,20 +1426,20 @@ export type Database = {
           contact_present: boolean
           conversion_probability_band: string
           currency: string | null
-          customer_conversion_json: NonNullable<Json>
+          customer_conversion_json: Json
           decision_stage: string | null
           destination_city: string | null
           destination_country: string | null
           domestic_or_international: string | null
           duration_days: number | null
           duration_nights: number | null
-          exclusions_tags_json: NonNullable<Json>
+          exclusions_tags_json: Json
           extracted_completeness_score: number | null
-          hotel_names_json: NonNullable<Json>
+          hotel_names_json: Json
           id: string
-          inclusions_tags_json: NonNullable<Json>
+          inclusions_tags_json: Json
           infants_count: number | null
-          inspiration_capture_json: NonNullable<Json>
+          inspiration_capture_json: Json
           itinerary_archetype: string | null
           last_seen_at: string
           latest_conversion_status: string | null
@@ -1470,23 +1448,23 @@ export type Database = {
           learning_signal_class: string | null
           learning_weight: number
           likely_customer_motive: string | null
-          missing_fields_json: NonNullable<Json>
+          missing_fields_json: Json
           multi_itinerary_type: string
-          optional_missing_prompts_json: NonNullable<Json>
+          optional_missing_prompts_json: Json
           outcome: string
-          outcome_feedback_json: NonNullable<Json>
+          outcome_feedback_json: Json
           outcome_learning_version: string | null
           package_mode: string
-          pain_signals_json: NonNullable<Json>
+          pain_signals_json: Json
           parsing_confidence: string | null
-          pleasure_signals_json: NonNullable<Json>
+          pleasure_signals_json: Json
           price_per_person: number | null
-          product_fit_flags_json: NonNullable<Json>
-          recommendation_engine_json: NonNullable<Json>
+          product_fit_flags_json: Json
+          recommendation_engine_json: Json
           recommendation_summary: string | null
           recommended_pitch_angle: string | null
-          sectors_json: NonNullable<Json>
-          source_likelihood_json: NonNullable<Json>
+          sectors_json: Json
+          source_likelihood_json: Json
           source_page: string | null
           source_profile_confidence: string | null
           source_profile_label: string | null
@@ -1497,11 +1475,10 @@ export type Database = {
           traveller_count_total: number | null
           unified_case_id: string
         }
-        ComputedFields: never
         Insert: {
           active_for_benchmark?: boolean
           adults_count?: number | null
-          airline_names_json?: NonNullable<Json>
+          airline_names_json?: Json
           audience_type?: string | null
           benchmark_engine_version?: string | null
           benchmark_key?: string | null
@@ -1511,20 +1488,20 @@ export type Database = {
           contact_present?: boolean
           conversion_probability_band?: string
           currency?: string | null
-          customer_conversion_json?: NonNullable<Json>
+          customer_conversion_json?: Json
           decision_stage?: string | null
           destination_city?: string | null
           destination_country?: string | null
           domestic_or_international?: string | null
           duration_days?: number | null
           duration_nights?: number | null
-          exclusions_tags_json?: NonNullable<Json>
+          exclusions_tags_json?: Json
           extracted_completeness_score?: number | null
-          hotel_names_json?: NonNullable<Json>
+          hotel_names_json?: Json
           id?: string
-          inclusions_tags_json?: NonNullable<Json>
+          inclusions_tags_json?: Json
           infants_count?: number | null
-          inspiration_capture_json?: NonNullable<Json>
+          inspiration_capture_json?: Json
           itinerary_archetype?: string | null
           last_seen_at?: string
           latest_conversion_status?: string | null
@@ -1533,23 +1510,23 @@ export type Database = {
           learning_signal_class?: string | null
           learning_weight?: number
           likely_customer_motive?: string | null
-          missing_fields_json?: NonNullable<Json>
+          missing_fields_json?: Json
           multi_itinerary_type?: string
-          optional_missing_prompts_json?: NonNullable<Json>
+          optional_missing_prompts_json?: Json
           outcome?: string
-          outcome_feedback_json?: NonNullable<Json>
+          outcome_feedback_json?: Json
           outcome_learning_version?: string | null
           package_mode?: string
-          pain_signals_json?: NonNullable<Json>
+          pain_signals_json?: Json
           parsing_confidence?: string | null
-          pleasure_signals_json?: NonNullable<Json>
+          pleasure_signals_json?: Json
           price_per_person?: number | null
-          product_fit_flags_json?: NonNullable<Json>
-          recommendation_engine_json?: NonNullable<Json>
+          product_fit_flags_json?: Json
+          recommendation_engine_json?: Json
           recommendation_summary?: string | null
           recommended_pitch_angle?: string | null
-          sectors_json?: NonNullable<Json>
-          source_likelihood_json?: NonNullable<Json>
+          sectors_json?: Json
+          source_likelihood_json?: Json
           source_page?: string | null
           source_profile_confidence?: string | null
           source_profile_label?: string | null
@@ -1563,7 +1540,7 @@ export type Database = {
         Update: {
           active_for_benchmark?: boolean
           adults_count?: number | null
-          airline_names_json?: NonNullable<Json>
+          airline_names_json?: Json
           audience_type?: string | null
           benchmark_engine_version?: string | null
           benchmark_key?: string | null
@@ -1573,20 +1550,20 @@ export type Database = {
           contact_present?: boolean
           conversion_probability_band?: string
           currency?: string | null
-          customer_conversion_json?: NonNullable<Json>
+          customer_conversion_json?: Json
           decision_stage?: string | null
           destination_city?: string | null
           destination_country?: string | null
           domestic_or_international?: string | null
           duration_days?: number | null
           duration_nights?: number | null
-          exclusions_tags_json?: NonNullable<Json>
+          exclusions_tags_json?: Json
           extracted_completeness_score?: number | null
-          hotel_names_json?: NonNullable<Json>
+          hotel_names_json?: Json
           id?: string
-          inclusions_tags_json?: NonNullable<Json>
+          inclusions_tags_json?: Json
           infants_count?: number | null
-          inspiration_capture_json?: NonNullable<Json>
+          inspiration_capture_json?: Json
           itinerary_archetype?: string | null
           last_seen_at?: string
           latest_conversion_status?: string | null
@@ -1595,23 +1572,23 @@ export type Database = {
           learning_signal_class?: string | null
           learning_weight?: number
           likely_customer_motive?: string | null
-          missing_fields_json?: NonNullable<Json>
+          missing_fields_json?: Json
           multi_itinerary_type?: string
-          optional_missing_prompts_json?: NonNullable<Json>
+          optional_missing_prompts_json?: Json
           outcome?: string
-          outcome_feedback_json?: NonNullable<Json>
+          outcome_feedback_json?: Json
           outcome_learning_version?: string | null
           package_mode?: string
-          pain_signals_json?: NonNullable<Json>
+          pain_signals_json?: Json
           parsing_confidence?: string | null
-          pleasure_signals_json?: NonNullable<Json>
+          pleasure_signals_json?: Json
           price_per_person?: number | null
-          product_fit_flags_json?: NonNullable<Json>
-          recommendation_engine_json?: NonNullable<Json>
+          product_fit_flags_json?: Json
+          recommendation_engine_json?: Json
           recommendation_summary?: string | null
           recommended_pitch_angle?: string | null
-          sectors_json?: NonNullable<Json>
-          source_likelihood_json?: NonNullable<Json>
+          sectors_json?: Json
+          source_likelihood_json?: Json
           source_page?: string | null
           source_profile_confidence?: string | null
           source_profile_label?: string | null
@@ -1631,21 +1608,20 @@ export type Database = {
           id: string
           last_error: string | null
           lead_id: string
-          payload_json: NonNullable<Json>
+          payload_json: Json
           processed_at: string | null
           reason: string | null
           requested_at: string
           status: string
           unified_case_id: string | null
         }
-        ComputedFields: never
         Insert: {
           attempts?: number
           due_at?: string
           id?: string
           last_error?: string | null
           lead_id: string
-          payload_json?: NonNullable<Json>
+          payload_json?: Json
           processed_at?: string | null
           reason?: string | null
           requested_at?: string
@@ -1658,7 +1634,7 @@ export type Database = {
           id?: string
           last_error?: string | null
           lead_id?: string
-          payload_json?: NonNullable<Json>
+          payload_json?: Json
           processed_at?: string | null
           reason?: string | null
           requested_at?: string
@@ -1670,7 +1646,7 @@ export type Database = {
       trip_pitch_outcome_memory: {
         Row: {
           anonymous_origin_win_rate: number | null
-          common_products_json: NonNullable<Json>
+          common_products_json: Json
           domestic_or_international: string
           id: string
           lost_count: number
@@ -1682,10 +1658,9 @@ export type Database = {
           win_rate: number | null
           won_count: number
         }
-        ComputedFields: never
         Insert: {
           anonymous_origin_win_rate?: number | null
-          common_products_json?: NonNullable<Json>
+          common_products_json?: Json
           domestic_or_international?: string
           id?: string
           lost_count?: number
@@ -1699,7 +1674,7 @@ export type Database = {
         }
         Update: {
           anonymous_origin_win_rate?: number | null
-          common_products_json?: NonNullable<Json>
+          common_products_json?: Json
           domestic_or_international?: string
           id?: string
           lost_count?: number
@@ -1721,14 +1696,13 @@ export type Database = {
           id: string
           last_error: string | null
           lead_id: string
-          payload_json: NonNullable<Json>
+          payload_json: Json
           processed_at: string | null
           reason: string | null
           requested_at: string
           status: string
           unified_case_id: string | null
         }
-        ComputedFields: never
         Insert: {
           attempts?: number
           due_at?: string
@@ -1736,7 +1710,7 @@ export type Database = {
           id?: string
           last_error?: string | null
           lead_id: string
-          payload_json?: NonNullable<Json>
+          payload_json?: Json
           processed_at?: string | null
           reason?: string | null
           requested_at?: string
@@ -1750,7 +1724,7 @@ export type Database = {
           id?: string
           last_error?: string | null
           lead_id?: string
-          payload_json?: NonNullable<Json>
+          payload_json?: Json
           processed_at?: string | null
           reason?: string | null
           requested_at?: string
@@ -1763,7 +1737,7 @@ export type Database = {
         Row: {
           avg_booked_amount: number | null
           avg_loan_amount: number | null
-          common_pitch_angles_json: NonNullable<Json>
+          common_pitch_angles_json: Json
           domestic_or_international: string
           id: string
           lost_count: number
@@ -1775,11 +1749,10 @@ export type Database = {
           win_rate: number | null
           won_count: number
         }
-        ComputedFields: never
         Insert: {
           avg_booked_amount?: number | null
           avg_loan_amount?: number | null
-          common_pitch_angles_json?: NonNullable<Json>
+          common_pitch_angles_json?: Json
           domestic_or_international?: string
           id?: string
           lost_count?: number
@@ -1794,7 +1767,7 @@ export type Database = {
         Update: {
           avg_booked_amount?: number | null
           avg_loan_amount?: number | null
-          common_pitch_angles_json?: NonNullable<Json>
+          common_pitch_angles_json?: Json
           domestic_or_international?: string
           id?: string
           lost_count?: number
@@ -1813,16 +1786,15 @@ export type Database = {
           id: string
           rebuilt_at: string
           similar_case_id: string
-          similarity_reasons_json: NonNullable<Json>
+          similarity_reasons_json: Json
           similarity_score: number
           unified_case_id: string
         }
-        ComputedFields: never
         Insert: {
           id?: string
           rebuilt_at?: string
           similar_case_id: string
-          similarity_reasons_json?: NonNullable<Json>
+          similarity_reasons_json?: Json
           similarity_score?: number
           unified_case_id: string
         }
@@ -1830,7 +1802,7 @@ export type Database = {
           id?: string
           rebuilt_at?: string
           similar_case_id?: string
-          similarity_reasons_json?: NonNullable<Json>
+          similarity_reasons_json?: Json
           similarity_score?: number
           unified_case_id?: string
         }
@@ -1842,7 +1814,6 @@ export type Database = {
           role: Database["public"]["Enums"]["app_role"]
           user_id: string
         }
-        ComputedFields: never
         Insert: {
           id?: string
           role?: Database["public"]["Enums"]["app_role"]
@@ -1860,13 +1831,13 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
-      admin_exists: { Args: Record<PropertyKey, never>; Returns: boolean }
+      admin_exists: { Args: never; Returns: boolean }
       can_view_lead: {
         Args: { _lead_assigned_to: string; _user_id: string }
         Returns: boolean
       }
-      claim_website_hello: { Args: Record<PropertyKey, never>; Returns: Json }
-      claim_website_inbox: { Args: Record<PropertyKey, never>; Returns: Json }
+      claim_website_hello: { Args: never; Returns: Json }
+      claim_website_inbox: { Args: never; Returns: Json }
       finish_website_hello: {
         Args: {
           _agent_id: number
@@ -1902,30 +1873,15 @@ export type Database = {
         Args: { _member_id: string; _supervisor_id: string }
         Returns: boolean
       }
-      rebuild_trip_destination_benchmarks: {
-        Args: Record<PropertyKey, never>
-        Returns: undefined
-      }
+      rebuild_trip_destination_benchmarks: { Args: never; Returns: undefined }
       rebuild_trip_destination_outcome_benchmarks: {
-        Args: Record<PropertyKey, never>
+        Args: never
         Returns: undefined
       }
-      rebuild_trip_hotel_frequency: {
-        Args: Record<PropertyKey, never>
-        Returns: undefined
-      }
-      rebuild_trip_pitch_outcome_memory: {
-        Args: Record<PropertyKey, never>
-        Returns: undefined
-      }
-      rebuild_trip_product_outcome_memory: {
-        Args: Record<PropertyKey, never>
-        Returns: undefined
-      }
-      rebuild_trip_similar_cases: {
-        Args: Record<PropertyKey, never>
-        Returns: undefined
-      }
+      rebuild_trip_hotel_frequency: { Args: never; Returns: undefined }
+      rebuild_trip_pitch_outcome_memory: { Args: never; Returns: undefined }
+      rebuild_trip_product_outcome_memory: { Args: never; Returns: undefined }
+      rebuild_trip_similar_cases: { Args: never; Returns: undefined }
       register_trip_attachment: {
         Args: {
           _category: string
@@ -1998,6 +1954,21 @@ export type Database = {
         Returns: boolean
       }
       website_hello_status: { Args: { _lead_id: string }; Returns: Json }
+      website_hello_v5_event: {
+        Args: {
+          _kind: string
+          _meta: string
+          _phone: string
+          _provider: string
+          _template: string
+          _ts: string
+        }
+        Returns: string
+      }
+      website_hello_v5_proof: {
+        Args: { _lead_id: string; _lease: string; _mode: string }
+        Returns: Json
+      }
       website_inbox_permitted: {
         Args: { _lead_id: string; _lease: string }
         Returns: boolean
@@ -2231,3 +2202,4 @@ export const Constants = {
     },
   },
 } as const
+
