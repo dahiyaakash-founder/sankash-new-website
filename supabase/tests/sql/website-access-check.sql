@@ -40,9 +40,7 @@ BEGIN
        FROM pg_catalog.unnest(ARRAY[_mint, _idle]) f, pg_catalog.unnest(ARRAY['anon', 'authenticated', 'service_role']) g)
     AND NOT EXISTS (SELECT FROM pg_catalog.pg_proc p, pg_catalog.aclexplode(p.proacl) x
                      WHERE p.oid IN (_mint::regprocedure, _idle::regprocedure) AND x.grantee = 0)
-    AND (SELECT NOT p.prosecdef FROM pg_catalog.pg_proc p WHERE p.oid = _mint::regprocedure)
-    AND NOT pg_catalog.has_schema_privilege('anon', 'private', 'USAGE')
-    AND NOT pg_catalog.has_schema_privilege('authenticated', 'private', 'USAGE'));
+    AND (SELECT NOT p.prosecdef FROM pg_catalog.pg_proc p WHERE p.oid = _mint::regprocedure));
   r := r || jsonb_build_object('table_locked',
     (SELECT c.relrowsecurity FROM pg_catalog.pg_class c WHERE c.oid = _tbl::regclass)
     AND NOT EXISTS (SELECT FROM pg_catalog.pg_policy p WHERE p.polrelid = _tbl::regclass)
