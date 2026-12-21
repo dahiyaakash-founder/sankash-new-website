@@ -64,6 +64,34 @@ export function instant(value: unknown): number | null {
   return null;
 }
 
+// A date-time with no zone is never given a default one. It is read only as a UTC or an
+// IST wall clock, and only when exactly one of the two is a real moment inside the window.
+function wall(text: string, lo: number, hi: number): number | null {
+  const m = /^(\d{4})-(\d\d)-(\d\d)[T ](\d\d):(\d\d):(\d\d)(?:\.(\d{1,3}))?$/.exec(text);
+  if (!m) return null;
+  const [y, mo, d, h, mi, sec] = m.slice(1, 7).map(Number);
+  const utc = Date.UTC(y, mo - 1, d, h, mi, sec, m[7] ? Number(m[7].padEnd(3, "0")) : 0);
+  const back = new Date(utc);
+  if (!Number.isFinite(utc) || back.getUTCFullYear() !== y || back.getUTCMonth() + 1 !== mo || back.getUTCDate() !== d ||
+      back.getUTCHours() !== h || back.getUTCMinutes() !== mi || back.getUTCSeconds() !== sec) return null;
+  const found = [utc, utc - 19800000].filter(t => t >= lo && t <= hi);
+  return found.length === 1 ? found[0] : null;
+}
+const zoneless = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?$/;
+const zonedIso = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/;
+// The time window every reported moment of this one test must fall in.
+const span = (acceptedAt: number, now: number) => [acceptedAt - 5000, Math.min(now + 5000, acceptedAt + 110000)] as const;
+
+// The report's send time: a strict instant, or the provider's exact {value:"YYYY-MM-DDTHH:mm:ss[.sss]"}
+// wrapper, or that same typed date-time unwrapped. A space-separated or free-text value is not read.
+function sentMoment(value: unknown, lo: number, hi: number): { at: number | null; exact: boolean } {
+  const wrapped = object(value);
+  const raw = wrapped ? (keys(value, ["value"]) && typeof value.value === "string" ? value.value : null) : value;
+  const exact = wrapped ? (typeof raw === "string" && zonedIso.test(raw) ? instant(raw) : null) : instant(raw);
+  if (exact !== null) return { at: exact, exact: true };
+  return { at: typeof raw === "string" && zoneless.test(raw) ? wall(raw, lo, hi) : null, exact: false };
+}
+
 // The one permitted report read: this exact request ID, on its own IST day, two rows at most.
 export function reportUrl(provider: string, acceptedAt: number) {
   if (!requestId.test(provider) || !Number.isFinite(acceptedAt)) throw stop("invalid_job");
@@ -75,7 +103,7 @@ export function reportUrl(provider: string, acceptedAt: number) {
 export type Receipt = { kind: "delivered" | "read"; meta: string; sentAt: number | null };
 
 // Only one unambiguous delivered or read outbound row with a real Meta ID counts.
-export function readReport(body: unknown, input: HandoffInput): { state: "pending" } | ({ state: "proved" } & Receipt) {
+export function readReport(body: unknown, input: HandoffInput, now: number): { state: "pending" } | ({ state: "proved" } & Receipt) {
   if (!object(body) || body.success === false || body.hasError === true || body.errors != null ||
       (body.status != null && String(body.status).toLowerCase() !== "success")) throw stop("report_invalid");
   const rows = Array.isArray(body.data) ? body.data
@@ -92,9 +120,11 @@ export function readReport(body: unknown, input: HandoffInput): { state: "pendin
   if (["sent", "submitted", "queued", "accepted", "pending"].includes(status)) return { state: "pending" };
   if (status !== "delivered" && status !== "read") throw stop("delivery_unknown");
   if (typeof row.uuid !== "string" || !wamid.test(row.uuid)) throw stop("report_no_meta_id");
-  const sentAt = instant(row.sentTime);
-  if (sentAt !== null && sentAt < input.acceptedAt - 5000) throw stop("report_mismatch");
-  return { state: "proved", kind: status, meta: row.uuid, sentAt };
+  const [lo, hi] = span(input.acceptedAt, now);
+  const sent = sentMoment(row.sentTime, lo, hi);
+  // A send time that names its zone and falls outside this test contradicts the receipt.
+  if (sent.exact && (sent.at! < lo || sent.at! > hi)) throw stop("report_mismatch");
+  return { state: "proved", kind: status, meta: row.uuid, sentAt: sent.at };
 }
 
 export type HandoffTicket = { id: number; owner: number | null; stop: boolean; at: number | null; proof: Proof | null; why: string };
@@ -136,8 +166,11 @@ export function readTicket(body: unknown, input: HandoffInput, receipt: Receipt,
       (row.inbox_id != null && ![8102, 65514].includes(Number(row.inbox_id))) ||
       (row.whatsapp_number != null && digits(row.whatsapp_number) !== sender) ||
       digits(row.customer_number) !== "91" + input.phone) throw stop("ticket_mismatch");
-  const made = row.created_at == null ? null : instant(row.created_at);
-  if (row.created_at != null && (made === null || made < input.acceptedAt - 5000)) throw stop("ticket_not_new");
+  // The ticket must be new for this test. Hello reports created_at without a zone.
+  const [lo, hi] = span(input.acceptedAt, now);
+  const born = row.created_at == null ? null
+    : instant(row.created_at) ?? (typeof row.created_at === "string" ? wall(row.created_at, lo, hi) : null);
+  const made = born !== null && born >= lo && born <= hi ? born : null;
   const unassigned = row.assignee_id === null && row.assignee_type == null;
   if (row.team_id != null || row.assignee_type === "team" ||
       (!unassigned && (row.assignee_type !== "agent" || !positive(row.assignee_id)))) throw stop("protected_owner");
@@ -150,10 +183,13 @@ export function readTicket(body: unknown, input: HandoffInput, receipt: Receipt,
   const client = row.last_message_by === "client";
   const head = { id: row.id, owner: unassigned ? null : Number(row.assignee_id), stop: client && texts.some(isStop) };
   const hold = (why: string, at: number | null = null): HandoffTicket => ({ ...head, at, proof: null, why });
-  if (!client) return hold("await_reply");
   if (head.stop) return hold("stop_received");
-  if (levels.some(x => x.is_echo === true || x.echo === true)) return hold("reply_echo");
+  if (made === null) throw stop(row.created_at == null ? "ticket_age_unknown" : "ticket_not_new");
+  if (!client) return hold("await_reply");
+  const flagged = [row, ...levels];
+  if (flagged.some(x => x.is_echo_message === true || x.is_echo === true || x.echo === true)) return hold("reply_echo");
   if (levels.some(x => x.is_deleted === true || x.deleted === true)) return hold("reply_deleted");
+  if (flagged.some(x => x.replied_msg_deleted === true)) return hold("quote_deleted");
   const type = String(m.message_type ?? last.message_type ?? "");
   if (!["button", "quick_reply"].includes(type)) return hold("reply_not_button");
   if (!texts.length || !texts.every(t => t === "Hi")) return hold("reply_not_hi");
@@ -167,26 +203,39 @@ export function readTicket(body: unknown, input: HandoffInput, receipt: Receipt,
   const quotes = levels.flatMap(x => [x.replyMsgId, object(x.context) ? x.context.id : undefined]).filter(x => x != null);
   const replied = levels.filter(x => x.replied_msg_type != null || x.replied_msg_content != null || x.replied_msg_timestamp != null)
     .map(x => JSON.stringify([x.replied_msg_type, x.replied_msg_content, x.replied_msg_timestamp]));
-  if (quotes.length) {
-    // An explicit quote must be our own delivered message. It is never combined with the fallback.
-    return quotes.every(q => q === receipt.meta) ? { ...head, at, proof: "meta_quote", why: "meta_quote" } : hold("quote_mismatch", at);
+  // Any other message ID the reply names for what it quotes must be ours as well.
+  const named = levels.flatMap(x => [x.replied_msg_id, x.replied_message_id]).filter(x => x != null);
+  const from = levels.find(x => x.replied_msg_type != null || x.replied_msg_content != null || x.replied_msg_timestamp != null);
+  // Why the quoted-message details do not describe our own template, or "" when they do.
+  const details = (): string => {
+    if (!from) return "quote_missing";
+    if (new Set(replied).size !== 1) return "quote_ambiguous";
+    if (from.replied_msg_type !== "template") return "quote_shape";
+    if (!quotedTemplate(from.replied_msg_content, input.rendered)) return "quote_template_mismatch";
+    const stamp = from.replied_msg_timestamp;
+    const quotedAt = typeof stamp === "number" && Number.isFinite(stamp) ? stamp
+      : typeof stamp === "string" && /^\d{10}(?:\.\d{1,9})?$/.test(stamp) ? Number(stamp) : NaN;
+    if (!(quotedAt >= 1e9 && quotedAt < 1e10)) return "quote_shape";
+    if (receipt.sentAt === null) return "sent_time_ambiguous";
+    // Same second as the provider's own send time, after the acceptance and before the reply.
+    if (Math.floor(quotedAt) !== Math.floor(receipt.sentAt / 1000) || quotedAt * 1000 < lo || quotedAt * 1000 >= at)
+      return "quote_time_mismatch";
+    return "";
+  };
+  if (at < made - 5000) return hold("reply_stale", at);
+  if (quotes.length || named.length) {
+    // An explicit quote must be our own delivered message, and nothing else the reply says
+    // about what it quotes may contradict that.
+    if (![...quotes, ...named].every(q => q === receipt.meta)) return hold(quotes.length ? "quote_mismatch" : "quote_conflict", at);
+    if (from) {
+      const why = details();
+      if (why && why !== "sent_time_ambiguous") return hold("quote_conflict", at);
+    }
+    if (quotes.length) return { ...head, at, proof: "meta_quote", why: "meta_quote" };
   }
-  if (!replied.length) return hold("quote_missing", at);
-  if (new Set(replied).size !== 1) return hold("quote_ambiguous", at);
   // Distinct, pilot-only proof. No Meta ID is inferred from it.
-  const from = levels.find(x => x.replied_msg_type != null || x.replied_msg_content != null || x.replied_msg_timestamp != null)!;
-  if (from.replied_msg_type !== "template") return hold("quote_shape", at);
-  if (!quotedTemplate(from.replied_msg_content, input.rendered)) return hold("quote_template_mismatch", at);
-  const stamp = from.replied_msg_timestamp;
-  const quotedAt = typeof stamp === "number" && Number.isFinite(stamp) ? stamp
-    : typeof stamp === "string" && /^\d{10}(?:\.\d{1,9})?$/.test(stamp) ? Number(stamp) : NaN;
-  if (!(quotedAt >= 1e9 && quotedAt < 1e10)) return hold("quote_shape", at);
-  if (receipt.sentAt === null) return hold("sent_time_ambiguous", at);
-  if (Math.floor(quotedAt) !== Math.floor(receipt.sentAt / 1000) || quotedAt * 1000 < input.acceptedAt - 5000 ||
-      quotedAt * 1000 >= at) return hold("quote_time_mismatch", at);
-  if (made === null) return hold("ticket_age_unknown", at);
-  if (at < made - 5000) return hold("quote_time_mismatch", at);
-  return { ...head, at, proof: "template_quote_time", why: "template_quote_time" };
+  const why = details();
+  return why ? hold(why, at) : { ...head, at, proof: "template_quote_time", why: "template_quote_time" };
 }
 
 export async function handoff(input: HandoffInput, key: string, db: HandoffStore, options: HandoffOptions = {}): Promise<HandoffOutcome> {
@@ -229,7 +278,7 @@ export async function handoff(input: HandoffInput, key: string, db: HandoffStore
       if (now() > end) break;
       await allowed();
       if (!receipt) {
-        const row = readReport(await get("report", report), input);
+        const row = readReport(await get("report", report), input, now());
         if (row.state === "pending") continue;
         await allowed();
         if (await db.receipt(row.kind, row.meta, row.sentAt === null ? null : new Date(row.sentAt).toISOString()) !== true)

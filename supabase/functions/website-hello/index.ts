@@ -3,6 +3,7 @@ import { chosenTemplate, copyFor, template, generalTemplate, type Job } from "..
 import { deliveryTrial } from "../_shared/website-v5-trial.ts";
 import { accessCheck } from "../_shared/website-access-check.ts";
 import { handoff } from "../_shared/website-handoff.ts";
+import { reportCheck } from "../_shared/website-report-check.ts";
 import { runThread } from "../_shared/website-thread.ts";
 import { pilotPlan } from "../_shared/website-pilot-plan.ts";
 import { dispatchPinnedPilot } from "../_shared/website-pilot.mjs";
@@ -34,15 +35,39 @@ async function accessProbe(nonce: string, key: string) {
   }
 }
 
+// Private report-lookup check for the pilot. Same single-use administrator authorisation
+// as the access check, consumed first. One synthetic read, no job code, no body read.
+async function reportProbe(nonce: string, key: string) {
+  try {
+    const db = createClient(env("SUPABASE_URL"),env("SUPABASE_SERVICE_ROLE_KEY"),
+      {auth:{persistSession:false,autoRefreshToken:false}});
+    const {data,error} = await db.rpc("take_website_hello_access_check",{_nonce:nonce});
+    if (error || data !== true) return empty(403);
+  } catch {
+    return empty(403);
+  }
+  if (!key) return empty(503);
+  try {
+    return new Response(JSON.stringify(await reportCheck(key)),
+      {status:200,headers:{"Cache-Control":"no-store","Content-Type":"application/json"}});
+  } catch {
+    return empty(503);
+  }
+}
+
 // No public enqueue, caller-chosen lead, destination, URL, provider request or data return.
 // DB sets a 60s one-use wake token on an after-insert or the scheduled rescue run.
 Deno.serve(async req => {
   if (req.method !== "POST") return empty(405);
+  // A request is exactly one of: a dispatch, an access check or a report check.
+  const report = req.headers.get("x-website-pilot-report-check");
+  if (report !== null && (req.headers.has("x-website-access-check") || req.headers.has("x-website-dispatch") ||
+      !/^[0-9a-f]{64}$/.test(report))) return empty(403);
   const check = req.headers.get("x-website-access-check");
   // A request is either a dispatch or an access check, never both.
   if (check !== null && (req.headers.has("x-website-dispatch") || !/^[0-9a-f]{64}$/.test(check))) return empty(403);
   const token = req.headers.get("x-website-dispatch") ?? "";
-  if (check === null && !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(token)) return empty(403);
+  if (check === null && report === null && !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(token)) return empty(403);
   const widget = env("MSG91_WEBSITE_WIDGET_TOKEN");
   const mode = env("WEBSITE_INBOX_MODE");
   const wa = env("WEBSITE_HELLO_MODE");
@@ -55,7 +80,7 @@ Deno.serve(async req => {
   const approved = [env("WEBSITE_HELLO_APPROVED_TEMPLATE"),env("WEBSITE_HELLO_APPROVED_GENERAL")];
   // A closed conversation must use the V5 template path. An obsolete pin
   // never authorizes a different recipient or an automatic fallback send.
-  if (check===null && wa==="pilot" && env("WEBSITE_HELLO_PILOT_CHAT") &&
+  if (check===null && report===null && wa==="pilot" && env("WEBSITE_HELLO_PILOT_CHAT") &&
       env("WEBSITE_HELLO_PILOT_STATE")==="closed") return empty(503);
   const isolatedChat=mode==="off" && wa==="pilot" && Boolean(env("WEBSITE_HELLO_PILOT_CHAT"))
     && /^[0-9a-f]{64}$/.test(env("WEBSITE_HELLO_PILOT_HASH"))
@@ -67,6 +92,7 @@ Deno.serve(async req => {
     /^[0-9a-f]{64}$/.test(env("WEBSITE_HELLO_PILOT_HASH"));
   // Only in the delivery-only pilot stage with the inbox off; otherwise no key is passed.
   if (check !== null) return await accessProbe(check, probe ? key : "");
+  if (report !== null) return await reportProbe(report, probe ? key : "");
   if (stage && !probe) return empty(503);
   const allowChat = (mode==="live" || mode==="off") && ["pilot","live"].includes(wa)
     && (approved[0]===template || approved[1]===generalTemplate)

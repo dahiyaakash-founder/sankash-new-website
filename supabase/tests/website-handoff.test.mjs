@@ -136,7 +136,8 @@ test("fallback is refused on any inconsistency, with a specific reason and no wr
     [{ last:fallback(), reports:[report(reportRow({ sentTime:"2026-01-05 11:30:02" }))] }, "sent_time_ambiguous"],
     [{ last:fallback(), reports:[report(reportRow({ sentTime:undefined }))] }, "sent_time_ambiguous"],
     [{ last:fallback({ replied_msg_timestamp:(T0 + 3000) / 1000 }) }, "quote_time_mismatch"],
-    [{ last:fallback({ replied_msg_timestamp:(T0 + 2000) / 1000, timetoken:T0 + 2000 }) }, "quote_time_mismatch"],
+    [{ last:fallback({ replied_msg_timestamp:(T0 + 2000) / 1000, timetoken:T0 + 2000 }), over:{ created_at:new Date(T0 + 1000).toISOString() } }, "quote_time_mismatch"],
+    [{ last:fallback({ timetoken:T0 + 2500 }) }, "reply_stale"],
     [{ last:fallback({ replied_msg_timestamp:"soon" }) }, "quote_shape"],
     [{ last:fallback({ replied_msg_timestamp:T0 + 2000 }) }, "quote_shape"],
     [{ last:fallback({ replied_msg_type:"text" }) }, "quote_shape"],
@@ -157,6 +158,71 @@ test("fallback is refused on any inconsistency, with a specific reason and no wr
   for (const [i, [o, reason]] of cases.entries()) {
     try { await held(world(o), reason); } catch (e) { throw new Error(`case ${i} (${reason}): ` + e.message); }
   }
+});
+
+test("provider time wrappers: zoned, or one unambiguous UTC or IST wall clock, and nothing looser", async () => {
+  // T0 is 06:00:00 UTC, 11:30:00 IST. The send was two seconds later, the ticket fifteen.
+  const good = [sentIso, { value:sentIso }, { value:"2026-01-05T11:30:02+05:30" }, { value:"2026-01-05T06:00:02" },
+    { value:"2026-01-05T11:30:02" }, { value:"2026-01-05T11:30:02.731" }, "2026-01-05T06:00:02", "2026-01-05T11:30:02.4",
+    Math.floor((T0 + 2000) / 1000)];
+  for (const sentTime of good) {
+    const r = await run(world({ last:fallback(), reports:[report(reportRow({ sentTime }))] }));
+    assert.equal(r.out.proof, "template_quote_time", JSON.stringify(sentTime));
+    assert.equal(r.s.log.find(x => x[0] === "receipt")[3].slice(0, 19), "2026-01-05T06:00:02");
+    assert.equal(r.s.log.find(x => x[0] === "reply")[2], null);
+  }
+  const bad = ["2026-01-05 11:30:02", "2026-01-05 06:00:02", { value:"2026-01-05 11:30:02" }, { value:"2026-01-05T11:30:02", zone:"IST" },
+    { value:"2026-01-05T06:00" }, { value:"05/01/2026 11:30:02" }, { value:"about 11:30" }, { value:T0 + 2000 }, { value:String(T0 + 2000) },
+    { value:"2026-02-30T06:00:02" }, { value:"2026-01-05T24:00:02" }, { value:"2026-01-05T09:00:02" }, { value:"2026-01-05T05:59:02" },
+    { value:"2026-01-05T06:10:02" }, { value:"2026-01-04T11:30:02" }, { time:"2026-01-05T06:00:02" }, ["2026-01-05T06:00:02"], null, "", true];
+  for (const sentTime of bad) {
+    await held(world({ last:fallback(), reports:[report(reportRow({ sentTime }))] }), "sent_time_ambiguous");
+    // The strict Meta quote does not depend on the send time at all.
+    assert.equal((await run(world({ reports:[report(reportRow({ sentTime }))] }))).out.proof, "meta_quote");
+  }
+  // A zoned send time outside this test contradicts the receipt on either path.
+  for (const sentTime of [new Date(T0 + 600000).toISOString(), { value:new Date(T0 - 60000).toISOString() }])
+    for (const last of [fallback(), strict()]) await held(world({ last, reports:[report(reportRow({ sentTime }))] }), "report_mismatch");
+  // The wall clock must be the same second the reply quotes.
+  await held(world({ last:fallback(), reports:[report(reportRow({ sentTime:{ value:"2026-01-05T11:30:03" } }))] }), "quote_time_mismatch");
+  await held(world({ last:fallback(), reports:[report(reportRow({ sentTime:{ value:"2026-01-05T06:00:01.999" } }))] }), "quote_time_mismatch");
+});
+
+test("ticket created_at: Hello's bare date-time is read only as one unambiguous new moment", async () => {
+  for (const created_at of ["2026-01-05 06:00:15", "2026-01-05 11:30:15", "2026-01-05T11:30:15", new Date(T0 + 15000).toISOString()])
+    for (const last of [fallback(), strict()]) {
+      const r = await run(world({ last, over:{ created_at } }));
+      assert.equal(r.out.owner, "assigned_by_system", created_at);
+    }
+  for (const created_at of ["2026-01-05 08:00:15", "2026-01-05 05:00:15", "2026-01-04 11:30:15", "2026-01-05 11:35:15",
+    "2026-13-05 06:00:15", "2026-01-05 06:60:15", "2026-01-05", "yesterday", "05-01-2026 11:30:15", T0 + 15000 + 3600000,
+    new Date(T0 - 86400000).toISOString(), new Date(T0 + 3600000).toISOString(), { value:"2026-01-05 06:00:15" }, true])
+    for (const last of [fallback(), strict()]) await held(world({ last, over:{ created_at } }), "ticket_not_new");
+  for (const last of [fallback(), strict()]) await held(world({ last, over:{ created_at:undefined } }), "ticket_age_unknown");
+  // Still new, but the reply is dated before the ticket existed.
+  await held(world({ last:strict({ timetoken:T0 + 4000 }) }), "reply_stale");
+});
+
+test("echo, deleted quote and conflicting quote details are refused on both paths", async () => {
+  for (const make of [strict, fallback]) {
+    await held(world({ last:make({ is_echo_message:true }) }), "reply_echo");
+    await held(world({ last:make({ content:{ text:"Hi", is_echo_message:true } }) }), "reply_echo");
+    await held(world({ last:make(), over:{ is_echo_message:true } }), "reply_echo");
+    await held(world({ last:make({ replied_msg_deleted:true }) }), "quote_deleted");
+    await held(world({ last:make(), over:{ replied_msg_deleted:true } }), "quote_deleted");
+    await held(world({ last:make({ replied_msg_id:"wamid.SomeoneElse0001==" }) }), make === strict ? "quote_mismatch" : "quote_conflict");
+  }
+  // An explicit ID of ours with quote details that describe something else.
+  const other = quoted(); other[0].text = "A different message";
+  for (const extra of [{ replied_msg_type:"text" }, { replied_msg_content:other }, { replied_msg_timestamp:(T0 + 9000) / 1000 },
+    { replied_msg_timestamp:"soon" }]) await held(world({ last:{ ...fallback(extra), replyMsgId:META } }), "quote_conflict");
+  await held(world({ last:{ ...fallback(), replyMsgId:META, context:{ id:"wamid.SomeoneElse0001==" } } }), "quote_mismatch");
+  // Consistent details next to an explicit ID stay a Meta quote; the fallback is never used to upgrade.
+  const both = await run(world({ last:{ ...fallback(), replyMsgId:META } }));
+  assert.equal(both.out.proof, "meta_quote");
+  assert.deepEqual(both.s.log.find(x => x[0] === "reply").slice(1, 3), ["meta_quote", META]);
+  // A named ID of ours alone is not a quote and not a proof.
+  await held(world({ last:strict({ replyMsgId:undefined, replied_msg_id:META }) }), "quote_missing");
 });
 
 test("a bare Hi, plain text, echo, deletion, a wrong quote, or a stale or future reply never writes", async () => {
@@ -283,7 +349,7 @@ test("receipt: missing, failed, denied, ambiguous, mismatched or malformed is he
   const late = await run(world({ reports:[report(), report(reportRow({ status:"sent" })), report(reportRow({ status:"read" }))] }));
   assert.equal(late.out.owner, "assigned_by_system");
   assert.deepEqual(late.delays, [8000, 8000]);
-  assert.throws(() => readReport(null, input));
+  assert.throws(() => readReport(null, input, T0 + 30000));
   assert.equal(instant("2026-01-05 11:30:02"), null);
   assert.equal(instant("2026-01-05T11:30:02+05:30"), T0 + 2000);
   assert.equal(instant(Math.floor(T0 / 1000)), T0);

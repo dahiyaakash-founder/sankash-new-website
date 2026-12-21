@@ -108,7 +108,7 @@ BEGIN
   _note := private.claim_website_hello_note(_lead, 4242);
   _text := _note #>> '{content,text}';
   ASSERT (_note - 'content') = '{"type":"note","chat_id":4242,"message_type":"text","new_state":"open"}'::jsonb, 'strict payload';
-  ASSERT (_note -> 'content' - 'text') = '{"attachment":[],"mentioned_agent_id":[]}'::jsonb, 'strict content';
+  ASSERT ((_note -> 'content') - 'text') = '{"attachment":[],"mentioned_agent_id":[]}'::jsonb, 'strict content';
   ASSERT _text LIKE E'🟠 WEBSITE LEAD · TRAVEL INSURANCE · DIRECT CUSTOMER\nINTERNAL TEST ONLY · No call, reply or follow-up.\n%', 'header';
   ASSERT _text LIKE '%Synthetic b Tester /b · +919000000003 · tester@example.com%', 'contact, sanitised';
   ASSERT _text LIKE '%Customer request — “Cover for two travellers. Schengen, 10 days.”%', 'full request, sanitised';
