@@ -1,4 +1,4 @@
-import { uploadLeadAttachment } from "@/lib/attachments-service";
+import { uploadLeadAttachment, attachmentRef } from "@/lib/attachments-service";
 import { logLeadCreated } from "@/lib/activity-service";
 import { triggerItineraryAnalysis } from "@/lib/itinerary-analysis-service";
 import { createLeadWithDedup, uploadQuoteFile, type LeadRow } from "@/lib/leads-service";
@@ -67,11 +67,11 @@ export async function saveAgentQuoteReviewLead(
   try {
     const attachment = await uploadLeadAttachment(file, lead.id, { sourceType: "agent_quote_review" });
 
-    if (attachment && uploaded.url) {
+    if (attachment?.id) {
       await triggerItineraryAnalysis({
         lead_id: lead.id,
         attachment_id: attachment.id,
-        file_url: uploaded.url,
+        file_url: attachmentRef(attachment.id),
         file_name: file.name,
         audience_type: "agent",
       }).catch((error) => {

@@ -11,30 +11,36 @@ export interface TripFile {
   name: string;
 }
 
-// Only return exact, single-leaf storage paths bound to this review. Build the
-// download address ourselves, never fetch or forward an arbitrary input URL.
+// Input identifiers never become network destinations. Resolve an attachment
+// against the rows of this lead. Only staff may use the legacy quote fallback.
 export function selectTripFiles(
   project: string, id: string, files: unknown, attachments: LinkedFile[],
-  quoteUrl: string | null, attachmentId?: unknown,
+  staffQuote: string | null, attachmentId?: unknown,
 ): TripFile[] | null {
-  if (!uuid(id) || !Array.isArray(files) || files.length < 1 || files.length > 5) return null;
-  const owner = attachmentId == null ? null : attachments.find(a => uuid(attachmentId) && a.id === attachmentId);
-  if (attachmentId != null && !owner) return null;
+  if (!uuid(id) || !Array.isArray(files) || !files.length || files.length > 5) return null;
   const prefix = new URL(project).origin + "/storage/v1/object/public/";
   const linked: TripFile[] = [];
   for (const input of files) {
-    const url = input?.file_url;
+    const ref = input?.file_url;
     const name = input?.file_name;
-    if (typeof url !== "string" || typeof name !== "string" || !name.trim() || name.length > 1024) return null;
-    const isQuote = url === quoteUrl && url.startsWith(prefix + "quote-files/");
-    const bucket = isQuote ? "quote-files" : "lead-attachments";
-    const folder = isQuote ? "" : id + "/";
-    const base = prefix + bucket + "/" + folder;
-    if (!url.startsWith(base)) return null;
-    const leaf = url.slice(base.length);
+    if (typeof ref !== "string" || typeof name !== "string" || !name.trim() || name.length > 1024) return null;
+    let bucket: TripFile["bucket"] = "lead-attachments";
+    let path: string;
+    if (staffQuote && ref === staffQuote && attachmentId == null) {
+      bucket = "quote-files";
+      const legacy = prefix + "quote-files/";
+      if (ref.startsWith(legacy)) path = ref.slice(legacy.length);
+      else if (ref.startsWith("quote:")) path = ref.slice(6);
+      else return null;
+    } else {
+      const row = attachments.find(a => uuid(a.id) && (ref === "attachment:" + a.id ||
+        ref === prefix + "lead-attachments/" + a.storage_path));
+      if (!row || (attachmentId != null && attachmentId !== row.id)) return null;
+      path = row.storage_path;
+      if (!path.startsWith(id + "/")) return null;
+    }
+    const leaf = bucket === "quote-files" ? path : path.slice(id.length + 1);
     if (!/^[a-zA-Z0-9_-][a-zA-Z0-9._-]{0,239}$/.test(leaf) || leaf.includes("..")) return null;
-    const path = folder + leaf;
-    if (!isQuote && !attachments.some(a => a.storage_path === path && (!owner || owner.id === a.id))) return null;
     if (linked.some(item => item.bucket === bucket && item.path === path)) return null;
     linked.push({ bucket, path, name });
   }

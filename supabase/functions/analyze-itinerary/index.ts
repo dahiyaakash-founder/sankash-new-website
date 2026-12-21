@@ -816,17 +816,13 @@ function getFileType(fileName: string): "image" | "pdf" | "docx" | "text" {
   return "text";
 }
 
-function storageUrl(file: TripFile) {
-  return new URL(SUPABASE_URL).origin + "/storage/v1/object/public/" + file.bucket + "/" + file.path;
-}
-
-async function fetchFileContent(file: TripFile): Promise<FileContent> {
+async function fetchFileContent(file: TripFile, storage: ReturnType<typeof createClient>["storage"]): Promise<FileContent> {
   const fileName = file.name;
   const fileType = getFileType(fileName);
   try {
-    const resp = await fetch(storageUrl(file), { redirect: "error" });
-    if (!resp.ok) throw new Error(`Fetch failed: ${resp.status}`);
-    const arrayBuf = await resp.arrayBuffer();
+    const { data, error } = await storage.from(file.bucket).download(file.path);
+    if (error || !data) throw new Error("File unavailable");
+    const arrayBuf = await data.arrayBuffer();
     const fileBytes = new Uint8Array(arrayBuf);
 
     if (fileType === "image") {
@@ -848,26 +844,26 @@ async function fetchFileContent(file: TripFile): Promise<FileContent> {
 
 // ── AI analysis (single unified pass: extraction + advisory) ─────
 
-function buildImageUrlContent(fileUrl: string, fileBytes: Uint8Array, mimeType: string): Record<string, unknown> {
-  if (mimeType === "image") {
-    return { type: "image_url", image_url: { url: fileUrl } };
-  }
-  const base64 = uint8ToBase64(fileBytes);
-  return { type: "image_url", image_url: { url: `data:application/pdf;base64,${base64}` } };
+function inlineDocument(content: FileContent, bytes: Uint8Array) {
+  const mime = content.mimeType === "image"
+    ? (/\.png$/i.test(content.fileName) ? "image/png" : /\.webp$/i.test(content.fileName) ? "image/webp" : "image/jpeg")
+    : "application/pdf";
+  const url = "data:" + mime + ";base64," + uint8ToBase64(bytes);
+  return { type: "image_url", image_url: { url } };
 }
 
-async function analyzeWithAI(files: { content: FileContent; fileUrl: string }[]): Promise<Record<string, unknown>> {
+async function analyzeWithAI(files: FileContent[]): Promise<Record<string, unknown>> {
   const userContent: Array<Record<string, unknown>> = [];
 
   for (let i = 0; i < files.length; i++) {
-    const { content, fileUrl } = files[i];
+    const content = files[i];
     const label = `File ${i + 1}: ${content.fileName}`;
 
     if (content.mimeType === "image" && content.fileBytes) {
-      userContent.push(buildImageUrlContent(fileUrl, content.fileBytes, "image"));
+      userContent.push(inlineDocument(content, content.fileBytes));
       userContent.push({ type: "text", text: `${label} — screenshot/image of travel document. Extract all visible travel data.` });
     } else if (content.mimeType === "application/pdf" && content.fileBytes) {
-      userContent.push(buildImageUrlContent(fileUrl, content.fileBytes, "application/pdf"));
+      userContent.push(inlineDocument(content, content.fileBytes));
       userContent.push({ type: "text", text: `${label} — PDF travel document. Extract all structured travel data including tables, pricing, and flight details.` });
     } else {
       const preview = content.rawText.length > 30000 ? content.rawText.slice(0, 30000) + "\n[...truncated]" : content.rawText;
@@ -996,12 +992,19 @@ Deno.serve(async (req) => {
     ]);
     if (lead.error || !lead.data || attachments.error) return failure(corsHeaders);
     const linked = selectTripFiles(SUPABASE_URL, lead_id, fileInputs, attachments.data ?? [],
-      lead.data.quote_file_url, attachment_id);
+      access.kind === "staff" ? lead.data.quote_file_url : null, attachment_id);
     if (!linked) return failure(corsHeaders);
-    const fileContents = await Promise.all(linked.map(async file => ({
-      content: await fetchFileContent(file), fileUrl: storageUrl(file),
-    })));
-    if (fileContents.some(file => !file.content.mimeType)) {
+
+    // Guests are restricted to registered attachments by the receipt and lead
+    // binding above. Staff file reads also pass through Storage row policies.
+    const storage = access.kind === "staff"
+      ? createClient(SUPABASE_URL, Deno.env.get("SUPABASE_ANON_KEY")!, {
+          global: { headers: { Authorization: req.headers.get("Authorization")! } },
+          auth: { persistSession: false, autoRefreshToken: false },
+        }).storage
+      : supabaseAdmin.storage;
+    const fileContents = await Promise.all(linked.map(file => fetchFileContent(file, storage)));
+    if (fileContents.some(file => !file.mimeType)) {
       return Response.json({ error: "A file could not be read. Please retry." }, { status: 422, headers: corsHeaders });
     }
 
@@ -1009,7 +1012,7 @@ Deno.serve(async (req) => {
     console.log(`AI extraction complete. Confidence: ${rawParsed.parsing_confidence}`);
 
     const combinedRawText = fileContents.map((f, i) =>
-      `--- File ${i + 1}: ${f.content.fileName} ---\n${f.content.rawText}`
+      `--- File ${i + 1}: ${f.fileName} ---\n${f.rawText}`
     ).join("\n\n");
 
     const parsed = normalizeItineraryExtraction(rawParsed, combinedRawText, new Date());

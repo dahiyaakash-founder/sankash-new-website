@@ -55,7 +55,7 @@ vi.mock("@/lib/leads-service", () => ({
 
 vi.mock("@/lib/attachments-service", () => ({
   uploadLeadAttachment: uploadLeadAttachmentMock,
-  getAttachmentUrl: (path: string) => "https://example.invalid/" + path,
+  attachmentRef: (id: string) => "attachment:" + id,
 }));
 
 vi.mock("@/lib/activity-service", () => ({
@@ -185,7 +185,7 @@ describe("traveler quote review fallback", () => {
       isDuplicate: false,
     });
     uploadLeadAttachmentMock.mockResolvedValue({
-      storage_path: "lead-1/maldives.pdf",
+      id: "test-file-id", storage_path: "lead-1/maldives.pdf",
     });
     logLeadCreatedMock.mockResolvedValue(undefined);
     triggerItineraryAnalysisMock.mockResolvedValue(null);
@@ -283,9 +283,9 @@ describe("traveler quote review fallback", () => {
     })));
   });
 
-  it("reviews every attachment in the selected order with its own URL", async () => {
-    uploadLeadAttachmentMock.mockImplementationOnce(async () => ({ storage_path: "second.pdf" }))
-      .mockImplementationOnce(async () => ({ storage_path: "first.pdf" }));
+  it("reviews every attachment in the selected order by its registered ID", async () => {
+    uploadLeadAttachmentMock.mockImplementationOnce(async () => ({ id: "second-id", storage_path: "second.pdf" }))
+      .mockImplementationOnce(async () => ({ id: "first-id", storage_path: "first.pdf" }));
     triggerItineraryAnalysisMock.mockResolvedValue(null);
     const { container } = render(<TravelerQuoteUploader />);
     const files = ["first.pdf", "second.pdf"].map(name => new File(["quote"], name, { type: "application/pdf" }));
@@ -294,8 +294,8 @@ describe("traveler quote review fallback", () => {
     fireEvent.click(screen.getByText("Review my trip"));
     await waitFor(() => expect(triggerItineraryAnalysisMock).toHaveBeenCalledTimes(1));
     expect(triggerItineraryAnalysisMock.mock.calls[0][0].files).toEqual([
-      { file_name: "second.pdf", file_url: "https://example.invalid/second.pdf" },
-      { file_name: "first.pdf", file_url: "https://example.invalid/first.pdf" },
+      { file_name: "second.pdf", file_url: "attachment:second-id" },
+      { file_name: "first.pdf", file_url: "attachment:first-id" },
     ]);
   });
 
