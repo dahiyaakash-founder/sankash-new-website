@@ -35,13 +35,13 @@ function exercise(topic,options={}) {
       return {success:true};
     }
     if(options.timeout)throw Error("unknown");
-    add({...data,sender_id:operator,status:options.delivery??"delivered",content:[
+    add({...data,sender_id:null,is_auto_response:true,status:options.delivery??"delivered",content:[
       {type:"BODY",text:plan.rendered.replaceAll("\n","<br />")},
       {type:"BUTTONS",buttons:options.noButton?[]:[{type:"QUICK_REPLY",text:"Hi"}]},
     ]});
     if(options.stopAfterSend)add({type:"whatsapp",sender_id:null,message_type:"text",content:{text:"Stop"}});
     owner=operator;
-    return {success:true,data:{chat_id:pin}};
+    return {success:"message sent to client",data:{chat_id:pin}};
   };
   return {plan,writes,run:()=>dispatchPinnedPilot({pin,mobile,operator,plan,permitted:async()=>true,
     request,delay:async()=>{}})};
@@ -60,10 +60,13 @@ for (const [topic,kind,label,owner] of [
   const [send,note,put]=f.writes;
   assert.equal(send.type,"whatsapp");
   assert.equal(send.message_type,"template");
-  assert.ok(send.content.text.includes(kind));
-  assert.ok(send.content.text.includes(owner.name));
-  assert.ok(send.content.text.includes("\n\nReply STOP"));
-  assert.doesNotMatch(send.content.text,/SK-|9000000002|INTERNAL|trial@/);
+  assert.equal(send.payload.to,"91"+mobile);
+  assert.equal(send.payload.template.to_and_components,undefined);
+  assert.equal(send.payload.template.components[0].type,"body");
+  assert.ok(f.plan.rendered.includes(kind));
+  assert.ok(f.plan.rendered.includes(owner.name));
+  assert.ok(f.plan.rendered.includes("\n\nReply STOP"));
+  assert.doesNotMatch(f.plan.rendered,/SK-|9000000002|INTERNAL|trial@/);
   assert.equal(note.type,"note");
   assert.ok(note.content.text.includes(label));
   assert.ok(note.content.text.includes("+91"+mobile));

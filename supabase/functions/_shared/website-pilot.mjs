@@ -20,10 +20,10 @@ export async function dispatchPinnedPilot({plan,operator,pin,mobile,permitted,re
   if (!Number.isSafeInteger(pin) || pin<1 || !Number.isSafeInteger(operator) || operator<1 || team.includes(operator) ||
     !team.includes(owner) || !/^SK-[0-9A-F]{12}$/.test(ref) || !/^[6-9]\d{9}$/.test(mobile) ||
     send?.type!=="whatsapp" || send.message_type!=="template" || send.chat_id!==pin ||
-    send.integrated_number!=="919289306006" || send.content?.text!==rendered ||
+    send.integrated_number!=="919289306006" || norm(send.content?.[0]?.text)!==norm(rendered) ||
     !rendered || /SK-|WEBSITE LEAD|INTERNAL TEST/.test(rendered) || rendered.includes(mobile) ||
     send.payload?.template?.name!==(owner===630635?"sk_website_tnpl_v2":"sk_website_enquiry_v2") ||
-    JSON.stringify(send.payload?.template?.to_and_components?.map(c=>c.to))!==JSON.stringify([["91"+mobile]]) ||
+    send.payload?.to!=="91"+mobile || send.payload.recipient_type!=="individual" || send.payload.template.to_and_components!=null ||
     note?.chat_id!==pin || note.type!=="note" || !note.content?.text.includes(ref) ||
     !note.content.text.includes("INTERNAL TEST") || !note.content.text.includes(mobile)) return review("invalid_job");
   let channel, stage="preflight";
@@ -59,12 +59,12 @@ export async function dispatchPinnedPilot({plan,operator,pin,mobile,permitted,re
     if (!await permitted()) return review("no_permission");
     stage="send_unconfirmed";
     const sent=await request("/v2/send/",send,"POST");
-    if (sent?.success!==true || (sent.data?.chat_id!=null && Number(sent.data.chat_id)!==pin)) return review(stage);
+    if (!sent?.success || (sent.data?.chat_id!=null && Number(sent.data.chat_id)!==pin)) return review(stage);
     const inspect=async()=>{
       const state=await check();
       const fresh=state.rows.filter(r=>!seen.has(r.id) && !r.message.is_deleted);
       const out=fresh.filter(({message:m})=>m.type==="whatsapp" && m.message_type!=="activity" && (m.sender_id!=null || m.status));
-      if (out.length>1 || (out.length && (out[0].message.sender_id!==operator ||
+      if (out.length>1 || (out.length && ((out[0].message.sender_id!==operator && !(out[0].message.sender_id==null && out[0].message.is_auto_response===true)) ||
         (out[0].message.message_type!=="template" && out[0].message.message_type!=="text")))) throw Error("thread_changed");
       const m=out[0]?.message;
       const body=m?.message_type==="template" && Array.isArray(m.content)
@@ -89,7 +89,7 @@ export async function dispatchPinnedPilot({plan,operator,pin,mobile,permitted,re
     stage="note_unconfirmed";
     if (!await permitted()) return review("no_permission");
     const saved=await request("/v2/send/",note,"POST");
-    if (saved?.success!==true) return review(stage);
+    if (!saved?.success) return review(stage);
     proof=await inspect();
     for(let i=0;i<2 && !proof.stop && !proof.saved;i++) {
       await delay(900);proof=await inspect();
