@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { quotePath, signStaffDocument, uploadLeadAttachment } from "@/lib/attachments-service";
+import { quotePath } from "../../supabase/functions/_shared/trip-files";
+import { signStaffDocument, uploadLeadAttachment } from "@/lib/attachments-service";
 import { saveReviewSession } from "@/lib/trip-review-session";
 
 const mocks = vi.hoisted(() => ({
@@ -40,6 +41,13 @@ describe("private travel documents", () => {
     await signStaffDocument({ quoteRef: "quote:stay.pdf" });
     expect(mocks.bucket).toHaveBeenCalledWith("quote-files");
     expect(mocks.sign).toHaveBeenCalledWith("stay.pdf", 60, undefined);
+  });
+
+  it("uses a private key for the older storage hostname and rejects other projects", async () => {
+    const old = original.replace(project, "https://getrckogktmhklqtsjmu.supabase.co");
+    await signStaffDocument({ quoteRef: old });
+    expect(mocks.sign).toHaveBeenCalledWith("stay.pdf", 60, undefined);
+    expect(quotePath(original.replace(project, "https://other.supabase.co"), project)).toBeNull();
   });
 
   it("refuses foreign links and mismatched lead folders before signing", async () => {

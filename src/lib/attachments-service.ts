@@ -1,6 +1,7 @@
 /**
  * Lead attachments service — handles file uploads and attachment records.
  */
+import { quotePath } from "../../supabase/functions/_shared/trip-files";
 import { reviewToken } from "./trip-review-session";
 import { supabase } from "@/integrations/supabase/client";
 
@@ -100,18 +101,13 @@ export async function fetchLeadAttachments(leadId: string): Promise<LeadAttachme
 // A file reference identifies a row for the analysis service. It is not a link.
 export const attachmentRef = (id: string) => "attachment:" + id;
 
-export function quotePath(ref: string, project: string): string | null {
-  const historical = new URL(project).origin + "/storage/v1/object/public/quote-files/";
-  const path = ref.startsWith("quote:") ? ref.slice(6) :
-    ref.startsWith(historical) ? ref.slice(historical.length) : "";
-  return /^[a-zA-Z0-9_-][a-zA-Z0-9._-]{0,239}$/.test(path) && !path.includes("..") ? path : null;
-}
+export const storedQuotePath = (ref: string) => quotePath(ref, import.meta.env.VITE_SUPABASE_URL);
 
 export type StaffDocument = { leadId: string; storagePath: string } | { quoteRef: string };
 
 export async function signStaffDocument(doc: StaffDocument, downloadAs?: string) {
   const bucket = "quoteRef" in doc ? "quote-files" : "lead-attachments";
-  const path = "quoteRef" in doc ? quotePath(doc.quoteRef, import.meta.env.VITE_SUPABASE_URL)
+  const path = "quoteRef" in doc ? storedQuotePath(doc.quoteRef)
     : doc.storagePath.startsWith(doc.leadId + "/") &&
       /^[a-zA-Z0-9_-][a-zA-Z0-9._-]{0,239}$/.test(doc.storagePath.slice(doc.leadId.length + 1)) &&
       !doc.storagePath.includes("..") ? doc.storagePath : null;

@@ -11,6 +11,20 @@ export interface TripFile {
   name: string;
 }
 
+// Both addresses appear on historical SanKash leads. Resolve only the object
+// name, then always read from this project's private bucket under staff RLS.
+export function quotePath(ref: string, project: string): string | null {
+  const origins = [
+    new URL(project).origin,
+    "https://getrckogktmhklqtsjmu.supabase.co",
+    "https://c--1a153cfa-0f25-4006-8564-64fa3ad6a462-prod.lovable.cloud",
+  ];
+  const prefix = origins.map(origin => origin + "/storage/v1/object/public/quote-files/")
+    .find(value => ref.startsWith(value));
+  const leaf = ref.startsWith("quote:") ? ref.slice(6) : prefix ? ref.slice(prefix.length) : "";
+  return /^[a-zA-Z0-9_-][a-zA-Z0-9._-]{0,239}$/.test(leaf) && !leaf.includes("..") ? leaf : null;
+}
+
 // Input identifiers never become network destinations. Resolve an attachment
 // against the rows of this lead. Only staff may use the legacy quote fallback.
 export function selectTripFiles(
@@ -28,10 +42,9 @@ export function selectTripFiles(
     let path: string;
     if (staffQuote && ref === staffQuote && attachmentId == null) {
       bucket = "quote-files";
-      const legacy = prefix + "quote-files/";
-      if (ref.startsWith(legacy)) path = ref.slice(legacy.length);
-      else if (ref.startsWith("quote:")) path = ref.slice(6);
-      else return null;
+      const quote = quotePath(ref, project);
+      if (!quote) return null;
+      path = quote;
     } else {
       const row = attachments.find(a => uuid(a.id) && (ref === "attachment:" + a.id ||
         ref === prefix + "lead-attachments/" + a.storage_path));
