@@ -1,3 +1,5 @@
+import { getTripAccess } from "../_shared/trip-authority.ts";
+import { failure } from "../_shared/trip-access.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.4";
 import {
   refreshLeadTripIntelligence,
@@ -41,19 +43,23 @@ Deno.serve(async (req) => {
     return new Response("ok", { headers: corsHeaders });
   }
 
+  if (req.method !== "POST") return failure(corsHeaders, 405);
+
   try {
-    const body = (await req.json().catch(() => ({}))) as RefreshRequest;
+    const body = (req.body === null ? {} : await req.json().catch(() => null)) as RefreshRequest;
+    const access = await getTripAccess(req, body, "refresh");
+    if (!access) return failure(corsHeaders);
     const supabaseAdmin = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
 
-    if (body.lead_id) {
+    if (access.kind !== "queue") {
       const result = await refreshLeadTripIntelligence({
         supabaseAdmin,
-        leadId: body.lead_id,
-        reason: body.reason ?? "manual_refresh",
+        leadId: access.leadId,
+        reason: access.kind === "guest" ? "build_trip_created" : body.reason ?? "manual_refresh",
       });
-      triggerOutcomeLearning(body.lead_id);
+      triggerOutcomeLearning(access.leadId);
 
-      return new Response(JSON.stringify({ success: true, mode: "single", result }), {
+      return new Response(JSON.stringify({ success: true, mode: "single", result: access.kind === "guest" ? undefined : result }), {
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }
@@ -90,7 +96,7 @@ Deno.serve(async (req) => {
     });
   } catch (error) {
     console.error("refresh-trip-intelligence error:", error);
-    return new Response(JSON.stringify({ error: (error as Error).message }), {
+    return new Response(JSON.stringify({ error: "We could not complete your request. Please try again." }), {
       status: 500,
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });

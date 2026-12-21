@@ -46,9 +46,11 @@ export default function TripPricingRequest({ leadId, fileCount, status, onStatus
           requested_action: "trip_pricing_callback",
         },
       });
-    } catch {
+    } catch (cause) {
       onStatus("idle");
-      setError("We couldn’t confirm the callback. Your plan is saved. Try again or use Talk to us.");
+      const expired = (cause as { context?: { status?: number } })?.context?.status === 403;
+      setError(expired ? "Your plan is saved, but this session has ended. Contact us to request a callback."
+        : "We couldn’t confirm the callback. Your plan is saved. Try again or use Talk to us.");
       return;
     }
     onStatus("saved");
@@ -85,7 +87,9 @@ export default function TripPricingRequest({ leadId, fileCount, status, onStatus
           <Input id={id + "-phone"} type="tel" autoComplete="tel" required maxLength={18}
             placeholder="10-digit mobile" value={mobile} disabled={busy} onChange={e => setMobile(e.target.value)} />
           <p className="text-xs text-muted-foreground">By requesting a call you agree that SanKash can call you about this trip.</p>
-          {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
+          {error && <p role="alert" className="text-xs text-destructive">
+            {error} <a href="/contact" target="_blank" rel="noopener noreferrer" className="underline">Talk to us</a>
+          </p>}
           <div className="flex gap-2 flex-wrap">
             <Button disabled={busy} type="submit" className={busy ? "sk-busy" : "sk-press"}>
               {busy ? "Requesting…" : "Request a call"}

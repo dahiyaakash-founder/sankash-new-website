@@ -471,7 +471,9 @@ const TravelerQuoteUploader = () => {
       setLeadSubmitted(true);
     } catch (err: any) {
       console.error("Lead creation failed:", err);
-      setLeadError("Something went wrong. Please try again.");
+      setLeadError(err?.context?.status === 403
+        ? "This review session has ended. Start a new review or ask our team to call you."
+        : "We couldn’t confirm your request. Try again or contact our team.");
       trackLeadFormError({
         form_context: analyticsFormContext,
         error_type: "submission_failed",
@@ -829,7 +831,9 @@ const TravelerQuoteUploader = () => {
                     className="h-11"
                   />
                 </div>
-                {leadError && <p role="alert" className="text-xs text-destructive font-medium">{leadError}</p>}
+                {leadError && <p role="alert" className="text-xs text-destructive font-medium">
+                  {leadError} <a href="/contact" target="_blank" rel="noopener noreferrer" className="underline">Talk to us</a>
+                </p>}
                 <Button type="submit" size="lg" className={leadSubmitting?"sk-busy w-full gap-2 h-12":"w-full gap-2 h-12"} disabled={leadSubmitting}>
                   {leadSubmitting ? (
                     <><Loader2 size={14} className="animate-spin" /> Submitting…</>

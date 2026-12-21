@@ -89,3 +89,21 @@ describe("submission response contracts", () => {
     });
   });
 });
+
+it("uses the new trip's private receipt for a callback without including it in the lead", async () => {
+  rpc.mockResolvedValueOnce({ data: { id: "test-trip", review_token: "test-proof", is_duplicate: false }, error: null });
+  const trip = await createLeadWithDedup({ full_name: "Example", lead_source_type: "itinerary_upload" });
+  expect(JSON.stringify(trip)).not.toContain("test-proof");
+  invoke.mockResolvedValueOnce({ data: { success: true }, error: null });
+  await captureTravelerContact({ lead_id: trip.lead.id, full_name: "Example", mobile_number: "9876543210" });
+  expect(invoke).toHaveBeenLastCalledWith("capture-traveler-contact",
+    { body: expect.objectContaining({ lead_id: "test-trip", review_token: "test-proof" }) });
+});
+
+it("never grants a session from a matched or duplicate submission", async () => {
+  rpc.mockResolvedValueOnce({ data: { id: "duplicate", review_token: "invalid", is_duplicate: true }, error: null });
+  await createLeadWithDedup({ full_name: "Example", lead_source_type: "contact_form" });
+  invoke.mockResolvedValueOnce({ data: { success: true }, error: null });
+  await captureTravelerContact({ lead_id: "duplicate", full_name: "Example", mobile_number: "9876543210" });
+  expect(invoke.mock.calls[invoke.mock.calls.length - 1]?.[1].body).not.toHaveProperty("review_token");
+});

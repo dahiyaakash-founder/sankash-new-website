@@ -1,3 +1,6 @@
+import { selectTripFiles, type TripFile } from "../_shared/trip-files.ts";
+import { getTripAccess } from "../_shared/trip-authority.ts";
+import { failure } from "../_shared/trip-access.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.4";
 import { unzipSync } from "https://esm.sh/fflate@0.8.2";
 import {
@@ -813,10 +816,15 @@ function getFileType(fileName: string): "image" | "pdf" | "docx" | "text" {
   return "text";
 }
 
-async function fetchFileContent(fileUrl: string, fileName: string): Promise<FileContent> {
+function storageUrl(file: TripFile) {
+  return new URL(SUPABASE_URL).origin + "/storage/v1/object/public/" + file.bucket + "/" + file.path;
+}
+
+async function fetchFileContent(file: TripFile): Promise<FileContent> {
+  const fileName = file.name;
   const fileType = getFileType(fileName);
   try {
-    const resp = await fetch(fileUrl);
+    const resp = await fetch(storageUrl(file), { redirect: "error" });
     if (!resp.ok) throw new Error(`Fetch failed: ${resp.status}`);
     const arrayBuf = await resp.arrayBuffer();
     const fileBytes = new Uint8Array(arrayBuf);
@@ -957,13 +965,18 @@ Deno.serve(async (req) => {
     return new Response("ok", { headers: corsHeaders });
   }
 
+  if (req.method !== "POST") return failure(corsHeaders, 405);
+
   try {
-    const body: AnalysisRequest = await req.json();
-    const { lead_id, attachment_id, audience_type } = body;
+    const body: AnalysisRequest = await req.json().catch(() => null);
+    const access = await getTripAccess(req, body, "analyze");
+    if (!access || access.kind === "queue") return failure(corsHeaders);
+    const lead_id = access.leadId;
+    const { attachment_id, audience_type } = body;
 
     let fileInputs: FileInput[] = [];
     if (body.files && body.files.length > 0) {
-      fileInputs = body.files.slice(0, 5);
+      fileInputs = body.files;
     } else if (body.file_url && body.file_name) {
       fileInputs = [{ file_url: body.file_url, file_name: body.file_name }];
     }
@@ -977,10 +990,20 @@ Deno.serve(async (req) => {
 
     const supabaseAdmin = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
 
-    console.log(`Processing ${fileInputs.length} file(s) for lead: ${lead_id}`);
-    const fileContents = await Promise.all(
-      fileInputs.map(f => fetchFileContent(f.file_url, f.file_name).then(content => ({ content, fileUrl: f.file_url })))
-    );
+    const [lead, attachments] = await Promise.all([
+      supabaseAdmin.from("leads").select("quote_file_url").eq("id", lead_id).single(),
+      supabaseAdmin.from("lead_attachments").select("id, storage_path").eq("lead_id", lead_id),
+    ]);
+    if (lead.error || !lead.data || attachments.error) return failure(corsHeaders);
+    const linked = selectTripFiles(SUPABASE_URL, lead_id, fileInputs, attachments.data ?? [],
+      lead.data.quote_file_url, attachment_id);
+    if (!linked) return failure(corsHeaders);
+    const fileContents = await Promise.all(linked.map(async file => ({
+      content: await fetchFileContent(file), fileUrl: storageUrl(file),
+    })));
+    if (fileContents.some(file => !file.content.mimeType)) {
+      return Response.json({ error: "A file could not be read. Please retry." }, { status: 422, headers: corsHeaders });
+    }
 
     const rawParsed = await analyzeWithAI(fileContents);
     console.log(`AI extraction complete. Confidence: ${rawParsed.parsing_confidence}`);
@@ -1132,14 +1155,14 @@ Deno.serve(async (req) => {
       success: true,
       analysis: result,
       traveler_output: refreshResult?.traveler_output ?? null,
-      ops_summary: refreshResult?.ops_summary ?? null,
+      ops_summary: access.kind === "guest" ? undefined : refreshResult?.ops_summary ?? null,
       fast_path_deferred_rollups: refreshResult?.fast_path_deferred_rollups ?? true,
     }), {
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
   } catch (err) {
     console.error("analyze-itinerary error:", err);
-    return new Response(JSON.stringify({ error: (err as Error).message }), {
+    return new Response(JSON.stringify({ error: "We could not complete your request. Please try again." }), {
       status: 500,
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });

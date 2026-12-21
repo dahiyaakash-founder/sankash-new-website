@@ -1,6 +1,7 @@
 /**
  * Lead attachments service — handles file uploads and attachment records.
  */
+import { reviewToken } from "./trip-review-session";
 import { supabase } from "@/integrations/supabase/client";
 
 export interface LeadAttachment {
@@ -32,8 +33,8 @@ export async function uploadLeadAttachment(
   leadId: string,
   options?: { sourceType?: string; uploadedBy?: string | null }
 ): Promise<LeadAttachment> {
-  const ext = file.name.split(".").pop() ?? "bin";
-  const storagePath = `${leadId}/${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`;
+  const ext = file.name.match(/\.([a-zA-Z0-9]{1,12})$/)?.[1] ?? "bin";
+  const storagePath = `${leadId}/${crypto.randomUUID()}.${ext}`;
 
   const { error: uploadError } = await supabase.storage
     .from("lead-attachments")
@@ -43,20 +44,23 @@ export async function uploadLeadAttachment(
   const category = inferCategory(file.name, options?.sourceType);
 
   const attachmentId = crypto.randomUUID();
-  const { error } = await supabase
-    .from("lead_attachments" as any)
-    .insert({
-      id: attachmentId,
-      lead_id: leadId,
-      storage_path: storagePath,
-      file_name: file.name,
-      mime_type: file.type || null,
-      file_size: file.size,
-      category,
+  const token = reviewToken(leadId);
+  if (token) {
+    const { data, error } = await supabase.rpc("register_trip_attachment" as any, {
+      _lead_id: leadId, _token: token, _id: attachmentId, _storage_path: storagePath,
+      _file_name: file.name, _mime_type: file.type || null, _file_size: file.size, _category: category,
+    } as any);
+    if (error) throw error;
+    if (data !== attachmentId) throw new Error("Upload registration was not confirmed.");
+  } else {
+    // Staff uploads remain subject to the caller's own row permissions.
+    const { error } = await supabase.from("lead_attachments" as any).insert({
+      id: attachmentId, lead_id: leadId, storage_path: storagePath, file_name: file.name,
+      mime_type: file.type || null, file_size: file.size, category,
       uploaded_by: options?.uploadedBy ?? null,
     } as any);
-
-  if (error) throw error;
+    if (error) throw error;
+  }
 
   // Log activity (fire-and-forget, no .select() needed)
   await supabase.from("lead_activity" as any).insert({

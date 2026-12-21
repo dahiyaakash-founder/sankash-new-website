@@ -1,3 +1,5 @@
+import { getTripAccess } from "../_shared/trip-authority.ts";
+import { failure } from "../_shared/trip-access.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.4";
 import {
   refreshLeadTripIntelligence,
@@ -32,9 +34,13 @@ Deno.serve(async (req) => {
     return new Response("ok", { headers: corsHeaders });
   }
 
+  if (req.method !== "POST") return failure(corsHeaders, 405);
+
   try {
-    const body = await req.json() as CaptureTravelerContactRequest;
-    const leadId = body.lead_id;
+    const body = await req.json().catch(() => null) as CaptureTravelerContactRequest;
+    const access = await getTripAccess(req, body, "contact");
+    if (!access || access.kind === "queue") return failure(corsHeaders);
+    const leadId = access.leadId;
     const fullName = body.full_name?.trim();
     const phone = normalizePhone(body.mobile_number ?? "");
     const email = body.email?.trim() || null;
@@ -42,7 +48,7 @@ Deno.serve(async (req) => {
       ? body.intent_snapshot as Record<string, unknown>
       : null;
 
-    if (!leadId || !fullName || phone.length !== 10) {
+    if (!leadId || !fullName || !/^[6-9]\d{9}$/.test(phone)) {
       return new Response(JSON.stringify({ error: "lead_id, full_name, and a valid mobile_number are required" }), {
         status: 400,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
@@ -52,7 +58,7 @@ Deno.serve(async (req) => {
     const supabaseAdmin = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
     const { data: lead, error: leadError } = await supabaseAdmin
       .from("leads")
-      .select("id, lead_source_page, audience_type, metadata_json, mobile_number, email")
+      .select("id, full_name, lead_source_page, lead_source_type, audience_type, metadata_json, mobile_number, email")
       .eq("id", leadId)
       .single();
 
@@ -62,7 +68,15 @@ Deno.serve(async (req) => {
       ? lead.metadata_json as Record<string, unknown>
       : {};
 
-    if (lead.lead_source_page !== "for-travelers") {
+    // A response can get lost after the transaction commits. A matching
+    // retry from the original session should confirm the same callback.
+    if (lead.lead_source_page === "for-travelers" && lead.lead_source_type === "traveler_quote_unlock"
+      && metadata.unlocked_from_existing_itinerary === true && lead.mobile_number === phone
+      && lead.full_name === fullName && lead.email === email) {
+      return Response.json({ success: true, lead: { id: leadId } }, { headers: corsHeaders });
+    }
+
+    if (lead.lead_source_page !== "for-travelers" || lead.lead_source_type !== "itinerary_upload") {
       return new Response(JSON.stringify({ error: "This lead cannot be updated through the public traveler flow" }), {
         status: 403,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
@@ -96,10 +110,14 @@ Deno.serve(async (req) => {
         },
       })
       .eq("id", leadId)
-      .select()
-      .single();
+      .eq("lead_source_type", "itinerary_upload")
+      .is("mobile_number", null)
+      .is("email", null)
+      .select("id")
+      .maybeSingle();
 
     if (updateError) throw updateError;
+    if (!updatedLead) return failure(corsHeaders, 409);
 
     await supabaseAdmin.from("lead_activity").insert({
       lead_id: leadId,
@@ -118,7 +136,7 @@ Deno.serve(async (req) => {
     });
   } catch (error) {
     console.error("capture-traveler-contact error:", error);
-    return new Response(JSON.stringify({ error: (error as Error).message }), {
+    return new Response(JSON.stringify({ error: "We could not complete your request. Please try again." }), {
       status: 500,
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
