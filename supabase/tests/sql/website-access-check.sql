@@ -9,7 +9,7 @@ DECLARE
   _take text := 'public.take_website_hello_access_check(text)';
   _idle text := 'private.website_hello_access_idle(timestamptz)';
   _tbl text := 'private.website_hello_access_checks';
-  _n text; _n2 text; _b boolean; _before jsonb; _acl jsonb; _wake text := pg_catalog.gen_random_uuid()::text;
+  _n text; _n2 text; _b boolean; _t boolean; _before jsonb; _acl jsonb; _wake text := pg_catalog.gen_random_uuid()::text;
 BEGIN
   IF EXISTS (SELECT FROM private.website_hello_jobs) OR EXISTS (SELECT FROM private.website_hello_wakes)
      OR EXISTS (SELECT FROM private.website_hello_access_checks)
@@ -20,11 +20,11 @@ BEGIN
   IF NOT EXISTS (SELECT FROM private.website_hello_settings WHERE id) THEN
     BEGIN PERFORM private.mint_website_hello_access_check(); _b := false;
     EXCEPTION WHEN insufficient_privilege THEN _b := true; END;
-    r := r || jsonb_build_object('missing_settings_fail_closed', _b
-      AND NOT public.take_website_hello_access_check(pg_catalog.repeat('a', 64)));
+    _t := public.take_website_hello_access_check(pg_catalog.repeat('a', 64));
+    r := r || jsonb_build_object('missing_settings_fail_closed', _b AND NOT _t);
     INSERT INTO private.website_hello_settings (id, mode) VALUES (true, 'off');
   END IF;
-  SELECT pg_catalog.to_jsonb(s) INTO _before FROM private.website_hello_settings s WHERE s.id;
+  SELECT pg_catalog.to_jsonb(s) - 'updated_at' INTO _before FROM private.website_hello_settings s WHERE s.id;
   SELECT pg_catalog.jsonb_agg(pg_catalog.to_jsonb(c.relacl::text) ORDER BY c.relname) INTO _acl
     FROM pg_catalog.pg_class c WHERE c.relnamespace = 'private'::regnamespace AND c.relname <> 'website_hello_access_checks';
 
@@ -67,23 +67,25 @@ BEGIN
   r := r || jsonb_build_object('window_cannot_exceed_60s', _b);
 
   -- Invalid, malformed and cross-purpose values never succeed and never burn the pending one.
-  r := r || jsonb_build_object('wrong_or_malformed_refused',
-    NOT public.take_website_hello_access_check(NULL) AND NOT public.take_website_hello_access_check('')
-    AND NOT public.take_website_hello_access_check(pg_catalog.upper(_n))
-    AND NOT public.take_website_hello_access_check(_n || '0')
-    AND NOT public.take_website_hello_access_check(pg_catalog.repeat('a', 64))
-    AND NOT public.take_website_hello_access_check(private.website_hello_hash(_n))
+  _t := false;
+  FOREACH _n2 IN ARRAY ARRAY[NULL, '', pg_catalog.upper(_n), _n || '0', pg_catalog.repeat('a', 64), private.website_hello_hash(_n)] LOOP
+    _t := _t OR public.take_website_hello_access_check(_n2);
+  END LOOP;
+  r := r || jsonb_build_object('wrong_or_malformed_refused', NOT _t
     AND (SELECT count(*) = 1 FROM private.website_hello_access_checks));
-  r := r || jsonb_build_object('nonce_is_not_a_wake', NOT public.take_website_hello_wake(_n)
+  _t := public.take_website_hello_wake(_n);
+  r := r || jsonb_build_object('nonce_is_not_a_wake', NOT _t
     AND (SELECT count(*) = 1 FROM private.website_hello_access_checks));
   INSERT INTO private.website_hello_wakes (token_hash, created_at)
   VALUES (private.website_hello_hash(_wake), pg_catalog.clock_timestamp() - interval '61 seconds');
-  r := r || jsonb_build_object('wake_is_not_a_nonce', NOT public.take_website_hello_access_check(_wake)
+  _t := public.take_website_hello_access_check(_wake);
+  r := r || jsonb_build_object('wake_is_not_a_nonce', NOT _t
     AND (SELECT count(*) = 1 FROM private.website_hello_wakes));
   DELETE FROM private.website_hello_wakes;
 
   -- Single use, then replay refused.
-  r := r || jsonb_build_object('used_once', public.take_website_hello_access_check(_n)
+  _t := public.take_website_hello_access_check(_n);
+  r := r || jsonb_build_object('used_once', _t
     AND NOT EXISTS (SELECT FROM private.website_hello_access_checks));
   r := r || jsonb_build_object('replay_refused', NOT public.take_website_hello_access_check(_n));
 
@@ -91,7 +93,8 @@ BEGIN
   _n := private.mint_website_hello_access_check();
   UPDATE private.website_hello_access_checks
      SET created_at = created_at - interval '61 seconds', expires_at = expires_at - interval '61 seconds';
-  r := r || jsonb_build_object('expired_refused', NOT public.take_website_hello_access_check(_n)
+  _t := public.take_website_hello_access_check(_n);
+  r := r || jsonb_build_object('expired_refused', NOT _t
     AND NOT EXISTS (SELECT FROM private.website_hello_access_checks));
   -- An expired leftover does not block a new mint.
   INSERT INTO private.website_hello_access_checks (nonce_hash, created_at, expires_at)
@@ -101,7 +104,8 @@ BEGIN
 
   -- A live wake blocks both use and mint; the matching nonce is still spent.
   INSERT INTO private.website_hello_wakes (token_hash) VALUES (private.website_hello_hash(_wake));
-  r := r || jsonb_build_object('live_wake_blocks_use', NOT public.take_website_hello_access_check(_n)
+  _t := public.take_website_hello_access_check(_n);
+  r := r || jsonb_build_object('live_wake_blocks_use', NOT _t
     AND NOT EXISTS (SELECT FROM private.website_hello_access_checks));
   BEGIN _n := private.mint_website_hello_access_check(); _b := false;
   EXCEPTION WHEN insufficient_privilege THEN _b := true; END;
@@ -114,7 +118,8 @@ BEGIN
     'dispatch_enabled = true', 'mode = ''pilot''', 'mode = ''live''', 'inbox_mode = ''pilot''', 'inbox_mode = ''live''']) LOOP
     _n := private.mint_website_hello_access_check();
     EXECUTE 'UPDATE private.website_hello_settings SET ' || _n2 || ' WHERE id';
-    _b := _b AND NOT public.take_website_hello_access_check(_n)
+    _t := public.take_website_hello_access_check(_n);
+    _b := _b AND NOT _t
       AND NOT EXISTS (SELECT FROM private.website_hello_access_checks);
     BEGIN PERFORM private.mint_website_hello_access_check(); _b := false;
     EXCEPTION WHEN insufficient_privilege THEN NULL; END;
@@ -144,13 +149,15 @@ BEGIN
   RESET ROLE;
   r := r || jsonb_build_object('service_role_can_use_once', _b AND NOT EXISTS (SELECT FROM private.website_hello_access_checks));
 
+  _t := public.claim_website_hello() IS NULL;
+  _t := public.claim_website_hello_pilot() IS NULL AND _t;
   -- Nothing else moved: settings, other private grants, jobs and wakes.
   r := r || jsonb_build_object('no_side_effects',
-    (SELECT pg_catalog.to_jsonb(s) = _before FROM private.website_hello_settings s WHERE s.id)
+    (SELECT pg_catalog.to_jsonb(s) - 'updated_at' = _before FROM private.website_hello_settings s WHERE s.id)
     AND _acl IS NOT DISTINCT FROM (SELECT pg_catalog.jsonb_agg(pg_catalog.to_jsonb(c.relacl::text) ORDER BY c.relname)
           FROM pg_catalog.pg_class c WHERE c.relnamespace = 'private'::regnamespace AND c.relname <> 'website_hello_access_checks')
     AND NOT EXISTS (SELECT FROM private.website_hello_jobs) AND NOT EXISTS (SELECT FROM private.website_hello_wakes)
-    AND public.claim_website_hello() IS NULL AND public.claim_website_hello_pilot() IS NULL);
+    AND _t);
 
   RAISE EXCEPTION 'ACCESS_SQL_RESULTS % ALL_PASS=% COUNT=%', r,
     (SELECT bool_and(value = 'true'::jsonb) FROM jsonb_each(r)), (SELECT count(*) FROM jsonb_object_keys(r));
