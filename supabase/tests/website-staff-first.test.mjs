@@ -54,6 +54,7 @@ function world(changes={}) {
       if(data.chat_id!==null){assert.equal(data.chat_id,17);assert.equal(w.cardOwner,task.agent);}
       w.posts.push(data.content.text);
       if(w.lostBrief && w.posts.length===2)throw Error("lost");
+      if(w.receipt && w.posts.length===2)return w.receipt();
       return ok({success:true,data:{chat_id:17}});
     }
     assert.equal(init.headers.authkey,settings.MSG91_AUTHKEY);
@@ -93,9 +94,14 @@ function world(changes={}) {
     if(u.searchParams.get("cc_inboxes")==="65737"){
       if(!w.posts.length)return ok(empty);
       settle();
+      // Reads after the one staff brief post can be replaced, to model what the inbox really shows.
+      const seen=w.posts.length===2?(w.briefReads=(w.briefReads??0)+1):0;
+      const shown=seen && w.briefRow?w.briefRow(w,seen):undefined;
+      if(shown===null)return ok(empty);
+      if(shown instanceof Response)return shown;
       return one({id:17,origin:"chat",customer_name:w.client.customer_name,inbox_ids:[{origin:"chat",inbox_id:56619}],
         is_blocked:false,is_deleted:false,assignee_type:w.cardOwner?"agent":null,assignee_id:w.cardOwner,
-        last_message_by:"client",last_message:{message:{content:{text:w.posts.at(-1)}}},...w.override});
+        last_message_by:"client",last_message:{message:{content:{text:w.posts.at(-1)}}},...w.override,...shown});
     }
     assert.equal(u.searchParams.get("cc_inboxes"),"65514");
     if(!w.reading || u.searchParams.get("type")!=="open" || !w.last)return ok(empty);
@@ -403,4 +409,165 @@ test("the helper refuses bulk, unmapped or unkeyed input before any request",asy
     assert.equal(await assignTicket(channel,agent,key,http),"assign_bad_input");
   assert.equal(calls,0);
   assert.equal(await assignTicket(42,630633,"k",async()=>({type:"opaqueredirect",status:0})),"assign_redirect");
+});
+
+// The second widget post on the already verified, assigned private ticket.
+// Its answer is only a receipt: the independent strict read decides. All synthetic.
+const noConsent=w=>{
+  w.env.WEBSITE_HELLO_MODE=w.env.WEBSITE_DESK_MODE="live";delete w.env.WEBSITE_HELLO_PILOT_HASH;
+  Object.assign(w.task,{pilot:false,opted:false});
+  Object.assign(w.task.lead,{full_name:"Test Person",message:"Please call after 3",metadata_json:{enquiry_destination:"Maldives"}});
+};
+const briefWrites=w=>w.calls.filter(c=>c[0]!=="GET" && !(c[1]==="/v2/pubnub-channels/list/"));
+const readsAfterBrief=w=>{
+  const at=w.calls.findLastIndex(c=>c[1]==="/v2/send/");
+  return w.calls.slice(at+1).filter(c=>c[0]==="GET" && c[1].endsWith("/tickets/")).length;
+};
+const onceOnly=async w=>{
+  // One placeholder, one assignment, one brief. A second wake is refused and adds nothing.
+  const before=briefWrites(w).length;
+  assert.equal(w.posts.length,2);assert.equal(w.cardPuts,1);assert.equal(w.assigned,0);
+  assert.equal(await w.run(),403);
+  assert.equal(briefWrites(w).length,before);assert.equal(w.posts.length,2);assert.equal(w.cardPuts,1);
+};
+const goodReceipts={
+  noData:{success:true},nullData:{success:true,data:null},emptyData:{success:true,data:{}},
+  noIds:{success:true,data:{message_type:"text",created:true}},nullIds:{success:true,chat_id:null,data:{id:null,chat_id:null}},
+  dataChatId:{success:true,data:{chat_id:17}},dataId:{success:true,data:{id:17}},
+  topChatId:{success:true,chat_id:17},everyIdAgrees:{success:true,status:"success",id:17,chat_id:17,data:{id:17,chat_id:17}},
+};
+for(const [label,body] of Object.entries(goodReceipts)){
+  test("staff brief receipt "+label+": opt-in sends once only after the strict read-back",async()=>{
+    const w=world({receipt:()=>ok(body)});
+    assert.equal(await w.run(),204);
+    assert.equal(w.posts[1],staffCard(w.task,w.task.lead,true).text);assert.ok(w.posts[1].includes(ref));
+    assert.equal(w.cardOwner,630633);assert.equal(w.customer.length,1);assert.equal(w.steps.at(-1)[0],"accepted");
+    // Staff first: assignment, then the full brief, then its read-back, and only then the customer message.
+    const at=name=>w.calls.findIndex(c=>c[1].includes(name)), brief=w.calls.findLastIndex(c=>c[1]==="/v2/send/");
+    assert.ok(at("ticket-assign")<brief && brief<at("/bulk/"));
+    assert.ok(w.calls.slice(brief+1,at("/bulk/")).some(c=>c[0]==="GET" && c[1].endsWith("/tickets/")));
+    assert.deepEqual(w.steps.map(([x])=>x).filter(x=>["card","reserve_send"].includes(x)),["card","reserve_send"]);
+    assert.ok(w.calls.slice(0,brief).every(c=>!c[1].includes("whatsapp")));
+    assert.equal(w.briefReads>=1,true);
+    await onceOnly(w);assert.equal(w.customer.length,1);
+  });
+  test("staff brief receipt "+label+": no consent keeps it staff only",async()=>{
+    const w=world({receipt:()=>ok(body)});noConsent(w);
+    assert.equal(await w.run(),204);
+    const {text}=staffCard(w.task,w.task.lead,false);
+    assert.equal(w.posts[1],text);
+    for(const item of ["Test Person","Please call after 3","Maldives","Nanci",ref])assert.ok(text.includes(item),item);
+    assert.equal(w.cardOwner,630633);assert.equal(w.customer.length,0);
+    assert.deepEqual(w.steps.at(-1),["staff_only",{reason:"no_opt_in"}]);
+    assert.ok(w.calls.every(c=>!c[1].includes("whatsapp") && !c[1].endsWith("/bulk/")));
+    assert.ok(readsAfterBrief(w)>=1);
+    await onceOnly(w);assert.equal(w.customer.length,0);
+  });
+}
+test("a delayed inbox view is covered by bounded read-only retries, never by another write",async()=>{
+  const w=world({receipt:()=>ok({success:true}),briefRow:(x,n)=>n<3?{last_message:{message:{content:{text:x.posts[0]}}}}:{}});
+  assert.equal(await w.run(),204);
+  assert.equal(w.briefReads,3);assert.equal(w.steps.at(-1)[0],"accepted");assert.equal(w.customer.length,1);
+  await onceOnly(w);
+});
+const html=()=>new Response("<html>ok</html>");
+const badReceipts={
+  explicitFalse:[()=>ok({success:false}),"brief_receipt_rejected"],
+  falseWithId:[()=>ok({success:false,data:{chat_id:17}}),"brief_receipt_rejected"],
+  failureStatus:[()=>ok({status:"Failure",success:true,data:{chat_id:17}}),"brief_receipt_rejected"],
+  failureMessage:[()=>ok({success:true,message:"Invalid chat",data:{chat_id:17}}),"brief_receipt_rejected"],
+  errorField:[()=>ok({success:true,error:"x",data:{chat_id:17}}),"brief_receipt_rejected"],
+  errorsList:[()=>ok({success:true,errors:["x"]}),"brief_receipt_rejected"],
+  contradictory:[()=>ok({success:true,hasError:true,data:{chat_id:17}}),"brief_receipt_rejected"],
+  nestedFalse:[()=>ok({success:true,data:{success:false,chat_id:17}}),"brief_receipt_rejected"],
+  nestedFailure:[()=>ok({success:true,data:{status:"failed"}}),"brief_receipt_rejected"],
+  nestedError:[()=>ok({success:true,data:{error:{code:1}}}),"brief_receipt_rejected"],
+  statusOnly:[()=>ok({data:{chat_id:17}}),"brief_receipt_rejected"],
+  emptyObject:[()=>ok({}),"brief_receipt_rejected"],
+  successText:[()=>ok({success:"true",data:{chat_id:17}}),"brief_receipt_rejected"],
+  successNumber:[()=>ok({success:1}),"brief_receipt_rejected"],
+  successNull:[()=>ok({success:null}),"brief_receipt_rejected"],
+  listBody:[()=>ok(["ok"]),"brief_receipt_rejected"],
+  dataList:[()=>ok({success:true,data:[]}),"brief_receipt_malformed"],
+  dataListWithId:[()=>ok({success:true,data:[{chat_id:17}]}),"brief_receipt_malformed"],
+  dataText:[()=>ok({success:true,data:"ok"}),"brief_receipt_malformed"],
+  dataNumber:[()=>ok({success:true,data:17}),"brief_receipt_malformed"],
+  otherChat:[()=>ok({success:true,data:{chat_id:18}}),"brief_receipt_conflict"],
+  otherId:[()=>ok({success:true,data:{id:18}}),"brief_receipt_conflict"],
+  splitIds:[()=>ok({success:true,data:{chat_id:17,id:18}}),"brief_receipt_conflict"],
+  topOtherChat:[()=>ok({success:true,chat_id:18}),"brief_receipt_conflict"],
+  topOtherId:[()=>ok({success:true,id:18,data:{chat_id:17}}),"brief_receipt_conflict"],
+  textId:[()=>ok({success:true,data:{chat_id:"17"}}),"brief_receipt_conflict"],
+  zeroId:[()=>ok({success:true,data:{id:0}}),"brief_receipt_conflict"],
+  objectId:[()=>ok({success:true,data:{chat_id:{id:17}}}),"brief_receipt_conflict"],
+  timeout:[timeout,"brief_unconfirmed"],
+  redirect:[()=>{throw new TypeError("redirect");},"brief_unconfirmed"],
+  redirectStatus:[()=>new Response(null,{status:308,headers:{Location:"https://api.phone91.com/v2/send"}}),"brief_unconfirmed"],
+  serverError:[()=>new Response("",{status:502}),"brief_unconfirmed"],
+  notJson:[html,"brief_unconfirmed"],
+  forbidden:[()=>Response.json({success:true,data:{chat_id:17}},{status:403}),"permission"],
+};
+for(const [label,[receipt,code]] of Object.entries(badReceipts)){
+  for(const consent of [true,false]) test("staff brief receipt refused: "+label+(consent?"":" without consent"),async()=>{
+    const w=world({receipt});if(!consent)noConsent(w);
+    await w.run();
+    // Nothing is read as proof, nothing is resent or reassigned, and no customer is contacted.
+    assert.deepEqual(w.steps.at(-1),["review",{reason:code}]);assert.match(code,/^[a-z0-9_]{1,40}$/);
+    assert.equal(readsAfterBrief(w),0);assert.equal(w.briefReads,undefined);
+    assert.equal(w.customer.length,0);assert.ok(!w.steps.some(([x])=>x==="card" || x==="reserve_send"));
+    await onceOnly(w);assert.equal(w.customer.length,0);
+  });
+}
+const shows=(change,by="client")=>x=>{
+  const message={content:{text:x.posts[1]}};const row={last_message_by:by,last_message:{message}};
+  change?.(row,message,x);return row;
+};
+const badReadbacks={
+  stale:[shows((r,m,x)=>m.content.text=x.posts[0]),"brief_readback_mismatch",3],
+  lostWrite:[x=>({last_message:{message:{content:{text:x.posts[0]}}}}),"brief_readback_mismatch",3],
+  wrongText:[shows(r=>r.last_message.message.content.text="INTERNAL TEST ONLY"),"brief_readback_mismatch",3],
+  extraText:[shows((r,m)=>m.content.text+=" "),"brief_readback_mismatch",3],
+  truncated:[shows((r,m)=>m.content.text=m.content.text.slice(0,-ref.length-14)),"brief_readback_mismatch",3],
+  noReference:[shows((r,m)=>m.content.text=m.content.text.replace(ref,"")),"brief_readback_mismatch",3],
+  partial:[shows((r,m)=>m.show_more=true),"brief_readback_mismatch",3],
+  partialContent:[shows((r,m)=>m.content.show_more=true),"brief_readback_mismatch",3],
+  partialOuter:[shows(r=>r.last_message.show_more=true),"brief_readback_mismatch",3],
+  deleted:[shows((r,m)=>m.deleted=true),"brief_readback_mismatch",3],
+  deletedFlag:[shows((r,m)=>m.is_deleted=true),"brief_readback_mismatch",3],
+  deletedOuter:[shows(r=>r.last_message.deleted=true),"brief_readback_mismatch",3],
+  missingContent:[shows(r=>r.last_message={}),"brief_readback_mismatch",3],
+  noLastMessage:[shows(r=>r.last_message=undefined),"brief_readback_mismatch",3],
+  fromAgent:[shows(null,"agent"),"brief_readback_mismatch",3],
+  messageOtherChat:[shows((r,m)=>m.chat_id=18),"brief_readback_mismatch",3],
+  outerOtherChat:[shows(r=>r.last_message.chat_id=18),"brief_readback_mismatch",3],
+  otherTicket:[shows(r=>r.id=18),"wrong_ticket",1],
+  otherTitle:[shows(r=>r.customer_name="Website OTHER SKABCD1234ABCD"),"wrong_ticket",1],
+  otherInbox:[shows(r=>r.inbox_ids=[{origin:"whatsapp",inbox_id:8102}]),"wrong_ticket",1],
+  closed:[shows(r=>r.is_closed=true),"wrong_ticket",1],
+  linkedContact:[shows(r=>r.customer_number="unexpected"),"wrong_ticket",1],
+  otherOwner:[shows(r=>r.assignee_id=630635),"brief_readback_thread",1],
+  unowned:[shows(r=>{r.assignee_id=null;r.assignee_type=null;}),"brief_readback_thread",1],
+  teamOwner:[shows(r=>r.assignee_type="team"),"protected_owner",1],
+  gone:[()=>null,"brief_readback_thread",1],
+  twoTickets:[()=>ok({chat_channels:[],total_ticket_count:2}),"ambiguous_match",1],
+  readError:[()=>new Response("",{status:502}),"brief_readback_failed",1],
+  readNotJson:[html,"brief_readback_failed",1],
+};
+for(const [label,[briefRow,code,reads]] of Object.entries(badReadbacks)){
+  for(const body of [{success:true},{success:true,data:{chat_id:17}}])
+  test("staff brief read-back refused: "+label+(body.data?" with a matching receipt ID":" with no receipt ID"),async()=>{
+    const w=world({receipt:()=>ok(body),briefRow});
+    await w.run();
+    // The receipt alone is never accepted: without the exact brief on the pinned ticket nobody is contacted.
+    assert.deepEqual(w.steps.at(-1),["review",{reason:code}]);assert.match(code,/^[a-z0-9_]{1,40}$/);
+    assert.equal(w.briefReads,reads);assert.equal(readsAfterBrief(w),reads);
+    assert.equal(w.customer.length,0);assert.ok(!w.steps.some(([x])=>x==="card" || x==="reserve_send"));
+    await onceOnly(w);assert.equal(w.customer.length,0);
+  });
+}
+test("a lost answer to the staff brief is never repeated or treated as sent",async()=>{
+  const w=world({lostBrief:true});await w.run();
+  assert.deepEqual(w.steps.at(-1),["review",{reason:"brief_unconfirmed"}]);
+  assert.equal(readsAfterBrief(w),0);assert.equal(w.customer.length,0);
+  await onceOnly(w);
 });

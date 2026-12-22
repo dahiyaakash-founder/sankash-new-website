@@ -227,22 +227,39 @@ export async function processInbox(job: InboxJob, auth: string, widget: string,
       const check = await lookup();
       if (check?.id !== pinned || check.owner !== target.id || !await permitted()) return review("thread_changed");
       phase = "brief";
-      const response = await call("/v2/send/", "POST", {
-        type:"widget", message_type:"text", chat_id:pinned, widget_msg_id:job.reference+"-staff",
-        content:{text:card.text, attachment:[]},
-      }, uuid);
-      if (response.success !== true || !object(response.data) ||
-          (response.data.chat_id ?? response.data.id) !== pinned ||
-          (response.data.id != null && response.data.id !== pinned)) return review("brief_uncertain");
-      // Read-only checks may repeat. Neither the send nor the assignment ever does.
+      // One POST, never repeated. Its answer is only a receipt, never proof.
+      let receipt: Record<string, unknown>;
+      try {
+        receipt = await call("/v2/send/", "POST", {
+          type:"widget", message_type:"text", chat_id:pinned, widget_msg_id:job.reference+"-staff",
+          content:{text:card.text, attachment:[]},
+        }, uuid);
+      } catch (error) {
+        // An explicit refusal has its own code. A timeout, redirect, bad status
+        // or unreadable answer stays "brief_unconfirmed" through the handler below.
+        if (error instanceof Error && error.message === "rejected") return review("brief_receipt_rejected");
+        throw error;
+      }
+      const refused = briefReceipt(receipt, pinned);
+      if (refused) return review(refused);
+      // A positive receipt without a ticket ID is tied to the already pinned
+      // chat and nothing else. Acceptance needs the independent strict read
+      // below. Read-only checks may repeat; the send and the assignment never do.
       for (const ms of [0, 350, 900]) {
         if (ms) await new Promise(resolve => setTimeout(resolve, ms));
-        const current = await lookup();
-        if (current?.id !== pinned || current.owner !== target.id) return review("thread_changed");
-        if (current.latest === card.text)
+        let current: Awaited<ReturnType<typeof lookup>>;
+        try {
+          current = await lookup();
+        } catch (error) {
+          const code = error instanceof Error ? error.message : "";
+          if (["permission","rejected","ambiguous_match","wrong_ticket","protected_owner"].includes(code)) throw error;
+          return review("brief_readback_failed");
+        }
+        if (current?.id !== pinned || current.owner !== target.id) return review("brief_readback_thread");
+        if (current.latest === card.text && card.text.includes(job.reference))
           return {result:"assigned", channel:pinned, agent:target.id, reason:"brief_verified"};
       }
-      return review("brief_uncertain");
+      return review("brief_readback_mismatch");
     }
     return {result:confirmed ? "assigned" : "existing", channel:ticket.id, agent:ticket.owner!,
       reason:confirmed ? "owner_verified" : "keep_owner"};
@@ -254,6 +271,24 @@ export async function processInbox(job: InboxJob, auth: string, widget: string,
     if (phase === "submit" || phase === "verify") return waiting("verify_create");
     return review(phase + "_unconfirmed");
   }
+}
+
+// The answer to the second widget post on an already verified ticket. It may
+// omit the ticket ID, but success must be explicit and nothing in it may point
+// anywhere else. Returns "" or a short code; nothing from the answer is kept.
+function briefReceipt(receipt: Record<string, unknown>, pinned: number): string {
+  const data = receipt.data;
+  if (data != null && !object(data)) return "brief_receipt_malformed";
+  const parts = data == null ? [receipt] : [receipt, data];
+  const clear = (x: unknown) => x == null || x === false || (Array.isArray(x) && !x.length) ||
+    (object(x) && !Object.keys(x).length);
+  const bad = (x: unknown) => x != null && /fail|error|reject|denied|invalid/i.test(String(x));
+  if (receipt.success !== true || parts.some(part => part.success === false || bad(part.status) ||
+      !clear(part.hasError) || !clear(part.errors) || !clear(part.error))) return "brief_receipt_rejected";
+  // Any ticket ID that is supplied must be this exact pinned chat.
+  if (parts.some(part => [part.chat_id, part.id].some(x => x != null && x !== pinned)))
+    return "brief_receipt_conflict";
+  return "";
 }
 
 async function pilotIdentity(lead: string) {
@@ -289,7 +324,11 @@ async function findTicket(job: Pick<Job,"reference">, pinned:number|undefined,
   const m = object(last.message) ? last.message : last;
   const content = object(m.content) ? m.content : m;
   const text = content.text ?? (typeof m.message === 'string' ? m.message : null) ?? (typeof last.message === "string" ? last.message : null);
-  const latest = row.last_message_by === "client" && typeof text === "string" && !m.deleted && !m.is_deleted
+  // On the strict path a shortened or deleted message, or one that names
+  // another chat, is never the brief.
+  const partial = strict && ([last, m, content].some(x => x.show_more || x.deleted || x.is_deleted) ||
+    [last.chat_id, m.chat_id].some(x => x != null && x !== row.id));
+  const latest = !partial && row.last_message_by === "client" && typeof text === "string" && !m.deleted && !m.is_deleted
     ? text.replace(/<br\s*\/?>/gi, "\n").replace(/\r\n/g, "\n") : null;
   return { id:row.id, owner:free ? null : Number(row.assignee_id), latest };
 }
