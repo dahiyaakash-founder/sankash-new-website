@@ -1949,6 +1949,10 @@ export type Database = {
       }
       stop_website_hello: { Args: { _lead_id: string }; Returns: boolean }
       suppress_website_hello: { Args: { _phone: string }; Returns: boolean }
+      take_website_desk: {
+        Args: { _kind: string; _nonce: string; _pin: string; _scope: string }
+        Returns: Json
+      }
       take_website_hello_access_check: {
         Args: { _nonce: string }
         Returns: boolean
@@ -1977,6 +1981,10 @@ export type Database = {
           _website_url?: string
         }
         Returns: Json
+      }
+      website_desk_step: {
+        Args: { _id: string; _info?: Json; _lease: string; _step: string }
+        Returns: boolean
       }
       website_hello_callback: {
         Args: { _ref: string; _staff: string }
