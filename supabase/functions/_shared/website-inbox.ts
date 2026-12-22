@@ -1,3 +1,4 @@
+import type { StaffCard } from "./website-staff-brief.ts";
 import { agents, base, object, positive, type Job } from "./website-hello.ts";
 
 // These are a dedicated web chat integration and its contact-centre inbox.
@@ -70,12 +71,16 @@ export function brief(job: InboxJob) {
 }
 
 export async function processInbox(job: InboxJob, auth: string, widget: string,
-  permitted: () => Promise<boolean>, http: typeof fetch = fetch): Promise<Result> {
+  permitted: () => Promise<boolean>, http: typeof fetch = fetch, card?: StaffCard): Promise<Result> {
   const pilot = job.mode === "pilot";
   if ((!pilot && !auth) || !widget || auth === widget || !["pilot", "live"].includes(job.mode) ||
       !["create","verify"].includes(job.action) || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(job.lead_id) ||
       !/^SK-[A-F0-9]{12}$/.test(job.reference) || !Object.hasOwn(agents, job.route) ||
       !Object.hasOwn(topics, job.source)) return review("invalid_job");
+  // The old admin-only rehearsal never accepts a brief. The new path uses a
+  // separately leased job and must prove its synthetic identity and owner first.
+  if (card && (pilot || job.action !== "create" || !card.text || !card.title)) return review("invalid_job");
+  let identityProof: { name:string; uuid:string; unique:string } | undefined;
   const target = owner(job);
   let pinned = job.channel_id ?? undefined;
   if (job.action === "verify" && !positive(pinned)) return review("invalid_job");
@@ -99,8 +104,9 @@ export async function processInbox(job: InboxJob, auth: string, widget: string,
       /permission|denied|failed|invalid/i.test(String(data.message))) throw Error("rejected");
     return data;
   };
+  const label = card ? "Website " + card.title.split(" · ")[1] + " " + job.reference.replace("-","") : clientName(job);
   const lookup = async () => {
-    return findTicket(job, pinned, path=>call(path,"GET"));
+    return findTicket(job, pinned, path=>call(path,"GET"), !!card, label);
   };
   let phase = "search";
   try {
@@ -110,7 +116,7 @@ export async function processInbox(job: InboxJob, auth: string, widget: string,
       const info = await call("/widget-info/", "GET");
       if (Number(info.inbox_id) !== widgetId || info.chat_status !== 1 ||
           info.bot_id != null || info.chatbot_enable !== false ||
-          (pilot && (info.bot_id !== null || info.name !== "Website Enquiries" ||
+          ((pilot || card) && (info.bot_id !== null || info.name !== "Website Enquiries" ||
             !Array.isArray(info.teams) || info.teams.length !== 0))) {
         return review("widget_mismatch");
       }
@@ -118,7 +124,7 @@ export async function processInbox(job: InboxJob, auth: string, widget: string,
       // A second attempt for the same test lead must see any existing chat.
       // No lead UUID, contact data or token is part of the visible identity.
       const unique = pilot ? await pilotIdentity(job.lead_id) : "sanweb-" + crypto.randomUUID();
-      const identity = { name:clientName(job), unique_id:unique };
+      const identity = { name:label, unique_id:unique };
       const client = await call("/v2/pubnub-channels/list/", "POST", identity);
       if (!Array.isArray(client.channels) || client.channels.length !== 0 ||
           client.unique_id !== identity.unique_id || client.customer_name !== identity.name ||
@@ -138,7 +144,7 @@ export async function processInbox(job: InboxJob, auth: string, widget: string,
           new:true, chatInputSubmitted:false, call_enabled:null, country:null, country_iso2:null,
           pseudo_name:null, is_blocked:null,
         },
-        content:{text:brief(job), attachment:[]},
+        content:{text:card ? "WEBSITE LEAD · Internal routing · " + job.reference + " · Do not reply" : brief(job), attachment:[]},
       }, client.uuid).catch(() => null);
       if (reply?.success === true && object(reply.data)) {
         // The widget returned data.id in the pilot. Accept the documented
@@ -163,6 +169,10 @@ export async function processInbox(job: InboxJob, auth: string, widget: string,
             (chat.assigned_id !== admin.id && chat.assigned_id !== String(admin.id))) return check;
         return {result:"existing",channel:pinned,agent:admin.id,reason:"pilot_admin"};
       }
+      if (card) {
+        if (!pinned || !reply || !object(reply.data) || reply.success !== true) return review("create_unconfirmed");
+        identityProof = {name:identity.name, uuid:client.uuid, unique};
+      }
       phase = "verify";
       ticket = await lookup();
       if (ticket && !pinned) return {result:"review", reason:"check_identity", channel:ticket.id};
@@ -185,6 +195,37 @@ export async function processInbox(job: InboxJob, auth: string, widget: string,
       ticket = verified;
     }
     const confirmed = ticket.owner === target.id;
+    if (card && confirmed) {
+      // There is never a phone or email on the synthetic widget identity.
+      // The second message must be bound to this exact synthetic chat.
+      if (!identityProof || !await permitted()) return review("no_permission");
+      const { name, uuid, unique } = identityProof;
+      const current = await call("/v2/pubnub-channels/list/", "POST", {}, uuid);
+      const chat = Array.isArray(current.channels) && current.channels.length === 1 ? current.channels[0] : null;
+      if (current.uuid !== uuid || current.unique_id !== unique || current.customer_name !== name ||
+          current.customer_number || current.customer_mail || current.is_blocked || !object(chat) ||
+          chat.id !== pinned || chat.is_closed !== false || chat.assigned_type !== "agent" ||
+          String(chat.assigned_id) !== String(target.id)) return review("identity_mismatch");
+      const check = await lookup();
+      if (check?.id !== pinned || check.owner !== target.id || !await permitted()) return review("thread_changed");
+      phase = "brief";
+      const response = await call("/v2/send/", "POST", {
+        type:"widget", message_type:"text", chat_id:pinned, widget_msg_id:job.reference+"-staff",
+        content:{text:card.text, attachment:[]},
+      }, uuid);
+      if (response.success !== true || !object(response.data) ||
+          (response.data.chat_id ?? response.data.id) !== pinned ||
+          (response.data.id != null && response.data.id !== pinned)) return review("brief_uncertain");
+      // Read-only checks may repeat. Neither the send nor the assignment ever does.
+      for (const ms of [0, 350, 900]) {
+        if (ms) await new Promise(resolve => setTimeout(resolve, ms));
+        const current = await lookup();
+        if (current?.id !== pinned || current.owner !== target.id) return review("thread_changed");
+        if (current.latest === card.text)
+          return {result:"assigned", channel:pinned, agent:target.id, reason:"brief_verified"};
+      }
+      return review("brief_uncertain");
+    }
     return {result:confirmed ? "assigned" : "existing", channel:ticket.id, agent:ticket.owner!,
       reason:confirmed ? "owner_verified" : "keep_owner"};
   } catch (error) {
@@ -204,25 +245,35 @@ async function pilotIdentity(lead: string) {
 }
 
 async function findTicket(job: Pick<Job,"reference">, pinned:number|undefined,
-  get:(path:string)=>Promise<Record<string,unknown>>) {
+  get:(path:string)=>Promise<Record<string,unknown>>, strict = false, label = clientName(job)) {
   const query = new URLSearchParams({ type:"open", cc_inboxes:String(inboxId),
       queue: job.reference.replace("-", ""), page_size:"5" });
-  const result = await get("hello/tickets/tickets?" + query);
+  const result = await get((strict ? "hello/tickets/tickets/?" : "hello/tickets/tickets?") + query);
   const rows = result.chat_channels;
   if (!Array.isArray(rows) || rows.length > 1 || Number(result.total_ticket_count) > rows.length) {
     throw Error("ambiguous_match");
   }
+  const counts = [result.total_ticket_count,result.total_chat_count].filter(x=>x!=null);
+  if (strict && (result.hasError || result.errors != null || (result.status != null && String(result.status).toLowerCase() !== 'success') || !counts.length || counts.some(x=>x!==rows.length))) throw Error("ambiguous_match");
   if (!rows.length) return null;
   const row = rows[0];
   if (!object(row) || !positive(row.id) || (pinned && row.id !== pinned) ||
-    row.customer_name !== clientName(job) || row.is_blocked !== false || row.is_deleted !== false ||
+    (strict && (row.customer_mail || row.customer_number || row.team_id != null || row.draft_exist ||
+      row.is_spam || row.is_closed || (row.state != null && row.state !== "open"))) ||
+    row.customer_name !== label || row.is_blocked !== false || row.is_deleted !== false ||
     !["chat","widget"].includes(String(row.origin)) || !Array.isArray(row.inbox_ids) ||
     row.inbox_ids.length !== 1 || !row.inbox_ids.every(x => object(x) &&
       ["chat","widget"].includes(String(x.origin)) && [widgetId,inboxId].includes(Number(x.inbox_id))) ||
     (row.inbox_id != null && ![widgetId,inboxId].includes(Number(row.inbox_id)))) throw Error("wrong_ticket");
   const free = row.assignee_id === null && row.assignee_type == null;
   if (!free && (!positive(row.assignee_id) || row.assignee_type !== "agent")) throw Error("protected_owner");
-  return { id:row.id, owner:free ? null : Number(row.assignee_id) };
+  const last = object(row.last_message) ? row.last_message : {};
+  const m = object(last.message) ? last.message : last;
+  const content = object(m.content) ? m.content : m;
+  const text = content.text ?? (typeof m.message === 'string' ? m.message : null) ?? (typeof last.message === "string" ? last.message : null);
+  const latest = row.last_message_by === "client" && typeof text === "string" && !m.deleted && !m.is_deleted
+    ? text.replace(/<br\s*\/?>/gi, "\n").replace(/\r\n/g, "\n") : null;
+  return { id:row.id, owner:free ? null : Number(row.assignee_id), latest };
 }
 
 // Do not promise a named RM until a separate provider read confirms that the
