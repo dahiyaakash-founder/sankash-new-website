@@ -1,4 +1,5 @@
-import { agents, base, object, positive } from "./website-hello.ts";
+import { agents, base, positive } from "./website-hello.ts";
+import { assignTicket, ownerReadBack } from "./website-assign.ts";
 import { listed, readReport, readTicket, reportUrl, type HandoffInput, type Receipt, type DeskProof } from "./website-handoff.ts";
 
 export type ReplyTask = HandoffInput & { route: keyof typeof agents; staffTicket: number };
@@ -28,7 +29,7 @@ export async function observeReply(task: ReplyTask, key:string, db:ReplyControls
   };
   const tickets=(type:string)=>get(base+"hello/tickets/tickets/?"+new URLSearchParams({
     type,cc_inboxes:"65514",queue:"91"+task.phone,page_size:"2",start_from:"0"}));
-  let reserved=false;
+  let reserved=false, stage="check";
   try {
     if (!await db.permitted()) return review("withdrawn");
     const receipt=readReport(await get(reportUrl(task.provider,task.acceptedAt)),task,now());
@@ -55,19 +56,19 @@ export async function observeReply(task: ReplyTask, key:string, db:ReplyControls
     if (owner===target) return {state:"existing",reason:"already_owned",ticket:id,proof,at};
     if (!await db.reserve(id,proof,at)) return review("write_not_reserved");
     reserved=true;
-    const r=await http(base+"hello/ticket-assign",{method:"PUT",headers,redirect:"error",
-      signal:AbortSignal.timeout(5500),body:JSON.stringify({channel:id,type:"chat",assignee_type:"agent",assignee_id:target})});
-    if (!r.ok) return review("assignment_uncertain");
-    const body=await r.json();
-    if (!object(body) || body.success===false || body.hasError || body.errors ||
-        (body.success!==true && String(body.status).toLowerCase()!=="success")) return review("assignment_uncertain");
-    const seen=await read();
-    if (seen?.id!==id || seen.owner!==target || (seen.proof && (seen.proof!==proof || seen.at!==at))) return review("owner_unconfirmed");
+    const failed=await assignTicket(id,target,key,http);
+    if (failed) return review(failed);
+    stage="readback";
+    // Later Hello system activity may replace the last message. The ticket, the
+    // owner and any customer proof still shown must be exactly the ones reserved.
+    const back=await ownerReadBack(read,id,target,seen=>!seen.proof || (seen.proof===proof && seen.at===at));
+    if (back) return review(back);
     return {state:"assigned",reason:"owner_verified",ticket:id,proof,at};
   } catch(e) {
     const reason=e instanceof Error ? e.message : "";
     if (reason==="stop_received" || reason==="delivery_failed") return review(reason);
-    if (reserved) return review("assignment_uncertain");
+    if (reserved) return review(stage!=="readback" ? "assignment_uncertain"
+      : reason==="protected_owner" ? "assign_readback_conflict" : "assign_readback_failed");
     if (reason==="read_failed" || e instanceof TypeError || (e instanceof Error && e.name==="TimeoutError"))
       return waiting("read_pending");
     return review("ambiguous_evidence");

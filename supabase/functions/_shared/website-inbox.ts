@@ -1,5 +1,6 @@
 import type { StaffCard } from "./website-staff-brief.ts";
 import { agents, base, object, positive, type Job } from "./website-hello.ts";
+import { assignTicket, ownerReadBack } from "./website-assign.ts";
 
 // These are a dedicated web chat integration and its contact-centre inbox.
 // They are distinct from the WhatsApp integration and its conversations.
@@ -188,11 +189,28 @@ export async function processInbox(job: InboxJob, auth: string, widget: string,
       if (!fresh || fresh.id !== pinned || fresh.owner !== null) return review("thread_changed");
       if (!await permitted()) return review("no_permission");
       phase = "assign";
-      await call("hello/ticket-assign", "PUT", { channel:pinned, type:"chat",
-        assignee_id:target.id, assignee_type:"agent" });
-      const verified = await lookup();
-      if (verified?.id !== pinned || verified.owner !== target.id) return review("owner_unconfirmed");
-      ticket = verified;
+      if (card) {
+        // Staff-first path: one strict PUT, then read-only confirmation.
+        const failed = await assignTicket(pinned, target.id, auth, http);
+        if (failed) return review(failed);
+        const id = pinned;
+        let seen: Awaited<ReturnType<typeof lookup>> = null;
+        let back: string;
+        try {
+          back = await ownerReadBack(async () => seen = await lookup(), id, target.id);
+        } catch (error) {
+          back = error instanceof Error && error.message === "protected_owner"
+            ? "assign_readback_conflict" : "assign_readback_failed";
+        }
+        if (back || !seen) return review(back || "assign_readback_failed");
+        ticket = seen;
+      } else {
+        await call("hello/ticket-assign", "PUT", { channel:pinned, type:"chat",
+          assignee_id:target.id, assignee_type:"agent" });
+        const verified = await lookup();
+        if (verified?.id !== pinned || verified.owner !== target.id) return review("owner_unconfirmed");
+        ticket = verified;
+      }
     }
     const confirmed = ticket.owner === target.id;
     if (card && confirmed) {

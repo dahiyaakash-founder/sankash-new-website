@@ -7,6 +7,7 @@ import {runWake} from "../functions/_shared/website-desk.ts";
 import {deliverLead} from "../functions/_shared/website-intake.ts";
 import {routeReply} from "../functions/_shared/website-reply-job.ts";
 import {staffCard,pilotRequest} from "../functions/_shared/website-staff-brief.ts";
+import {assignTicket,assignUrl} from "../functions/_shared/website-assign.ts";
 const phone="9000000003", id="45000000-0000-4000-8000-000000000001", lease="46000000-0000-4000-8000-000000000004";
 const token="95000000-0000-4000-8000-000000000001", ref="SK-ABCD1234ABCD";
 const now=Date.UTC(2026,6,1,12), acceptedAt=now-3600_000, meta="wamid.FixtureOne==", provider="synthetic-accept-01";
@@ -18,7 +19,7 @@ const settings={MSG91_WEBSITE_WIDGET_TOKEN:"synthetic-widget",MSG91_AUTHKEY:"syn
 const empty={chat_channels:[],total_chat_count:0}, ok=body=>Response.json(body);
 const one=record=>ok({chat_channels:[record],total_ticket_count:1});
 function world(changes={}) {
-  const w={cardOwner:null,owner:null,steps:[],calls:[],customer:[],posts:[],delivered:false,assigned:0,
+  const w={cardOwner:null,owner:null,steps:[],calls:[],customer:[],posts:[],delivered:false,assigned:0,cardPuts:0,reads:0,
     status:"delivered",last:{message_type:"button",content:{text:"Hi"},timetoken:now-800,replyMsgId:meta},...changes};
   const task=w.task={lead_id:id,lease,reference:ref,phone,agent:agents.nanci.id,firstName:"there",route:"nanci",
     action:"send",pilot:true,onboarding:false,opted:true,lead:{id,full_name:"there",email:"website-pilot@example.invalid",
@@ -40,7 +41,7 @@ function world(changes={}) {
   w.http=async (url,init)=>{
     const u=new URL(url),data=init.body?JSON.parse(init.body):null;
     w.calls.push([init.method,u.pathname,data]);
-    assert.equal(init.redirect,"error");
+    assert.equal(init.redirect,init.method==="PUT"?"manual":"error");
     if(u.hostname==="api.phone91.com"){
       assert.equal(init.headers.authkey,undefined);
       if(u.pathname==="/widget-info/") return ok({inbox_id:56619,chat_status:1,bot_id:null,name:"Website Enquiries",chatbot_enable:!!w.bot,teams:[]});
@@ -62,12 +63,22 @@ function world(changes={}) {
       w.customer.push(data);
       return w.failure?new Response("",{status:500}):ok({status:"success",request_id:provider});
     }
-    if(u.pathname.endsWith("ticket-assign")){
-      assert.equal(init.method,"PUT");assert.equal(data.assignee_id,task.agent);
-      if(data.channel===17){w.cardOwner=task.agent;return ok({success:true});}
-      assert.equal(data.channel,42);w.assigned++;
+    if(u.pathname.includes("ticket-assign")){
+      // The canonical documented endpoint, one chat, one mapped agent and nothing else.
+      assert.equal(String(url),"https://control.msg91.com/api/v5/hello/ticket-assign/");
+      assert.equal(init.method,"PUT");assert.ok(init.signal instanceof AbortSignal);
+      assert.deepEqual(Object.keys(init.headers).sort(),["Accept","Content-Type","authkey"]);
+      const card=data.channel===17;
+      assert.deepEqual(data,{channel:card?17:42,type:"chat",assignee_type:"agent",assignee_id:task.agent});
+      card?w.cardPuts++:w.assigned++;
+      const apply=()=>{
+        if(w.unchanged)return;
+        const set=()=>card?w.cardOwner=w.lands??task.agent:w.owner=w.lands??task.agent;
+        w.lag?w.pending=set:set();
+      };
+      if(w.put)return w.put(apply);
       if(w.uncertain)throw Error("lost response");
-      if(!w.unchanged) w.owner=task.agent;
+      apply();
       return ok({success:true});
     }
     if(u.pathname.endsWith("/report/logs/wa")){
@@ -78,17 +89,21 @@ function world(changes={}) {
     }
     assert.equal(init.method,"GET");
     assert.ok(u.pathname.endsWith("/tickets/"));
+    const settle=()=>{if(w.pending && ++w.reads>w.lag){w.pending();w.pending=null;}};
     if(u.searchParams.get("cc_inboxes")==="65737"){
       if(!w.posts.length)return ok(empty);
+      settle();
       return one({id:17,origin:"chat",customer_name:w.client.customer_name,inbox_ids:[{origin:"chat",inbox_id:56619}],
         is_blocked:false,is_deleted:false,assignee_type:w.cardOwner?"agent":null,assignee_id:w.cardOwner,
         last_message_by:"client",last_message:{message:{content:{text:w.posts.at(-1)}}},...w.override});
     }
     assert.equal(u.searchParams.get("cc_inboxes"),"65514");
     if(!w.reading || u.searchParams.get("type")!=="open" || !w.last)return ok(empty);
+    settle();
     const row={id:42,origin:"whatsapp",state:"open",is_deleted:false,is_blocked:false,whatsapp_number:sender,
       customer_number:"91"+phone,inbox_ids:[{origin:"whatsapp",inbox_id:8102}],created_at:new Date(now-1300).toISOString(),
-      last_message_by:"client",last_message:w.last,assignee_type:w.owner?"agent":null,assignee_id:w.owner,...w.wa};
+      last_message_by:"client",last_message:w.last,assignee_type:w.owner?"agent":null,assignee_id:w.owner,...w.wa,
+      ...(w.owner && w.after)};
     return w.two?ok({chat_channels:[row,row],total_chat_count:2}):one(row);
   };
   w.run=async(kind="card",nonce=kind==="card"?token:crypto.randomUUID())=>{
@@ -181,3 +196,78 @@ for(const [route,src,details,heading] of [["jaya","traveler_emi_enquiry",{},"TNP
     assert.doesNotMatch(text,/sensitive-file|private-notes/);
   });
 }
+
+// One assignment write per stage. Every case below is offline and synthetic.
+const timeout=()=>{throw new DOMException("timed out","TimeoutError");};
+const answers={
+  messageOnly:[a=>{a();return ok({message:"Ticket Assigned"});},null],
+  successAndMessage:[a=>{a();return ok({success:true,message:"Ticket Assigned"});},null],
+  delayedOwner:[a=>{a();return ok({message:"Ticket Assigned"});},null,{lag:2}],
+  falsePositive403:[()=>Response.json({success:true,message:"Ticket Assigned"},{status:403}),"assign_http_403"],
+  redirect:[()=>new Response(null,{status:308,headers:{Location:"https://control.msg91.com/api/v5/hello/ticket-assign"}}),"assign_redirect"],
+  timeout:[timeout,"assign_timeout"],
+  network:[()=>{throw new TypeError("socket");},"assign_network"],
+  malformed:[()=>new Response("<html>ok</html>"),"assign_bad_json"],
+  notAnObject:[()=>ok(["Ticket Assigned"]),"assign_bad_json"],
+  rejection:[()=>ok({success:false,message:"Ticket Assigned"}),"assign_rejected"],
+  contradictory:[()=>ok({status:"success",hasError:true}),"assign_rejected"],
+  unknownBody:[()=>ok({message:"Request received"}),"assign_rejected"],
+  errorBody:[()=>ok({success:true,message:"Permission denied"}),"assign_rejected"],
+  serverError:[()=>new Response("",{status:502}),"assign_http_502"],
+  lostResponse:[a=>{a();throw new TypeError("lost response");},"assign_network"],
+  neverOwned:[()=>ok({message:"Ticket Assigned"}),"assign_readback_unowned",{unchanged:true}],
+  wrongOwner:[a=>{a();return ok({message:"Ticket Assigned"});},"assign_readback_conflict",{lands:630635}],
+};
+for(const [label,[put,code,extra={}]] of Object.entries(answers)){
+  test("staff ticket assignment: "+label,async()=>{
+    const w=world({put,...extra});await w.run();
+    assert.equal(w.cardPuts,1);
+    if(code===null){
+      assert.equal(w.posts.length,2);assert.equal(w.customer.length,1);assert.equal(w.steps.at(-1)[0],"accepted");
+      return;
+    }
+    // No brief and no customer message on any uncertainty, and the reason is only a short code.
+    assert.equal(w.posts.length,1);assert.equal(w.customer.length,0);
+    assert.deepEqual(w.steps.at(-1),["review",{reason:code}]);assert.match(code,/^[a-z0-9_]{1,40}$/);
+    assert.equal(await w.run(),403);assert.equal(w.cardPuts,1);assert.equal(w.posts.length,1);
+  });
+  test("reply assignment after a delayed Hi: "+label,async()=>{
+    const w=world({put,...extra});
+    const nonce=crypto.randomUUID();
+    await w.run("waiting",nonce);assert.equal(await w.run("waiting",nonce),403);
+    assert.equal(w.assigned,1);assert.equal(w.posts.length+w.customer.length,0);
+    assert.equal(w.steps.filter(([x])=>x==="reserve_owner").length,1);
+    const [step,info]=w.steps.at(-1);
+    if(code===null){
+      assert.equal(step,"assigned");assert.equal(info.ticket,42);assert.equal(info.proof,"meta_quote");assert.equal(w.owner,630633);
+      return;
+    }
+    assert.equal(step,"review");assert.equal(info.reason,code);assert.equal(info.ticket,undefined);
+    assert.doesNotMatch(JSON.stringify(info),/9000000003|synthetic-key|wamid|Ticket/);
+  });
+}
+test("Hello system activity after a clean assignment keeps the reserved customer proof",async()=>{
+  const w=world({put:a=>{a();return ok({message:"Ticket Assigned"});},
+    after:{last_message_by:"system",last_message:{message_type:"event",content:{text:"Assigned"}}}});
+  await w.run("waiting");
+  assert.equal(w.assigned,1);assert.deepEqual(w.steps.at(-1)[0],"assigned");
+  assert.equal(w.steps.at(-1)[1].proof,"meta_quote");assert.equal(w.steps.at(-1)[1].ticket,42);
+});
+test("a STOP or a different reply seen at read-back is never accepted as the assignment",async()=>{
+  for(const [last,reason] of [[{message_type:"text",content:{text:"STOP"},timetoken:now-5},"stop_received"],
+    [{message_type:"button",content:{text:"Hi"},timetoken:now-7,replyMsgId:meta},"assign_readback_proof"]]){
+    const w=world({put:a=>{a();return ok({message:"Ticket Assigned"});},after:{last_message:last}});
+    await w.run("waiting");
+    assert.equal(w.assigned,1);assert.equal(w.steps.at(-1)[0],"review");assert.equal(w.steps.at(-1)[1].reason,reason);
+    assert.equal(w.stopped,reason==="stop_received"?true:undefined);
+  }
+});
+test("the helper refuses bulk, unmapped or unkeyed input before any request",async()=>{
+  assert.equal(assignUrl,"https://control.msg91.com/api/v5/hello/ticket-assign/");
+  let calls=0;const http=async()=>{calls++;return ok({success:true});};
+  for(const [channel,agent,key] of [[[42],630633,"k"],["42",630633,"k"],[0,630633,"k"],[42.5,630633,"k"],
+    [42,628583,"k"],[42,"630633","k"],[42,630633,""]])
+    assert.equal(await assignTicket(channel,agent,key,http),"assign_bad_input");
+  assert.equal(calls,0);
+  assert.equal(await assignTicket(42,630633,"k",async()=>({type:"opaqueredirect",status:0})),"assign_redirect");
+});
