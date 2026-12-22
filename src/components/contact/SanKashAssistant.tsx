@@ -1,4 +1,3 @@
-import { websiteEnquiryUI } from "@/lib/website-whatsapp";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { motion, AnimatePresence } from "framer-motion";
@@ -39,7 +38,7 @@ const nextSteps: Record<string, { icon: typeof Upload; label: string; link?: str
   ],
   agent: [
     { icon: FileText, label: "Review an itinerary", link: "/for-travel-agents" },
-    { icon: BookOpen, label: "Start agent onboarding", link: websiteEnquiryUI() ? "/contact?intent=onboarding#website-pilot" : "/for-travel-agents" },
+    { icon: BookOpen, label: "Start agent onboarding", link: "/contact?intent=onboarding" },
     { icon: LogIn, label: "Agent login", href: "https://app.sankash.in/agent/auth/login" },
   ],
   integrations: [

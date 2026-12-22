@@ -39,12 +39,15 @@ const WhatsAppSupportLink = ({ sourcePage, onDark = false }: WhatsAppSupportLink
 
 export default WhatsAppSupportLink;
 // A change of number always clears the choice, including on forms that stay mounted.
-export function WhatsAppOptIn({ phone, busy }: { phone: string; busy: boolean }) {
+// `offered` lets one form show the choice on its own terms; `scope` clears a tick
+// whenever what the customer is agreeing to changes, as a changed number already does.
+export function WhatsAppOptIn({ phone, busy, offered, scope = "" }:
+  { phone: string; busy: boolean; offered?: boolean; scope?: string }) {
   const mobile = indianMobile(phone);
-  if (!mobile || !websiteEnquiryUI()) return null;
+  if (!mobile || !(offered ?? websiteEnquiryUI())) return null;
   return (
     <label className="flex items-start gap-2.5 rounded-xl border bg-accent/25 p-3 text-left text-xs leading-relaxed cursor-pointer">
-      <input key={mobile} disabled={busy} type="checkbox" name="website-whatsapp" value="yes"
+      <input key={mobile + ":" + scope} disabled={busy} type="checkbox" name="website-whatsapp" value="yes"
         className="mt-0.5 h-4 w-4 shrink-0 accent-primary focus-visible:ring-2" />
       <span>SanKash can message me on WhatsApp about this enquiry.
         <span className="block text-muted-foreground">Optional. Reply STOP to opt out.</span>

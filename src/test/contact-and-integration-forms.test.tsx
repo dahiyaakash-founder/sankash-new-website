@@ -164,10 +164,12 @@ describe("contact and integration submission flows", () => {
   });
 });
 
-it("regular visitors keep the original form without automatic contact controls", () => {
+it("regular visitors get the topic selector, and a WhatsApp choice only for the two approved topics", () => {
   window.history.replaceState(null, "", "/contact");
-  const {container}=render(<MemoryRouter initialEntries={["/contact?intent=insurance"]}><Contact /></MemoryRouter>);
+  const {container}=render(<MemoryRouter initialEntries={["/contact"]}><Contact /></MemoryRouter>);
   fireEvent.change(container.querySelector('input[name="phone"]')!, {target:{value:"9000000002"}});
+  expect(container.querySelector('[name="topic"]')).toHaveValue("general");
   expect(container.querySelector('[name="website-whatsapp"]')).toBeNull();
-  expect(container.querySelector('[name="topic"]')).toBeNull();
+  fireEvent.change(container.querySelector('[name="topic"]')!, {target:{value:"insurance"}});
+  expect(container.querySelector('[name="website-whatsapp"]')).not.toBeChecked();
 });

@@ -1,4 +1,4 @@
-import { websiteEnquiryUI, whatsappChoice } from "@/lib/website-whatsapp";
+import { contactWhatsAppTopic, whatsappChoice } from "@/lib/website-whatsapp";
 import { useState, useRef, useEffect } from "react";
 import { useSearchParams } from "react-router-dom";
 import SiteLayout from "@/components/SiteLayout";
@@ -35,7 +35,7 @@ const quickActions = [
     icon: Users,
     label: "Start agent onboarding",
     description: "Understand how SanKash fits your travel agency",
-    link: websiteEnquiryUI() ? "/contact?intent=onboarding#website-pilot" : "/for-travel-agents",
+    link: "/contact?intent=onboarding",
   },
   {
     icon: Code,
@@ -86,10 +86,14 @@ const escalationPaths = [
 
 const Contact = () => {
   const [searchParams] = useSearchParams();
-  const pilotForm = websiteEnquiryUI();
-  const intent = pilotForm ? searchParams.get("intent") : null;
-  const topic = intent === "onboarding" || intent === "insurance" ? intent : "general";
-  const isDemoIntent = searchParams.get("intent") === "demo";
+  const intent = searchParams.get("intent");
+  const linkedTopic = intent === "onboarding" || intent === "insurance" ? intent : "general";
+  const isDemoIntent = intent === "demo";
+  // A product link preselects the topic; the customer can still change it.
+  const [topic, setTopic] = useState<string>(linkedTopic);
+  useEffect(() => setTopic(linkedTopic), [linkedTopic]);
+  // Only these two topics offer the optional WhatsApp choice. Demos and general enquiries never do.
+  const whatsappOffered = !isDemoIntent && contactWhatsAppTopic(topic);
   const [savedId, setSavedId] = useState("");
   const [phone, setPhone] = useState("");
   const [submitted, setSubmitted] = useState(false);
@@ -101,13 +105,13 @@ const Contact = () => {
 
   // A product-specific link opens the form with an editable choice.
   useEffect(() => {
-    if ((isDemoIntent || topic !== "general") && formSectionRef.current) {
+    if ((isDemoIntent || linkedTopic !== "general") && formSectionRef.current) {
       const timer = setTimeout(() => {
         formSectionRef.current?.scrollIntoView?.({ behavior: "smooth", block: "start" });
       }, 400);
       return () => clearTimeout(timer);
     }
-  }, [isDemoIntent, topic]);
+  }, [isDemoIntent, linkedTopic]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -122,7 +126,7 @@ const Contact = () => {
     if (!fullName) { setFormError("Full name is required."); setSubmitting(false); return; }
     if (!email) { setFormError("Work email is required."); setSubmitting(false); return; }
 
-    const onboarding = pilotForm && !isDemoIntent && data.get("topic") === "onboarding";
+    const onboarding = !isDemoIntent && topic === "onboarding";
     const audienceMap: Record<string, "traveler" | "agent" | "developer" | "partner" | "other"> = {
       "Travel Agent / OTA": "agent",
       "Distribution Partner": "partner",
@@ -137,13 +141,13 @@ const Contact = () => {
         email: email || null,
         mobile_number: (data.get("phone") as string)?.trim() || null,
         metadata_json: {
-          website_whatsapp: whatsappChoice(data, phone),
+          website_whatsapp: whatsappChoice(data, phone, whatsappOffered),
           ...(onboarding ? { website_intent: "agent_onboarding" } : {}),
         },
         company_name: (data.get("company") as string)?.trim() || null,
         message: (data.get("message") as string)?.trim() || null,
         audience_type: audience,
-        insurance_flag: pilotForm && !isDemoIntent && data.get("topic") === "insurance",
+        insurance_flag: !isDemoIntent && topic === "insurance",
         lead_source_page: "contact",
         lead_source_type: isDemoIntent ? "demo_request" : "contact_form",
       });
@@ -383,10 +387,10 @@ const Contact = () => {
                       <option>Other</option>
                     </select>
                   </div>
-                  {pilotForm && !isDemoIntent && (
+                  {!isDemoIntent && (
                     <label className="block text-xs font-medium">
                       What do you need help with?
-                      <select key={topic} name="topic" defaultValue={topic}
+                      <select name="topic" value={topic} onChange={e => setTopic(e.target.value)}
                         className="mt-1.5 w-full px-4 py-2.5 rounded-xl border bg-background text-sm focus:outline-none focus:ring-2 focus:ring-ring">
                         <option value="general">General enquiry</option>
                         <option value="insurance">Travel insurance</option>
@@ -398,7 +402,7 @@ const Contact = () => {
                     <label className="block text-xs font-medium mb-1.5">Message</label>
                     <textarea name="message" rows={3} className="w-full px-4 py-2.5 rounded-xl border bg-background text-sm focus:outline-none focus:ring-2 focus:ring-ring resize-none" />
                   </div>
-                  <WhatsAppOptIn phone={phone} busy={submitting} />
+                  <WhatsAppOptIn phone={phone} busy={submitting} offered={whatsappOffered} scope={topic} />
                   {formError && (
                     <p className="text-sm text-destructive font-medium">{formError}</p>
                   )}

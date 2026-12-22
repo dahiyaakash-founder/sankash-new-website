@@ -571,3 +571,91 @@ test("a lost answer to the staff brief is never repeated or treated as sent",asy
   assert.equal(readsAfterBrief(w),0);assert.equal(w.customer.length,0);
   await onceOnly(w);
 });
+
+// Live mode: Nanci's two Contact topics only. Offline and synthetic like everything above.
+const live=(changes={},lead={},task={})=>{
+  const w=world(changes);
+  w.env.WEBSITE_HELLO_MODE=w.env.WEBSITE_DESK_MODE="live";delete w.env.WEBSITE_HELLO_PILOT_HASH;
+  Object.assign(w.task,{pilot:false,firstName:"Asha Rao",...task});
+  Object.assign(w.task.lead,{full_name:"Asha Rao",email:"asha@example.invalid",message:"Cover for a family trip",...lead});
+  return w;
+};
+const onboarding={insurance_flag:false,audience_type:"agent",company_name:"Example Travels",
+  metadata_json:{website_intent:"agent_onboarding",website_whatsapp:{version:"website_enquiry_v1",granted:true}}};
+for(const [label,lead,task,topic,heading] of [
+  ["travel insurance",{},{},"travel insurance enquiry","TRAVEL INSURANCE · DIRECT CUSTOMER"],
+  ["agent onboarding",onboarding,{onboarding:true},"agent onboarding enquiry","AGENT ONBOARDING"]]){
+  test("live "+label+" with a fresh opt-in: verified private brief first, then exactly one acknowledgement",async()=>{
+    const w=live({last:null},lead,task);
+    assert.equal(await w.run(),204);
+    assert.equal(w.posts.length,2);assert.ok(w.posts[1].startsWith("🟠 WEBSITE LEAD · "+heading));
+    assert.doesNotMatch(w.posts[1],/INTERNAL TEST ONLY/);
+    assert.ok(w.posts[1].includes("Continue in the customer's WhatsApp chat when they reply."));
+    assert.deepEqual(w.steps.map(([s])=>s).filter(s=>s!=="check"),["card","reserve_send","accepted"]);
+    assert.equal(w.customer.length,1);
+    const sent=w.customer[0].payload.template;
+    assert.equal(sent.name,generalTemplate);assert.deepEqual(sent.to_and_components[0].to,["91"+phone]);
+    assert.deepEqual(Object.values(sent.to_and_components[0].components).map(x=>x.value),["Asha",topic,"Nanci"]);
+    assert.doesNotMatch(JSON.stringify(sent),/family trip|example\.invalid|SK-ABCD|Example Travels/);
+    assert.equal(await w.run(),403);assert.equal(w.customer.length,1);
+    // The reply is routed to Nanci in the customer's own thread, never the private ticket.
+    w.last={message_type:"button",content:{text:"Hi"},timetoken:now-800,replyMsgId:meta};
+    assert.equal(await w.run("waiting"),204);
+    assert.equal(w.owner,630633);assert.equal(w.assigned,1);assert.equal(w.customer.length,1);assert.equal(w.posts.length,2);
+    assert.equal(w.steps.at(-1)[0],"assigned");assert.equal(w.steps.at(-1)[1].ticket,42);
+  });
+  test("live "+label+" without opt-in: full private brief and never a WhatsApp message",async()=>{
+    const meta={...(lead.metadata_json??{}),website_whatsapp:{version:"website_enquiry_v1",granted:false}};
+    const w=live({},{...lead,metadata_json:meta},{...task,opted:false});
+    assert.equal(await w.run(),204);
+    assert.equal(w.cardOwner,630633);assert.equal(w.customer.length,0);
+    assert.ok(w.posts[1].includes("No WhatsApp opt-in. Do not message on WhatsApp."));
+    assert.deepEqual(w.steps.at(-1),["staff_only",{reason:"no_opt_in"}]);
+    assert.ok(w.calls.every(([,path])=>!path.includes("whatsapp")));
+  });
+}
+test("live: when the database withholds the message (earlier attempt, day cap or hold) the ticket is kept and nothing is sent",async()=>{
+  const w=live({},{},{opted:false}); // consent on the form, but the database says no message
+  assert.equal(await w.run(),204);
+  assert.equal(w.posts.length,2);assert.equal(w.cardOwner,630633);assert.equal(w.customer.length,0);
+  assert.equal(w.steps.at(-1)[0],"staff_only");
+  assert.ok(w.calls.every(([,path])=>!path.includes("whatsapp") && !path.includes("65514")));
+});
+test("live: a refused reservation after the brief cannot reach the provider",async()=>{
+  const w=live({deny:"reserve_send"});await w.run();
+  assert.equal(w.posts.length,2);assert.equal(w.customer.length,0);assert.equal(w.steps.at(-1)[0],"review");
+});
+test("live: a failed acknowledgement is reported once for review and never repeated",async()=>{
+  const w=live({failure:true});await w.run();await w.run();
+  assert.equal(w.customer.length,1);assert.equal(w.posts.length,2);assert.equal(w.cardOwner,630633);
+  assert.deepEqual(w.steps.filter(([s])=>s==="reserve_send").length,1);
+  assert.equal(w.steps.at(-1)[0],"review");assert.match(w.steps.at(-1)[1].reason,/^whatsapp_send_http_500$/);
+});
+test("live: a brief that cannot be confirmed stops before any customer message",async()=>{
+  const w=live({lostBrief:true});await w.run();
+  assert.equal(w.customer.length,0);assert.equal(w.steps.at(-1)[0],"review");
+  assert.ok(!w.steps.some(([s])=>s==="card" || s==="reserve_send"));
+});
+test("live: STOP is recorded and ends the lead without an assignment or a message",async()=>{
+  const w=live({last:{message_type:"text",content:{text:"STOP"},timetoken:now-80}});
+  assert.equal(await w.run("waiting"),204);
+  assert.equal(w.stopped,true);assert.equal(w.assigned,0);assert.equal(w.posts.length+w.customer.length,0);
+  assert.deepEqual([w.steps.at(-1)[0],w.steps.at(-1)[1].reason],["review","stop_received"]);
+});
+test("live: a customer who has not replied just keeps waiting",async()=>{
+  const w=live({last:null});assert.equal(await w.run("waiting"),204);
+  assert.equal(w.steps.at(-1)[0],"waiting");assert.equal(w.assigned,0);
+});
+test("live refuses to run with a leftover pilot pin, the old inbox on, a pilot chat or mixed modes",async()=>{
+  for(const change of [w=>w.env.WEBSITE_HELLO_PILOT_HASH="0".repeat(64),w=>w.env.WEBSITE_INBOX_MODE="live",
+    w=>w.env.WEBSITE_HELLO_PILOT_CHAT="1",w=>w.env.WEBSITE_HELLO_MODE="pilot",w=>w.env.WEBSITE_DESK_MODE="off",
+    w=>delete w.env.MSG91_AUTHKEY]){
+    const w=live();change(w);assert.equal(await w.run(),503);assert.equal(w.calls.length,0);assert.equal(w.steps.length,0);
+  }
+});
+test("live never sends for a task that is not Nanci's or that claims to be a pilot",async()=>{
+  for(const task of [{agent:630635},{pilot:true},{route:"other"}]){
+    const w=live({},{},task);assert.equal(await w.run(),403);assert.equal(w.calls.length,0);
+    assert.deepEqual(w.steps.at(-1),["review",{reason:"binding_mismatch"}]);
+  }
+});
