@@ -11,3 +11,10 @@ verify_jwt = false
 # Pilot insurance enquiry only. Submits as the anonymous visitor; origin, size and shape are checked in code.
 [functions.website-enquiry]
 verify_jwt = false
+
+# Separate 60-second single-use database nonces. Neither accepts a lead from HTTP.
+[functions.website-lead]
+verify_jwt = false
+
+[functions.website-reply]
+verify_jwt = false

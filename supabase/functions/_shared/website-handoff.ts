@@ -1,4 +1,4 @@
-import { agents, base, generalTemplate, isStop, object, positive, sender } from "./website-hello.ts";
+import { agents, base, generalTemplate, isStop, object, positive, sender, template } from "./website-hello.ts";
 
 // Insurance pilot handoff, reached only after the database armed one explicitly
 // authorised job and the single first-contact template was accepted and saved.
@@ -114,7 +114,7 @@ export function readReport(body: unknown, input: HandoffInput, now: number): { s
   const row = rows[0];
   if (!object(row) || row.requestId !== input.provider || digits(row.integratedNumber) !== sender ||
       digits(row.customerNumber) !== "91" + input.phone || String(row.direction) !== "1" ||
-      row.templateName !== generalTemplate) throw stop("report_mismatch");
+      row.templateName !== (input.route === "jaya" ? template : generalTemplate)) throw stop("report_mismatch");
   const status = typeof row.status === "string" ? row.status.toLowerCase() : "";
   if (status === "failed") throw stop("delivery_failed");
   if (["sent", "submitted", "queued", "accepted", "pending"].includes(status)) return { state: "pending" };
@@ -127,9 +127,10 @@ export function readReport(body: unknown, input: HandoffInput, now: number): { s
   return { state: "proved", kind: status, meta: row.uuid, sentAt: sent.at };
 }
 
-export type HandoffTicket = { id: number; owner: number | null; stop: boolean; at: number | null; proof: Proof | null; why: string };
+export type HandoffTicket<P = Proof> = { id: number; owner: number | null; stop: boolean; at: number | null; proof: P | null; why: string };
+export type DeskProof = Proof | "new_inbound_text";
 
-function listed(body: unknown): unknown[] {
+export function listed(body: unknown): unknown[] {
   if (!object(body) || body.success === false || body.hasError === true || body.errors != null ||
       (body.status != null && String(body.status).toLowerCase() !== "success") ||
       !Array.isArray(body.chat_channels)) throw stop("ticket_invalid");
@@ -154,20 +155,25 @@ function quotedTemplate(value: unknown, rendered: string) {
 
 // One open, unblocked, undeleted WhatsApp conversation on the website inbox for this exact
 // number. A bare Hi, a phone match or timing alone never proves the reply.
-export function readTicket(body: unknown, input: HandoffInput, receipt: Receipt, now: number): HandoffTicket | null {
+export function readTicket(body: unknown, input: HandoffInput, receipt: Receipt, now: number): HandoffTicket | null;
+export function readTicket(body: unknown, input: HandoffInput, receipt: Receipt, now: number, desk: true): HandoffTicket<DeskProof> | null;
+export function readTicket(body: unknown, input: HandoffInput, receipt: Receipt, now: number, desk = false): HandoffTicket<DeskProof> | null {
   const rows = listed(body);
   if (rows.length === 0) return null;
   const row = rows[0];
   const ids = object(row) && Array.isArray(row.inbox_ids) ? row.inbox_ids : [];
   if (!object(row) || !positive(row.id) || row.origin !== "whatsapp" ||
-      row.is_deleted !== false || row.is_blocked !== false || row.draft_exist ||
+      row.is_deleted !== false || row.is_blocked !== false || row.draft_exist || row.is_spam || row.is_closed ||
       (row.state != null && row.state !== "open") ||
       ids.length !== 1 || !object(ids[0]) || ids[0].origin !== "whatsapp" || ids[0].inbox_id !== 8102 ||
       (row.inbox_id != null && ![8102, 65514].includes(Number(row.inbox_id))) ||
       (row.whatsapp_number != null && digits(row.whatsapp_number) !== sender) ||
       digits(row.customer_number) !== "91" + input.phone) throw stop("ticket_mismatch");
   // The ticket must be new for this test. Hello reports created_at without a zone.
-  const [lo, hi] = span(input.acceptedAt, now);
+  // Send-time validation remains narrow. Only the ticket creation time
+  // can be later, for a durable assignment-only job started after delivery.
+  const [lo, oldEnd] = span(input.acceptedAt, now);
+  const hi = desk ? now + 5000 : oldEnd;
   const born = row.created_at == null ? null
     : instant(row.created_at) ?? (typeof row.created_at === "string" ? wall(row.created_at, lo, hi) : null);
   const made = born !== null && born >= lo && born <= hi ? born : null;
@@ -191,8 +197,9 @@ export function readTicket(body: unknown, input: HandoffInput, receipt: Receipt,
   if (levels.some(x => x.is_deleted === true || x.deleted === true)) return hold("reply_deleted");
   if (flagged.some(x => x.replied_msg_deleted === true)) return hold("quote_deleted");
   const type = String(m.message_type ?? last.message_type ?? "");
-  if (!["button", "quick_reply"].includes(type)) return hold("reply_not_button");
-  if (!texts.length || !texts.every(t => t === "Hi")) return hold("reply_not_hi");
+  const typed = desk && type === "text" && texts.length > 0 && texts.every(x => x.trim() && x === texts[0]);
+  if (!typed && !["button", "quick_reply"].includes(type)) return hold("reply_not_button");
+  if (!typed && (!texts.length || !texts.every(t => t === "Hi"))) return hold("reply_not_hi");
   // The reply time is the message's own millisecond timetoken, nothing looser.
   const tokens = [...new Set([last.timetoken, m.timetoken].filter(x => x != null))];
   const at = tokens.length === 1 && Number.isSafeInteger(tokens[0]) && Number(tokens[0]) >= 1e12 && Number(tokens[0]) < 1e13
@@ -223,6 +230,14 @@ export function readTicket(body: unknown, input: HandoffInput, receipt: Receipt,
     return "";
   };
   if (at < made - 5000) return hold("reply_stale", at);
+  // Only the new job can match an unquoted text. It must be the first
+  // inbound on a *new* thread, with a provable send time and unique binding.
+  // Never downgrade a contradictory quote to a simple number match.
+  if (typed && !quotes.length && !named.length && !from && !levels.some(x=>x.context != null || x.button != null)) {
+    if (receipt.sentAt === null || at < receipt.sentAt || made < receipt.sentAt-1000 ||
+        Math.abs(at-made)>15000 || digits(row.whatsapp_number) !== sender) return hold("unlinked_text");
+    return { ...head, at, proof:"new_inbound_text", why:"new_inbound_text" };
+  }
   if (quotes.length || named.length) {
     // An explicit quote must be our own delivered message, and nothing else the reply says
     // about what it quotes may contradict that.
