@@ -41,6 +41,7 @@ function world(changes={}) {
   w.http=async (url,init)=>{
     const u=new URL(url),data=init.body?JSON.parse(init.body):null;
     w.calls.push([init.method,u.pathname,data]);
+    (w.seen??=[]).push(u.pathname.endsWith("/bulk/")?"send":u.searchParams.has("cc_inboxes")?u.searchParams.get("cc_inboxes")+" "+u.searchParams.get("type"):"other");
     assert.equal(init.redirect,init.method==="PUT"?"manual":"error");
     if(u.hostname==="api.phone91.com"){
       assert.equal(init.headers.authkey,undefined);
@@ -572,7 +573,8 @@ test("a lost answer to the staff brief is never repeated or treated as sent",asy
   await onceOnly(w);
 });
 
-// Live mode: Nanci's two Contact topics only. Offline and synthetic like everything above.
+// Live mode: Nanci's two Contact topics, and further down Jaya's holiday EMI form.
+// Offline and synthetic like everything above.
 const live=(changes={},lead={},task={})=>{
   const w=world(changes);
   w.env.WEBSITE_HELLO_MODE=w.env.WEBSITE_DESK_MODE="live";delete w.env.WEBSITE_HELLO_PILOT_HASH;
@@ -653,9 +655,136 @@ test("live refuses to run with a leftover pilot pin, the old inbox on, a pilot c
     const w=live();change(w);assert.equal(await w.run(),503);assert.equal(w.calls.length,0);assert.equal(w.steps.length,0);
   }
 });
-test("live never sends for a task that is not Nanci's or that claims to be a pilot",async()=>{
+test("live never sends for a task whose owner does not match its route or that claims to be a pilot",async()=>{
   for(const task of [{agent:630635},{pilot:true},{route:"other"}]){
     const w=live({},{},task);assert.equal(await w.run(),403);assert.equal(w.calls.length,0);
     assert.deepEqual(w.steps.at(-1),["review",{reason:"binding_mismatch"}]);
   }
+});
+
+// Live TNPL: the /for-travelers holiday EMI form for Jaya, exactly as the public form saves it.
+const granted={version:"website_enquiry_v1",granted:true};
+const tnplLead={full_name:"Traveler Enquiry",email:null,lead_source_type:"traveler_emi_enquiry",lead_source_page:"/for-travelers",
+  insurance_flag:false,emi_flag:true,audience_type:"traveler",destination_type:"Maldives",
+  message:"Holiday EMI enquiry: Maldives, budget ₹1,00,000 – ₹2,00,000, travel month February, selected trip ₹1,50,000",
+  metadata_json:{website_whatsapp:granted,enquiry_destination:"Maldives",enquiry_budget_label:"₹1,00,000 – ₹2,00,000",
+    enquiry_trip_amount:150000,enquiry_travel_month:"February"}};
+const tnplTask={route:"jaya",agent:630635,firstName:"Traveler Enquiry",destination:"Maldives"};
+const tnpl=(changes={},lead={},task={})=>live(changes,{...tnplLead,...lead},{...tnplTask,...task});
+const hi={message_type:"button",content:{text:"Hi"},timetoken:now-800,replyMsgId:meta};
+test("live TNPL with opt-in: Jaya's verified private brief first, one sk_website_tnpl_v2, then an hour-late reply on the same WhatsApp ticket goes to Jaya without a second send",async()=>{
+  const w=tnpl({last:null});
+  assert.equal(await w.run(),204);
+  // The private ticket: created, owned by Jaya and carrying the full brief before anything else.
+  assert.equal(w.cardOwner,630635);assert.equal(w.cardPuts,1);assert.equal(w.posts.length,2);
+  const brief=w.posts[1];
+  assert.ok(brief.startsWith("🟠 WEBSITE LEAD · TNPL · DIRECT CUSTOMER\n"));
+  for(const line of ["Traveler Enquiry · +91"+phone,"Maldives · February","Budget ₹1,00,000 – ₹2,00,000","Trip estimate ₹1,50,000",
+    "Assigned to Jaya · "+ref+" (staff only)","Internal lead. Continue in the customer's WhatsApp chat when they reply."])
+    assert.ok(brief.split("\n").includes(line),line);
+  assert.doesNotMatch(brief,/INTERNAL TEST ONLY|Nanci|Shibani/);
+  assert.doesNotMatch(w.posts[0],/9000000003|Maldives|Traveler/);
+  assert.deepEqual(w.steps.map(([s])=>s).filter(s=>s!=="check"),["card","reserve_send","accepted"]);
+  assert.deepEqual(w.steps.find(([s])=>s==="card")[1],{ticket:17,agent:630635});
+  // Exactly one acknowledgement, with the approved TNPL template and nothing from the form but the place.
+  assert.equal(w.customer.length,1);
+  const sent=w.customer[0].payload.template;
+  assert.equal(template,"sk_website_tnpl_v2");assert.equal(sent.name,template);
+  assert.deepEqual(sent.to_and_components[0].to,["91"+phone]);
+  assert.deepEqual(Object.values(sent.to_and_components[0].components).map(x=>x.value),["there","the Maldives"]);
+  assert.doesNotMatch(JSON.stringify(w.customer[0]),/Traveler|1,50,000|150000|February|Budget|SK-ABCD|Jaya/);
+  // The three WhatsApp inbox checks all came before the one send; nothing was written to that inbox.
+  const order=w.calls.map(([method,path])=>method+" "+path);
+  const send=order.findIndex(x=>x.endsWith("/bulk/"));
+  assert.equal(order.filter(x=>x.endsWith("/bulk/")).length,1);
+  assert.deepEqual(w.seen.slice(0,w.seen.indexOf("send")).filter(x=>x.startsWith("65514")),["65514 open","65514 snooze","65514 close"]);
+  assert.ok(order.slice(send+1).every(x=>!x.startsWith("PUT") && !x.startsWith("POST")));
+  assert.equal(await w.run(),403);assert.equal(w.customer.length,1);
+  // Silence changes nothing for Jaya: she keeps the ticket and the check just waits.
+  assert.equal(await w.run("waiting"),204);
+  assert.equal(w.steps.at(-1)[0],"waiting");assert.equal(w.assigned,0);assert.equal(w.cardOwner,630635);
+  // An hour after acceptance the customer taps Hi: same WhatsApp ticket, one assignment, no new message.
+  assert.equal(now-acceptedAt,3600_000);
+  w.last=hi;
+  assert.equal(await w.run("waiting"),204);
+  assert.equal(w.owner,630635);assert.equal(w.assigned,1);assert.equal(w.customer.length,1);assert.equal(w.posts.length,2);
+  assert.equal(w.steps.at(-1)[0],"assigned");assert.equal(w.steps.at(-1)[1].ticket,42);
+  assert.deepEqual(w.steps.find(([s])=>s==="reserve_owner")[1].ticket,42);
+  assert.equal(w.steps.filter(([s])=>s==="reserve_send").length,1);
+});
+test("live TNPL without opt-in: Jaya gets the full private brief and the customer is never messaged",async()=>{
+  const w=tnpl({},{metadata_json:{...tnplLead.metadata_json,website_whatsapp:{...granted,granted:false}}},{opted:false});
+  assert.equal(await w.run(),204);
+  assert.equal(w.cardOwner,630635);assert.equal(w.posts.length,2);assert.equal(w.customer.length,0);
+  assert.ok(w.posts[1].startsWith("🟠 WEBSITE LEAD · TNPL · DIRECT CUSTOMER\n"));
+  assert.ok(w.posts[1].includes("Maldives · February") && w.posts[1].includes("Assigned to Jaya"));
+  assert.ok(w.posts[1].endsWith("No WhatsApp opt-in. Do not message on WhatsApp."));
+  assert.deepEqual(w.steps.at(-1),["staff_only",{reason:"no_opt_in"}]);
+  assert.ok(w.calls.every(([,path])=>!path.includes("whatsapp")) && w.seen.every(x=>!x.startsWith("65514")));
+});
+test("live TNPL: when the database withholds the message (earlier attempt, day cap or hold) Jaya keeps the ticket and nothing is sent",async()=>{
+  const w=tnpl({},{},{opted:false});
+  assert.equal(await w.run(),204);
+  assert.equal(w.posts.length,2);assert.equal(w.cardOwner,630635);assert.equal(w.customer.length,0);
+  assert.equal(w.steps.at(-1)[0],"staff_only");
+  assert.ok(w.seen.every(x=>!x.startsWith("65514") && x!=="send"));
+});
+test("live TNPL: without the approved TNPL template setting the ticket is kept and nothing is sent",async()=>{
+  for(const value of [undefined,generalTemplate,"sk_website_tnpl_v1"]){
+    const w=tnpl();value===undefined?delete w.env.WEBSITE_HELLO_APPROVED_TEMPLATE:w.env.WEBSITE_HELLO_APPROVED_TEMPLATE=value;
+    assert.equal(await w.run(),204);
+    assert.equal(w.cardOwner,630635);assert.equal(w.customer.length,0);
+    assert.deepEqual(w.steps.at(-1),["staff_only",{reason:"no_template"}]);
+  }
+});
+test("live TNPL: an existing WhatsApp chat blocks the acknowledgement and keeps Jaya's ticket",async()=>{
+  const w=tnpl({last:hi});w.reading=true; // the customer already has an open conversation
+  const run=async()=>{
+    const req=new Request("https://test.invalid",{method:"POST",headers:{"x-desk-wake":token}});
+    return (await runWake(req,"card",k=>w.env[k]??"",w.rpc,ctx=>deliverLead(ctx,w.http))).status;
+  };
+  await run();
+  assert.equal(w.cardOwner,630635);assert.equal(w.posts.length,2);assert.equal(w.customer.length,0);
+  assert.equal(w.steps.at(-1)[0],"review");assert.ok(!w.steps.some(([s])=>s==="reserve_send"));
+});
+test("live TNPL: a refused reservation, a failed send and an unconfirmed brief each stop without a repeat",async()=>{
+  let w=tnpl({deny:"reserve_send"});await w.run();
+  assert.equal(w.posts.length,2);assert.equal(w.customer.length,0);assert.equal(w.steps.at(-1)[0],"review");
+  w=tnpl({failure:true});await w.run();await w.run();
+  assert.equal(w.customer.length,1);assert.equal(w.cardOwner,630635);
+  assert.equal(w.steps.filter(([s])=>s==="reserve_send").length,1);
+  assert.deepEqual(w.steps.at(-1),["review",{reason:"whatsapp_send_http_500"}]);
+  w=tnpl({lostBrief:true});await w.run();
+  assert.equal(w.customer.length,0);assert.equal(w.steps.at(-1)[0],"review");
+  assert.ok(!w.steps.some(([s])=>s==="card" || s==="reserve_send"));
+});
+test("live TNPL: STOP, another owner and a reply that is not on one fresh ticket never reach Jaya by assignment",async()=>{
+  let w=tnpl({last:{message_type:"text",content:{text:"STOP"},timetoken:now-80}});
+  assert.equal(await w.run("waiting"),204);
+  assert.equal(w.stopped,true);assert.equal(w.assigned,0);assert.equal(w.posts.length+w.customer.length,0);
+  assert.deepEqual([w.steps.at(-1)[0],w.steps.at(-1)[1].reason],["review","stop_received"]);
+  w=tnpl({owner:630633});
+  assert.equal(await w.run("waiting"),204);
+  assert.equal(w.owner,630633);assert.equal(w.assigned,0);
+  assert.deepEqual([w.steps.at(-1)[0],w.steps.at(-1)[1].reason],["review","protected_owner"]);
+  w=tnpl({two:true});
+  assert.equal(await w.run("waiting"),204);
+  assert.equal(w.assigned,0);assert.notEqual(w.steps.at(-1)[0],"assigned");
+  w=tnpl({owner:630635});
+  assert.equal(await w.run("waiting"),204);
+  assert.equal(w.assigned,0);assert.equal(w.steps.at(-1)[0],"existing");
+});
+test("live TNPL never runs for the wrong owner, the wrong route or a lead that is not the holiday EMI form",async()=>{
+  for(const task of [{agent:630633},{pilot:true},{route:"nanci",agent:630633},{route:"shibani",agent:630640}]){
+    const w=tnpl({},{},task);const status=await w.run();
+    assert.notEqual(status,204);assert.equal(w.customer.length,0);assert.equal(w.posts.length,0);assert.equal(w.steps.at(-1)[0],"review");
+  }
+  const w=tnpl({},{lead_source_type:"contact_form",lead_source_page:"contact"});
+  assert.notEqual(await w.run(),204);assert.equal(w.customer.length+w.posts.length,0);
+});
+test("the placeholder name of the public EMI form is never used as a greeting",()=>{
+  const job={lead_id:id,lease,action:"send",phone,reference:ref,channel_id:null,route:"jaya",destination:"Bali"};
+  assert.ok(copyFor({...job,firstName:"Traveler Enquiry"}).text.startsWith("Hi there 👋\n\nWe’ve received your holiday EMI enquiry for Bali."));
+  assert.deepEqual(copyFor({...job,firstName:"Asha Rao"}).fields,["Asha","Bali"]);
+  assert.deepEqual(copyFor({...job,route:"nanci",firstName:"Asha Rao"}).fields,["Asha","travel insurance enquiry","Nanci"]);
 });

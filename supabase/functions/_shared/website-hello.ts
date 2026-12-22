@@ -89,8 +89,10 @@ function words(value:unknown, fallback:string) {
   return /^[\p{L}\p{M}][\p{L}\p{M} ’'-]{0,39}$/u.test(normalized) &&
     !/\b(?:stop|unsubscribe|https?|www)\b/i.test(normalized) ? normalized : fallback;
 }
+// The public holiday EMI form has no name field and saves this placeholder. Never greet with it.
+export const unnamed = "Traveler Enquiry";
 export function copyFor(job:Job) {
-  const name = words(job.firstName, "there").split(" ")[0];
+  const name = words(job.firstName === unnamed ? undefined : job.firstName, "there").split(" ")[0];
   const place = words(job.destination, "your trip");
   const trip = /^maldives$/i.test(place) ? "the Maldives" : place;
   const tnpl = job.route === "jaya";

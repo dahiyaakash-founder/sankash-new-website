@@ -1,4 +1,5 @@
--- Disposable database only, with the application schema through the live desk migration.
+-- Disposable database only, with the application schema through the TNPL desk migration.
+-- Nanci's two Contact topics; Jaya's holiday EMI route is in website-desk-tnpl.sql.
 -- No network possible: pg_net and pg_cron are local stand-ins and everything rolls back.
 BEGIN;
 DO $$ BEGIN
@@ -126,7 +127,7 @@ BEGIN
  UPDATE private.website_desk_policy SET starts=run;
  UPDATE private.website_hello_settings SET enabled_from=run WHERE id;
  ASSERT (SELECT mode='live' AND inbox_mode='off' AND dispatch_enabled AND pilot_hash IS NULL AND enabled_from=run
-   AND daily_limit=5 AND inbox_daily_limit=25 FROM private.website_hello_settings WHERE id),'live gates and caps';
+   AND daily_limit=25 AND inbox_daily_limit=100 FROM private.website_hello_settings WHERE id),'live gates and caps';
  ASSERT (SELECT scope='live' AND starts=run AND pin IS NULL AND hold_at IS NULL AND reply_until='infinity'
    AND accept_until>now()+interval '100 years' AND timer_id IS NOT NULL FROM private.website_desk_policy),'long-lived policy';
  ASSERT (SELECT count(*)=1 AND min(schedule)='* * * * *' AND min(command)='select private.website_desk_tick()'
@@ -135,8 +136,8 @@ BEGIN
  ASSERT pg_temp.refused($q$SELECT private.start_website_desk_pilot(repeat('1',64))$q$),'no pilot beside live';
 
  -- Every other source keeps its normal CRM save and gets no job, ticket, wake or message.
- FOREACH fn IN ARRAY ARRAY['emi','general','demo','support'] LOOP
-  l:=pg_temp.submit('90000000'||(20+array_position(ARRAY['emi','general','demo','support'],fn))::text,fn,true);
+ FOREACH fn IN ARRAY ARRAY['general','demo','support'] LOOP
+  l:=pg_temp.submit('90000000'||(20+array_position(ARRAY['general','demo','support'],fn))::text,fn,true);
   ASSERT (SELECT assigned_to IS NOT NULL AND assigned_to NOT IN (a,b) FROM public.leads WHERE id=l),'CRM owner unchanged '||fn;
   ASSERT NOT EXISTS(SELECT FROM private.website_hello_jobs WHERE lead_id=l),'no job '||fn;
  END LOOP;
@@ -222,7 +223,7 @@ BEGIN
  q:=pg_temp.take('waiting'); k1:=(q->>'lease')::uuid;
  ASSERT q->>'lead_id'=first::text AND public.website_desk_step(first,k1,'check'),'replies continue at the cap';
  ASSERT public.website_desk_step(first,k1,'waiting','{"reason":"await_reply"}');
- UPDATE private.website_hello_settings SET daily_limit=5 WHERE id;
+ UPDATE private.website_hello_settings SET daily_limit=25 WHERE id;
  UPDATE private.website_hello_jobs SET attempted_at=now()-interval '10 days' WHERE lead_id=old;
 
  -- A failed customer message holds every later message; tickets and replies carry on.
@@ -278,7 +279,7 @@ BEGIN
  l:=pg_temp.submit('9000000041','insurance',false);
  ASSERT NOT EXISTS(SELECT FROM private.website_desk_tasks WHERE lead_id=l)
    AND (SELECT reason='desk_limit' FROM private.website_hello_inbox WHERE lead_id=l),'ticket cap';
- UPDATE private.website_hello_settings SET inbox_daily_limit=25 WHERE id;
+ UPDATE private.website_hello_settings SET inbox_daily_limit=100 WHERE id;
 
  -- Stop needs the exact activation, then restores the defaults and removes only its timer.
  l:=pg_temp.submit('9000000042','insurance',false);

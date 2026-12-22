@@ -127,6 +127,13 @@
       "when": 1797927646094,
       "tag": "0017_website_desk_live",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1797929686546,
+      "tag": "0018_website_desk_tnpl_jaya",
+      "breakpoints": true
     }
   ]
 }

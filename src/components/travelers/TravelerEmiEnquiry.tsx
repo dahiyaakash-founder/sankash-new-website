@@ -80,7 +80,8 @@ const TravelerEmiEnquiry = ({requested, requestId}:{requested?:number; requestId
         destination_type: destination.trim(),
         message: `Holiday EMI enquiry: ${destination.trim()}, budget ${budgetLabel}, travel month ${travelMonth}` + (amount ? `, selected trip ${formatINR(amount)}` : ""),
         metadata_json: {
-          website_whatsapp: whatsappChoice(new FormData(e.currentTarget), mobileValid),
+          // This form always offers the optional choice. Saving never waits on messaging.
+          website_whatsapp: whatsappChoice(new FormData(e.currentTarget), mobileValid, true),
           enquiry_destination: destination.trim(),
           enquiry_budget: budget,
           enquiry_budget_label: budgetLabel,
@@ -247,7 +248,7 @@ const TravelerEmiEnquiry = ({requested, requestId}:{requested?:number; requestId
         </div>
       </div>
 
-      <WhatsAppOptIn phone={mobile} busy={submitting} />
+      <WhatsAppOptIn phone={mobile} busy={submitting} offered />
       {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
       {!canSubmit && !submitting && <p role="status" className="text-xs text-muted-foreground">
         To continue, add {[
