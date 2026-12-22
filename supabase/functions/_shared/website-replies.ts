@@ -29,14 +29,14 @@ export async function observeReply(task: ReplyTask, key:string, db:ReplyControls
   };
   const tickets=(type:string)=>get(base+"hello/tickets/tickets/?"+new URLSearchParams({
     type,cc_inboxes:"65514",queue:"91"+task.phone,page_size:"2",start_from:"0"}));
-  let reserved=false, stage="check";
+  let reserved=false, reservedReplyAt:number|undefined, stage="check";
   try {
     if (!await db.permitted()) return review("withdrawn");
     const receipt=readReport(await get(reportUrl(task.provider,task.acceptedAt)),task,now());
     if (receipt.state==="pending") return waiting("await_delivery");
     if (!await db.delivered(receipt)) return review("receipt_changed");
     const read=async()=>{
-      const t=readTicket(await tickets("open"),task,receipt,now(),true,reserved);
+      const t=readTicket(await tickets("open"),task,receipt,now(),true,reserved,reservedReplyAt);
       if (t?.stop) {
         await db.suppress();
         throw Error("stop_received");
@@ -55,6 +55,7 @@ export async function observeReply(task: ReplyTask, key:string, db:ReplyControls
       return review("thread_changed");
     if (owner===target) return {state:"existing",reason:"already_owned",ticket:id,proof,at};
     if (!await db.reserve(id,proof,at)) return review("write_not_reserved");
+    reservedReplyAt=at;
     reserved=true;
     const failed=await assignTicket(id,target,key,http);
     if (failed) return review(failed);

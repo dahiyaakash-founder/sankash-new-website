@@ -156,8 +156,8 @@ function quotedTemplate(value: unknown, rendered: string) {
 // One open, unblocked, undeleted WhatsApp conversation on the website inbox for this exact
 // number. A bare Hi, a phone match or timing alone never proves the reply.
 export function readTicket(body: unknown, input: HandoffInput, receipt: Receipt, now: number): HandoffTicket | null;
-export function readTicket(body: unknown, input: HandoffInput, receipt: Receipt, now: number, desk: true, assignmentActivity?: boolean): HandoffTicket<DeskProof> | null;
-export function readTicket(body: unknown, input: HandoffInput, receipt: Receipt, now: number, desk = false, assignmentActivity = false): HandoffTicket<DeskProof> | null {
+export function readTicket(body: unknown, input: HandoffInput, receipt: Receipt, now: number, desk: true, assignmentActivity?: boolean, reservedReplyAt?: number): HandoffTicket<DeskProof> | null;
+export function readTicket(body: unknown, input: HandoffInput, receipt: Receipt, now: number, desk = false, assignmentActivity = false, reservedReplyAt?: number): HandoffTicket<DeskProof> | null {
   const rows = listed(body);
   if (rows.length === 0) return null;
   const row = rows[0];
@@ -208,8 +208,24 @@ export function readTicket(body: unknown, input: HandoffInput, receipt: Receipt,
       (row.last_message_by === "system" && types.length > 0 && types.every(x => x === "event"));
     const tokens = [...new Set([last.timetoken, m.timetoken].filter(x => x !== undefined))];
     const eventAt = tokens.length === 1 && Number.isSafeInteger(tokens[0]) ? Number(tokens[0]) : null;
+    // Extra envelope metadata is permitted only on the nested message of this
+    // exact client assignment activity, and only as a complete, consistent set.
+    // The reserved customer reply remains the evidence; metadata cannot authorize a PUT.
+    const metadata = ["_id", "chat_id", "sender", "company_id", "channel"];
+    const envelope = metadata.some(k => Object.hasOwn(m, k));
+    const validEnvelope = !envelope || (m !== last && object(last.message) && client &&
+      m.type === "chat" && m.message_type === "activity" &&
+      [...metadata, "timetoken"].every(k => Object.hasOwn(m, k)) &&
+      typeof m._id === "string" && /^[a-fA-F0-9]{24}$/.test(m._id) &&
+      typeof row.channel === "string" && row.channel.trim().length > 0 && m.channel === row.channel &&
+      m.chat_id === row.id && positive(m.company_id) && positive(m.sender) &&
+      row.assignee_type === "agent" && positive(row.assignee_id) && m.sender === row.assignee_id &&
+      Object.hasOwn(last, "timetoken") && last.timetoken === m.timetoken &&
+      eventAt !== null && eventAt >= 1e12 && eventAt < 1e13 &&
+      Number.isSafeInteger(reservedReplyAt) && eventAt >= reservedReplyAt! && eventAt <= now + 5000);
     if (activity && chatTypes.every(x => x === "chat") &&
-        levels.every(x => Object.keys(x).every(k => allowed.includes(k))) &&
+        validEnvelope && levels.every(x => Object.keys(x).every(k => allowed.includes(k) ||
+          (envelope && x === m && metadata.includes(k)))) &&
         Object.keys(content).every(k => ["text", "is_deleted", "deleted", "is_echo_message", "is_echo", "echo"].includes(k)) &&
         (m === last || (last.content === undefined && last.text === undefined)) &&
         [last, m].every(x => x.text === undefined || x.text === content.text) &&

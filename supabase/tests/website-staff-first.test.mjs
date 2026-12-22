@@ -257,6 +257,61 @@ for(const [label,[put,code,extra={}]] of Object.entries(answers)){
 const activityText="This conversation is assigned to Nanci";
 const clientActivity={last_message_by:"client",last_message:{message:{type:"chat",message_type:"activity",content:{text:activityText}}}};
 const systemEvent={last_message_by:"system",last_message:{message_type:"event",content:{text:activityText}}};
+const fullActivity={channel:"fixture-chat",last_message_by:"client",last_message:{timetoken:now-30,message:{
+  _id:"0123456789abcdef01234567",type:"chat",chat_id:42,message_type:"activity",content:{text:activityText},
+  sender:630633,company_id:123,channel:"fixture-chat",timetoken:now-30}}};
+for(const delayed of [false,true]) test("full assignment envelope preserves reserved Hi"+(delayed?" after an unowned read":""),async()=>{
+  const w=world({readbackSequence:delayed?[{assignee_type:null,assignee_id:null},fullActivity]:[fullActivity]});
+  await w.run("waiting");assert.equal(w.steps.at(-1)[0],"assigned");assert.equal(w.assigned,1);
+  assert.equal(w.steps.at(-1)[1].proof,"meta_quote");assert.equal(w.steps.at(-1)[1].at,new Date(now-800).toISOString());
+  assert.equal(w.posts.length+w.customer.length,0);
+});
+const envelopeChanges={
+  channel:m=>m.channel="other-chat",chatId:m=>m.chat_id=43,sender:m=>m.sender=630635,
+  stale:m=>m.timetoken=now-801,future:m=>m.timetoken=now+5001,
+  unknown:m=>m.unexpected_metadata=true,badId:m=>m._id="not-24-hex",
+  company:m=>m.company_id=0,missing:m=>delete m.company_id,
+  invalidTime:m=>m.timetoken=String(now-30),echo:m=>m.is_echo=true,deleted:m=>m.deleted=true,
+  quote:m=>m.replyMsgId="wamid.Different",stop:m=>m.content.text="STOP",
+};
+for(const [label,change] of Object.entries(envelopeChanges)) {
+  for(const delayed of [false,true]) test("full assignment envelope rejects "+label+(delayed?" after an unowned read":""),async()=>{
+    const after=structuredClone(fullActivity);change(after.last_message.message);
+    // Keep timestamps consistent so stale/future cases exercise the reserved-time bound.
+    after.last_message.timetoken=after.last_message.message.timetoken;
+    const w=world({readbackSequence:delayed?[{assignee_type:null,assignee_id:null},after]:[after]});
+    const nonce=crypto.randomUUID();await w.run("waiting",nonce);
+    assert.equal(w.steps.at(-1)[0],"review");
+    assert.equal(w.steps.at(-1)[1].reason,label==="stop"?"stop_received":"assign_readback_proof");
+    if(label==="stop")assert.equal(w.stopped,true);
+    assert.equal(w.assigned,1);assert.equal(w.posts.length+w.customer.length,0);
+    assert.equal(await w.run("waiting",nonce),403);assert.equal(w.assigned,1);
+  });
+}
+for(const [label,change] of Object.entries({
+  emptyRowChannel:e=>e.channel="",missingRowChannel:e=>delete e.channel,
+  mismatchedTime:e=>e.last_message.timetoken=now-31,
+  missingOuterTime:e=>delete e.last_message.timetoken,
+  outerMetadata:e=>e.last_message.company_id=123,
+  contentMetadata:e=>e.last_message.message.content.company_id=123,
+})) test("full assignment envelope rejects "+label,async()=>{
+  const after=structuredClone(fullActivity);change(after);
+  const w=world({after});await w.run("waiting");
+  assert.equal(w.steps.at(-1)[0],"review");assert.equal(w.steps.at(-1)[1].reason,"assign_readback_proof");
+  assert.equal(w.assigned,1);assert.equal(w.posts.length+w.customer.length,0);
+});
+test("full assignment metadata cannot authorize a PUT before reservation",async()=>{
+  const w=world({wa:fullActivity});await w.run("waiting");
+  assert.equal(w.assigned,0);assert.ok(!w.steps.some(([x])=>x==="reserve_owner"));
+  assert.equal(w.posts.length+w.customer.length,0);
+});
+for(const stamp of [now-800,now+5000]) test("full assignment envelope accepts inclusive timestamp bound "+stamp,async()=>{
+  const after=structuredClone(fullActivity);
+  after.last_message.timetoken=after.last_message.message.timetoken=stamp;
+  const w=world({after});await w.run("waiting");
+  assert.equal(w.steps.at(-1)[0],"assigned");assert.equal(w.assigned,1);
+  assert.equal(w.posts.length+w.customer.length,0);
+});
 for (const [label,event] of [["client chat activity",clientActivity],["system event",systemEvent]]) {
   test("bounded Hello assignment "+label+" after reservation preserves customer proof",async()=>{
     const w=world({put:a=>{a();return ok({message:"Ticket Assigned"});},after:event});
