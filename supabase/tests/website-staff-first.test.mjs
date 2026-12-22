@@ -103,7 +103,8 @@ function world(changes={}) {
     const row={id:42,origin:"whatsapp",state:"open",is_deleted:false,is_blocked:false,whatsapp_number:sender,
       customer_number:"91"+phone,inbox_ids:[{origin:"whatsapp",inbox_id:8102}],created_at:new Date(now-1300).toISOString(),
       last_message_by:"client",last_message:w.last,assignee_type:w.owner?"agent":null,assignee_id:w.owner,...w.wa,
-      ...(w.owner && w.after)};
+      ...(w.owner && w.after),
+      ...(w.assigned && w.readbackSequence && w.readbackSequence[Math.min(w.backReads=(w.backReads??-1)+1,w.readbackSequence.length-1)])};
     return w.two?ok({chat_channels:[row,row],total_chat_count:2}):one(row);
   };
   w.run=async(kind="card",nonce=kind==="card"?token:crypto.randomUUID())=>{
@@ -213,6 +214,13 @@ const answers={
   contradictory:[()=>ok({status:"success",hasError:true}),"assign_rejected"],
   unknownBody:[()=>ok({message:"Request received"}),"assign_rejected"],
   errorBody:[()=>ok({success:true,message:"Permission denied"}),"assign_rejected"],
+  queuedSuccess:[()=>ok({success:true,message:"Request queued"}),"assign_rejected"],
+  rejectedSuccess:[()=>ok({success:true,message:"Rejected"}),"assign_rejected"],
+  nullSuccess:[()=>ok({success:null,message:"Ticket Assigned"}),"assign_rejected"],
+  falseSuccessStatus:[()=>ok({success:false,status:"success"}),"assign_rejected"],
+  nullMessage:[()=>ok({success:true,message:null}),"assign_rejected"],
+  unknownFields:[()=>ok({success:true,queued:true}),"assign_rejected"],
+  explicitStatus:[a=>{a();return ok({status:"success"});},null],
   serverError:[()=>new Response("",{status:502}),"assign_http_502"],
   lostResponse:[a=>{a();throw new TypeError("lost response");},"assign_network"],
   neverOwned:[()=>ok({message:"Ticket Assigned"}),"assign_readback_unowned",{unchanged:true}],
@@ -246,12 +254,82 @@ for(const [label,[put,code,extra={}]] of Object.entries(answers)){
     assert.doesNotMatch(JSON.stringify(info),/9000000003|synthetic-key|wamid|Ticket/);
   });
 }
-test("Hello system activity after a clean assignment keeps the reserved customer proof",async()=>{
-  const w=world({put:a=>{a();return ok({message:"Ticket Assigned"});},
-    after:{last_message_by:"system",last_message:{message_type:"event",content:{text:"Assigned"}}}});
-  await w.run("waiting");
-  assert.equal(w.assigned,1);assert.deepEqual(w.steps.at(-1)[0],"assigned");
-  assert.equal(w.steps.at(-1)[1].proof,"meta_quote");assert.equal(w.steps.at(-1)[1].ticket,42);
+const activityText="This conversation is assigned to Nanci";
+const clientActivity={last_message_by:"client",last_message:{message:{type:"chat",message_type:"activity",content:{text:activityText}}}};
+const systemEvent={last_message_by:"system",last_message:{message_type:"event",content:{text:activityText}}};
+for (const [label,event] of [["client chat activity",clientActivity],["system event",systemEvent]]) {
+  test("bounded Hello assignment "+label+" after reservation preserves customer proof",async()=>{
+    const w=world({put:a=>{a();return ok({message:"Ticket Assigned"});},after:event});
+    await w.run("waiting");
+    assert.equal(w.assigned,1);assert.equal(w.steps.at(-1)[0],"assigned");
+    assert.equal(w.steps.at(-1)[1].proof,"meta_quote");assert.equal(w.steps.at(-1)[1].ticket,42);
+    assert.equal(w.posts.length+w.customer.length,0);
+  });
+  test("assignment "+label+" cannot establish evidence before reservation",async()=>{
+    const w=world({wa:event});await w.run("waiting");
+    assert.equal(w.assigned,0);assert.ok(!w.steps.some(([x])=>x==="reserve_owner"));
+    assert.equal(w.posts.length+w.customer.length,0);
+  });
+}
+const conflictingReadbacks={
+  changedQuote:{last_message:{message_type:"button",content:{text:"Hi"},timetoken:now-800,replyMsgId:"wamid.Different"}},
+  staleReply:{last_message:{message_type:"button",content:{text:"Hi"},timetoken:acceptedAt-6000,replyMsgId:meta}},
+  arbitraryAgent:{last_message_by:"agent",last_message:{message_type:"text",content:{text:"All done"}}},
+  clientText:{last_message_by:"client",last_message:{message_type:"text",content:{text:activityText},timetoken:now-800}},
+  missingSource:{...systemEvent,last_message_by:undefined},
+  unknownSource:{...systemEvent,last_message_by:"unknown"},
+  unrelatedActivity:{last_message_by:"client",last_message:{message:{type:"chat",message_type:"activity",content:{text:"Conversation was opened"}}}},
+  missingChatType:{last_message_by:"client",last_message:{message:{message_type:"activity",content:{text:activityText}}}},
+  echoActivity:{...clientActivity,is_echo:true},
+  deletedEvent:{...systemEvent,last_message:{...systemEvent.last_message,deleted:true}},
+  conflictingEventQuote:{...systemEvent,last_message:{...systemEvent.last_message,replyMsgId:"wamid.Different"}},
+  rowQuoteConflict:{...systemEvent,replyMsgId:"wamid.Different"},
+  nestedContentConflict:{...clientActivity,last_message:{...clientActivity.last_message,content:{text:"Other activity"}}},
+  extraEventText:{...systemEvent,last_message:{...systemEvent.last_message,text:"Other activity"}},
+  nestedEventData:{...systemEvent,last_message:{...systemEvent.last_message,content:{text:activityText,message:{text:"Other"}}}},
+  contradictoryTypes:{...clientActivity,last_message:{...clientActivity.last_message,message_type:"text"}},
+  unknownEventFields:{...systemEvent,last_message:{...systemEvent.last_message,arbitrary:true}},
+  ordinarySystemText:{last_message_by:"system",last_message:{message_type:"text",content:{text:activityText}}},
+  eventNullFlag:{...systemEvent,last_message:{...systemEvent.last_message,is_echo:null}},
+  eventFuture:{...systemEvent,last_message:{...systemEvent.last_message,timetoken:now+6000}},
+  wrongInbox:{...systemEvent,inbox_ids:[{origin:"whatsapp",inbox_id:9999}]},
+  wrongIdentity:{...systemEvent,customer_number:"919000000009"},
+  wrongTicket:{...systemEvent,id:43},
+  wrongOwner:{...systemEvent,assignee_id:630635},
+};
+for (const [label,after] of Object.entries(conflictingReadbacks)) {
+  for (const delayed of [false,true]) test("reply readback rejects "+label+(delayed?" after an unowned read":""),async()=>{
+    const w=world({put:a=>{a();return ok({message:"Ticket Assigned"});},
+      readbackSequence:delayed?[{assignee_type:null,assignee_id:null},after]:[after]});
+    const nonce=crypto.randomUUID();await w.run("waiting",nonce);
+    assert.equal(w.steps.at(-1)[0],"review");assert.match(w.steps.at(-1)[1].reason,/^assign_readback_/);
+    assert.equal(w.assigned,1);assert.equal(w.posts.length+w.customer.length,0);
+    assert.equal(await w.run("waiting",nonce),403);assert.equal(w.assigned,1);
+  });
+}
+test("unchanged customer proof and timestamp remain required across unowned reads",async()=>{
+  const w=world({readbackSequence:[{assignee_type:null,assignee_id:null},{}]});await w.run("waiting");
+  assert.equal(w.steps.at(-1)[0],"assigned");assert.equal(w.assigned,1);
+  assert.equal(w.posts.length+w.customer.length,0);
+});
+for(const [label,event] of [["client",clientActivity],["system",systemEvent]]) {
+  test("assignment "+label+" event remains bounded after an earlier unowned read",async()=>{
+    const w=world({readbackSequence:[{assignee_type:null,assignee_id:null},event]});await w.run("waiting");
+    assert.equal(w.steps.at(-1)[0],"assigned");assert.equal(w.assigned,1);
+    assert.equal(w.posts.length+w.customer.length,0);
+  });
+}
+test("STOP in contradictory outer activity content suppresses before event acceptance",async()=>{
+  const w=world({after:{...clientActivity,last_message:{...clientActivity.last_message,content:{text:"STOP"}}}});
+  await w.run("waiting");assert.equal(w.steps.at(-1)[1].reason,"stop_received");assert.equal(w.stopped,true);
+  assert.equal(w.assigned,1);assert.equal(w.posts.length+w.customer.length,0);
+});
+for (const source of ["client","system"]) test("STOP takes priority over assignment event from "+source,async()=>{
+  const event=source==="client"?clientActivity:systemEvent;
+  const w=world({after:{...event,last_message:{message_type:"event",content:{text:"STOP"}}}});
+  await w.run("waiting");assert.equal(w.steps.at(-1)[0],"review");
+  assert.equal(w.steps.at(-1)[1].reason,"stop_received");assert.equal(w.stopped,true);
+  assert.equal(w.assigned,1);assert.equal(w.posts.length+w.customer.length,0);
 });
 test("a STOP or a different reply seen at read-back is never accepted as the assignment",async()=>{
   for(const [last,reason] of [[{message_type:"text",content:{text:"STOP"},timetoken:now-5},"stop_received"],

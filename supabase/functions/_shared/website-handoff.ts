@@ -127,7 +127,7 @@ export function readReport(body: unknown, input: HandoffInput, now: number): { s
   return { state: "proved", kind: status, meta: row.uuid, sentAt: sent.at };
 }
 
-export type HandoffTicket<P = Proof> = { id: number; owner: number | null; stop: boolean; at: number | null; proof: P | null; why: string };
+export type HandoffTicket<P = Proof> = { id: number; owner: number | null; stop: boolean; at: number | null; proof: P | null; why: string; assignmentActivity?: true };
 export type DeskProof = Proof | "new_inbound_text";
 
 export function listed(body: unknown): unknown[] {
@@ -156,8 +156,8 @@ function quotedTemplate(value: unknown, rendered: string) {
 // One open, unblocked, undeleted WhatsApp conversation on the website inbox for this exact
 // number. A bare Hi, a phone match or timing alone never proves the reply.
 export function readTicket(body: unknown, input: HandoffInput, receipt: Receipt, now: number): HandoffTicket | null;
-export function readTicket(body: unknown, input: HandoffInput, receipt: Receipt, now: number, desk: true): HandoffTicket<DeskProof> | null;
-export function readTicket(body: unknown, input: HandoffInput, receipt: Receipt, now: number, desk = false): HandoffTicket<DeskProof> | null {
+export function readTicket(body: unknown, input: HandoffInput, receipt: Receipt, now: number, desk: true, assignmentActivity?: boolean): HandoffTicket<DeskProof> | null;
+export function readTicket(body: unknown, input: HandoffInput, receipt: Receipt, now: number, desk = false, assignmentActivity = false): HandoffTicket<DeskProof> | null {
   const rows = listed(body);
   if (rows.length === 0) return null;
   const row = rows[0];
@@ -187,10 +187,41 @@ export function readTicket(body: unknown, input: HandoffInput, receipt: Receipt,
   const texts = [content.text, m.text, object(m.button) && m.button.text, object(content.button) && content.button.text, last.message]
     .filter((x): x is string => typeof x === "string");
   const client = row.last_message_by === "client";
-  const head = { id: row.id, owner: unassigned ? null : Number(row.assignee_id), stop: client && texts.some(isStop) };
+  const stopTexts = desk && assignmentActivity
+    ? [...texts, last.text, object(last.content) ? last.content.text : undefined]
+      .filter((x): x is string => typeof x === "string") : texts;
+  const head = { id: row.id, owner: unassigned ? null : Number(row.assignee_id), stop: (client || (desk && assignmentActivity)) && stopTexts.some(isStop) };
   const hold = (why: string, at: number | null = null): HandoffTicket => ({ ...head, at, proof: null, why });
   if (head.stop) return hold("stop_received");
   if (made === null) throw stop(row.created_at == null ? "ticket_age_unknown" : "ticket_not_new");
+  // Only the staff-first reader, after reservation, may recognize a bounded
+  // Hello assignment event. It is not customer evidence and cannot establish
+  // the original reply. Every chat/identity/inbox/age/owner check above still applies.
+  if (desk && assignmentActivity) {
+    const flagged = [row, ...levels];
+    const allowed = ["message", "type", "message_type", "content", "text", "timetoken",
+      "is_deleted", "deleted", "is_echo_message", "is_echo", "echo", "replied_msg_deleted"];
+    const types = [last.message_type, m.message_type].filter(x => x !== undefined);
+    const chatTypes = [last.type, m.type].filter(x => x !== undefined);
+    const activity = (client && object(last.message) && m.type === "chat" &&
+      types.length > 0 && types.every(x => x === "activity")) ||
+      (row.last_message_by === "system" && types.length > 0 && types.every(x => x === "event"));
+    const tokens = [...new Set([last.timetoken, m.timetoken].filter(x => x !== undefined))];
+    const eventAt = tokens.length === 1 && Number.isSafeInteger(tokens[0]) ? Number(tokens[0]) : null;
+    if (activity && chatTypes.every(x => x === "chat") &&
+        levels.every(x => Object.keys(x).every(k => allowed.includes(k))) &&
+        Object.keys(content).every(k => ["text", "is_deleted", "deleted", "is_echo_message", "is_echo", "echo"].includes(k)) &&
+        (m === last || (last.content === undefined && last.text === undefined)) &&
+        [last, m].every(x => x.text === undefined || x.text === content.text) &&
+        ["replyMsgId", "context", "replied_msg_id", "replied_message_id", "replied_msg_type",
+          "replied_msg_content", "replied_msg_timestamp"].every(k => row[k] === undefined) &&
+        flagged.every(x => ["is_deleted", "deleted", "is_echo_message", "is_echo", "echo", "replied_msg_deleted"]
+          .every(k => x[k] === undefined || x[k] === false)) &&
+        texts.length > 0 && texts.every(x => x === texts[0]) &&
+        /^This conversation is assigned to [^\r\n]{1,160}$/.test(texts[0]) &&
+        (tokens.length === 0 || (eventAt !== null && eventAt >= input.acceptedAt && eventAt <= now + 5000)))
+      return { ...head, at: eventAt, proof: null, why: "assignment_activity", assignmentActivity: true };
+  }
   if (!client) return hold("await_reply");
   const flagged = [row, ...levels];
   if (flagged.some(x => x.is_echo_message === true || x.is_echo === true || x.echo === true)) return hold("reply_echo");

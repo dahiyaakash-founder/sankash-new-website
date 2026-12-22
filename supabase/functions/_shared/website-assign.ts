@@ -6,7 +6,6 @@ import { agents, base, object, positive } from "./website-hello.ts";
 // not proof: the caller must read the ticket back before relying on it.
 export const assignUrl = base + "hello/ticket-assign/";
 const mapped = (id: unknown) => Object.values(agents).some(a => a.id === id);
-const bad = /permission|denied|fail|invalid|error|unauthor|forbid|not |unable|cannot/i;
 
 // Returns "" for a clean, positive HTTP 200, otherwise a short stage code.
 // Nothing from the provider's answer is kept, logged or returned.
@@ -32,16 +31,15 @@ export async function assignTicket(channel: unknown, agent: unknown, key: string
   try { body = text.length <= 4096 ? JSON.parse(text) : null; } catch { body = null; }
   if (!object(body)) return "assign_bad_json";
   const { success, status: state, message } = body;
-  const named = typeof message === "string" && message.trim().toLowerCase() === "ticket assigned";
-  const explicit = success === true || (typeof state === "string" && state.toLowerCase() === "success");
+  const has = (field: string) => Object.hasOwn(body, field);
+  const named = message === "Ticket Assigned";
+  const explicit = success === true || state === "success";
   const empty = (x: unknown) => x == null || x === false || (Array.isArray(x) && !x.length) ||
     (object(x) && !Object.keys(x).length);
-  if ((success != null && success !== true) ||
-      (state != null && (typeof state !== "string" || state.toLowerCase() !== "success")) ||
+  if (Object.keys(body).some(k => !["success", "status", "message", "hasError", "errors", "error"].includes(k)) ||
+      (has("success") && success !== true) || (has("status") && state !== "success") ||
       !empty(body.hasError) || !empty(body.errors) || !empty(body.error) ||
-      (message != null && typeof message !== "string") ||
-      (typeof message === "string" && !named && (!explicit || bad.test(message))) ||
-      (!explicit && !named)) return "assign_rejected";
+      (has("message") && !named) || (!explicit && !named)) return "assign_rejected";
   return "";
 }
 

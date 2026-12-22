@@ -36,7 +36,7 @@ export async function observeReply(task: ReplyTask, key:string, db:ReplyControls
     if (receipt.state==="pending") return waiting("await_delivery");
     if (!await db.delivered(receipt)) return review("receipt_changed");
     const read=async()=>{
-      const t=readTicket(await tickets("open"),task,receipt,now(),true);
+      const t=readTicket(await tickets("open"),task,receipt,now(),true,reserved);
       if (t?.stop) {
         await db.suppress();
         throw Error("stop_received");
@@ -61,7 +61,7 @@ export async function observeReply(task: ReplyTask, key:string, db:ReplyControls
     stage="readback";
     // Later Hello system activity may replace the last message. The ticket, the
     // owner and any customer proof still shown must be exactly the ones reserved.
-    const back=await ownerReadBack(read,id,target,seen=>!seen.proof || (seen.proof===proof && seen.at===at));
+    const back=await ownerReadBack(read,id,target,seen=>seen.assignmentActivity === true || (seen.proof===proof && seen.at===at));
     if (back) return review(back);
     return {state:"assigned",reason:"owner_verified",ticket:id,proof,at};
   } catch(e) {
