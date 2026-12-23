@@ -1,5 +1,11 @@
 # SanKash website enquiries in MSG91 Hello
 
+> **Current behavior (migration 0019):** Every new signed-out public enquiry with a usable phone or email is saved in Ops and gets one deduplicated private Website Enquiries brief. Contact insurance/onboarding and standalone `insurance_query` go to Nanci (630633), holiday EMI to Jaya (630635), and general contact, demo, support, agent quote review, traveller quote/first trip-callback contact, integration, sandbox and production access enquiries to Shibani (630640). Shibani's routes support email-only contact. Contact-free uploads or plans wait for first contact; staff/import/manual/stale records and backfills are excluded.
+>
+> Only the original explicitly opted-in Contact insurance/onboarding and holiday EMI routes can send WhatsApp, and only after a verified private brief; standalone `insurance_query` and every other newly covered route are staff-only regardless of consent. Existing STOP, review, reassignment, cap and hold behavior remains. The running activation was not changed. The existing start helper checks only Nanci and Jaya, so a future restart must separately verify Shibani's active binding and Website Enquiries access. This notice does not claim verified provider delivery. See [Live staff-first behavior](staff-first.md#live-migrations-00170019).
+>
+> **Everything below is historical design, pilot and rollout material, not current operating instructions.**
+
 This is a release candidate. Keep production off until the private test has passed. There is no Node host, ChatGPT runtime, local browser or team laptop in the proposed execution path.
 
 ## What the team sees
