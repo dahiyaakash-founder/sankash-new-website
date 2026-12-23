@@ -5,7 +5,8 @@ import { TENURES, formatINR } from "@/lib/emi-calculator";
 import { estimate, feeBasis, planHash, validTrip } from "@/lib/travel-estimates";
 import { DEFAULT_MONTHS, cleanAmount, parseAmount, typeLabel } from "@/lib/holiday-discovery";
 import { quoteReadNote, type QuoteRead } from "@/lib/quote-estimate";
-import { trackHolidayEstimate } from "@/lib/analytics";
+import { trackHolidayEstimate, trackHolidayHelpIntent } from "@/lib/analytics";
+import { ENQUIRY_PATH, callbackState } from "@/lib/emi-callback";
 import { Glide, Money } from "./Controls";
 import "./calculator.css";
 import "../holidays/holidays.css";
@@ -18,7 +19,9 @@ const terms = TENURES.map(t => [t, String(t)] as const);
 // calculator link, which carries the amount and tenure in the page address.
 // The uploader remounts this component (key) when a new review starts, so no
 // figure, edit flag or measurement carries over to the next review.
-export default function QuoteEstimate({ read }: { read?: QuoteRead }) {
+// `captured` is true once this review already has the traveller's contact:
+// the callback shortcut is then replaced by a note, so no second enquiry starts.
+export default function QuoteEstimate({ read, captured }: { read?: QuoteRead; captured?: boolean }) {
   const id = useId();
   const routed = useInRouterContext();
   const [raw, setRaw] = useState("");
@@ -81,6 +84,12 @@ export default function QuoteEstimate({ read }: { read?: QuoteRead }) {
           </dl>
           <p>Fee {feeBasis(plan)}. Instalments rounded to the nearest rupee.</p>
         </div>
+        {routed && (captured
+          ? <p role="status" className="sk-delta text-xs">We already have your contact details for this review, so there is no need to ask again.</p>
+          : <Link to={ENQUIRY_PATH} state={callbackState({ amount: plan.tripAmount })} className="sk-go"
+              onClick={() => trackHolidayHelpIntent({ action: "emi_callback", cta_location: "traveler_quote_estimate" })}>
+              Request an EMI callback for {formatINR(plan.tripAmount)} <ArrowRight size={17} aria-hidden="true" /></Link>)}
+        {routed && !captured && <p className="text-xs text-muted-foreground">Opens the callback form on this page with this amount filled in. No upload needed, and nothing is sent until you submit it.</p>}
         {routed && <Link to={"/emi-calculator" + planHash(plan)} className="text-sm font-semibold inline-flex items-center gap-1 min-h-11">
           Compare all tenures in the calculator <ArrowRight size={15} aria-hidden="true" /></Link>}
         {routed && <p className="text-xs text-muted-foreground">Opening the calculator puts this amount and tenure in that page's link.</p>}

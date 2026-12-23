@@ -8,6 +8,7 @@ import { TENURES, formatINR } from "@/lib/emi-calculator";
 import { estimate, feeBasis, planHash } from "@/lib/travel-estimates";
 import { DEFAULT_MONTHS, SHARED_ASSUMPTIONS, directAnswer, guideFor, holidayPath, holidaySeo, related, typeLabel, validMonths } from "@/lib/holiday-discovery";
 import { trackHolidayExampleSelect, trackHolidayHelpIntent } from "@/lib/analytics";
+import { ENQUIRY_PATH, callbackState } from "@/lib/emi-callback";
 import NotFound from "./NotFound";
 
 export default function HolidayDestination() {
@@ -61,10 +62,17 @@ export default function HolidayDestination() {
               </table>
             </div>
             <p className="text-xs text-muted-foreground">{months} months is highlighted{months === DEFAULT_MONTHS ? "" : ", the term you chose"}. Illustration only for a sample {formatINR(place.cost)} whole-trip budget. Not a price, package or credit offer. Subject to eligibility and lender approval.</p>
-            <Link to={"/emi-calculator" + planHash(plan)} className="sk-go sm:inline-flex"
-              onClick={() => trackHolidayExampleSelect({ destination_type: place.id, action: "calculator", tenure: plan.tenure, cta_location: "holiday_guide" })}>
-              <Calculator size={18} /> Open this {place.name} example at {months} months in the EMI calculator
-            </Link>
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+              <Link to={ENQUIRY_PATH} state={callbackState({ amount: place.cost, example: place.id })} className="sk-go sm:inline-flex w-full sm:w-auto"
+                onClick={() => trackHolidayHelpIntent({ action: "emi_callback", cta_location: "holiday_guide" })}>
+                Request an EMI callback for this {place.name} example <ArrowRight size={18} aria-hidden="true" />
+              </Link>
+              <Link to={"/emi-calculator" + planHash(plan)} className="inline-flex items-center gap-1.5 min-h-11 text-sm font-bold text-primary-deep underline underline-offset-4"
+                onClick={() => trackHolidayExampleSelect({ destination_type: place.id, action: "calculator", tenure: plan.tenure, cta_location: "holiday_guide" })}>
+                <Calculator size={16} aria-hidden="true" /> Open this {place.name} example at {months} months in the EMI calculator
+              </Link>
+            </div>
+            <p className="text-xs text-muted-foreground">The callback form opens with this illustrative amount filled in for you to change. Nothing is sent until you submit it, and your own travel agent still prices and books the trip.</p>
           </div>
           <div className="space-y-3 rounded-2xl border bg-card p-4 sm:p-5">
             <h2 className="font-heading font-bold text-lg text-foreground">What this example assumes</h2>

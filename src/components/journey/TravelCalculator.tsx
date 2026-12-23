@@ -248,9 +248,9 @@ export default function TravelCalculator({kind="standalone",hash="",onEnquire}:P
             url={"https://www.sankash.in/emi-calculator"+planHash(base,upgrade)}/>}
           {canShare && (onEnquire || kind === "standalone") && <div className={upgrade ? "sk-ask-pair" : ""}>
             {packages.map(plan => {
-              const label = upgrade ? "Ask about " + rupees(plan.tripAmount) : "Ask about EMI";
+              const label = upgrade ? "Callback for " + rupees(plan.tripAmount) : "Request an EMI callback";
               const content = <>{label}<ArrowRight size={15} aria-hidden="true"/></>;
-              const css = "text-sm font-semibold inline-flex items-center gap-1 min-h-11";
+              const css = upgrade ? "text-sm font-semibold inline-flex items-center gap-1 min-h-11" : "sk-callback";
               return onEnquire
                 ? <button key={plan.tripAmount} type="button" className={css} onClick={()=>enquiry(plan.tripAmount)}>{content}</button>
                 : <Link key={plan.tripAmount} className={css} state={{estimateAmount:plan.tripAmount}} onClick={()=>event("enquire")} to="/for-travelers#emi-enquiry">{content}</Link>;

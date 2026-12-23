@@ -159,7 +159,7 @@ describe("agent itinerary upload and build-my-trip submission", () => {
   it("keeps the selected upgrade and recognises pasted mobile numbers", async () => {
     const {rerender} = render(<TravelerEmiEnquiry requested={85000}/>);
     rerender(<TravelerEmiEnquiry requested={112000}/>);
-    expect(screen.getByText("Ask about EMI for ₹1,12,000")).toBeInTheDocument();
+    expect(screen.getByText("Request an EMI callback for ₹1,12,000")).toBeInTheDocument();
     expect(screen.getByText(/To continue/)).toHaveTextContent("a valid mobile number");
     const mobile = screen.getByPlaceholderText("10-digit mobile number");
     fireEvent.change(mobile,{target:{value:"+91 98765 43210"}});

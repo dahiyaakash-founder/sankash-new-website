@@ -159,7 +159,7 @@ describe("/holidays", () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.assign(navigator, { clipboard: { writeText } });
     render(<MemoryRouter><Holidays /></MemoryRouter>);
-    fireEvent.click(within(screen.getAllByRole("article")[3]).getByRole("button", { name: "Use this example" }));
+    fireEvent.click(within(screen.getAllByRole("article")[3]).getByRole("button", { name: "Plan with my agent" }));
     fireEvent.change(screen.getByRole("textbox", { name: /Travelling from/ }), { target: { value: "Pune" } });
     fireEvent.click(screen.getByRole("button", { name: "4" }));
     const note = screen.getByRole("textbox", { name: /Your note/ }) as HTMLTextAreaElement;
@@ -171,7 +171,7 @@ describe("/holidays", () => {
     fireEvent.change(note, { target: { value: "My own words" } });
     fireEvent.click(screen.getByRole("button", { name: /Copy my note/ }));
     expect(writeText).toHaveBeenCalledWith("My own words");
-    expect(screen.getByRole("link", { name: /Ask SanKash about EMI/ })).toHaveAttribute("href", "/for-travelers#emi-enquiry");
+    expect(screen.getByRole("link", { name: "Request an EMI callback" })).toHaveAttribute("href", "/for-travelers#emi-enquiry");
     expect(events).toEqual([
       ["holiday_example_select", { destination_type: "bali", action: "brief", tenure: 12, cta_location: "holidays_card" }],
       ["holiday_help_intent", { action: "agent_brief_copy", cta_location: "holidays_brief" }],
@@ -186,7 +186,7 @@ describe("/holidays selections and suggestions stay current", () => {
   const pages = (at = "/holidays") => render(<MemoryRouter initialEntries={[at]}><Where /><Routes>
     <Route path="/holidays" element={<Holidays />} /><Route path="/holidays/:slug" element={<HolidayDestination />} />
   </Routes></MemoryRouter>);
-  const useExample = (name: string) => fireEvent.click(within(screen.getByRole("article", { name: name + " example" })).getByRole("button", { name: "Use this example" }));
+  const useExample = (name: string) => fireEvent.click(within(screen.getByRole("article", { name: name + " example" })).getByRole("button", { name: "Plan with my agent" }));
 
   it("only suggests a longer term that really affords the destination being looked at", () => {
     // ₹5,000 a month: Goa fits at 18 months, Maldives does not fit at 18 or 24.
@@ -221,7 +221,7 @@ describe("/holidays selections and suggestions stay current", () => {
     fireEvent.click(screen.getByLabelText("6 months"));
     expect(screen.queryByRole("heading", { name: /Take the Bali example/ })).toBeNull();
     expect(screen.queryByRole("button", { name: /Copy my note/ })).toBeNull();
-    expect(screen.queryByRole("link", { name: /Ask SanKash about EMI/ })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Request an EMI callback" })).toBeNull();
     expect(screen.getByText(/Your Bali trip brief was removed/)).toBeInTheDocument();
     fireEvent.click(screen.getByLabelText("12 months"));
     expect(screen.queryByRole("heading", { name: /Take the Bali example/ })).toBeNull();

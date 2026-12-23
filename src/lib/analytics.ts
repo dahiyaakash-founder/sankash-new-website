@@ -377,5 +377,5 @@ export const trackHolidayEstimate = (params: { action: "manual" | "correction"; 
   trackEvent("holiday_manual_estimate", { audience_type: "traveler", ...params });
 
 /** A visitor asked for help: their own agent brief, a quote review or the EMI enquiry. */
-export const trackHolidayHelpIntent = (params: { action: "agent_brief_copy" | "quote_review" | "emi_help" | "calculator"; cta_location: string }) =>
+export const trackHolidayHelpIntent = (params: { action: "agent_brief_copy" | "quote_review" | "emi_help" | "emi_callback" | "calculator"; cta_location: string }) =>
   trackEvent("holiday_help_intent", { audience_type: "traveler", ...params });

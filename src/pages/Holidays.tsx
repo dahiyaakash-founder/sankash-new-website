@@ -12,6 +12,7 @@ import { formatINR } from "@/lib/emi-calculator";
 import { feeBasis, planHash } from "@/lib/travel-estimates";
 import { budgetAnswer, holidayPath, holidaySeo, longerTermFor, planLine, tripBrief, typeLabel, type Match } from "@/lib/holiday-discovery";
 import { trackHolidayExampleSelect, trackHolidayHelpIntent } from "@/lib/analytics";
+import { ENQUIRY_PATH, callbackState, travelMonthFrom } from "@/lib/emi-callback";
 
 const seo = holidaySeo()!;
 const groups = ["1", "2", "3", "4", "5", "6+"];
@@ -35,17 +36,24 @@ function Card({ m, selected, pick }: { m: Match; selected: boolean; pick: () => 
       <p className="text-xs text-muted-foreground">Not a price or package. Subject to eligibility and lender approval.</p>
     </div>
     <div className="sk-hactions">
-      <button type="button" className="sk-main" aria-pressed={selected} onClick={pick}>
-        {selected ? "Selected for my trip brief" : "Use this example"}
+      <Link className="sk-main" to={ENQUIRY_PATH} state={callbackState({ amount: plan.tripAmount, example: place.id })}
+        aria-label={"Request an EMI callback for the " + place.name + " example"}
+        onClick={() => trackHolidayHelpIntent({ action: "emi_callback", cta_location: "holidays_card" })}>
+        Request an EMI callback <ArrowRight size={15} aria-hidden="true" />
+      </Link>
+      <button type="button" aria-pressed={selected} onClick={pick}>
+        {selected ? "Planning with my agent, see note below" : "Plan with my agent"}
       </button>
-      <Link to={"/emi-calculator" + planHash(plan)}
-        onClick={() => trackHolidayExampleSelect({ destination_type: place.id, action: "calculator", tenure: plan.tenure, cta_location: "holidays_card" })}>
-        <Calculator size={15} /> Adjust {place.name} in the calculator
-      </Link>
-      <Link to={holidayPath(place.id)} state={{ months: plan.tenure }}
-        onClick={() => trackHolidayExampleSelect({ destination_type: place.id, action: "guide", tenure: plan.tenure, cta_location: "holidays_card" })}>
-        {place.name} cost guide and agent checklist <ArrowRight size={15} />
-      </Link>
+      <p className="sk-more">
+        <Link to={"/emi-calculator" + planHash(plan)} aria-label={"Adjust " + place.name + " in the calculator"}
+          onClick={() => trackHolidayExampleSelect({ destination_type: place.id, action: "calculator", tenure: plan.tenure, cta_location: "holidays_card" })}>
+          <Calculator size={14} aria-hidden="true" /> Calculator
+        </Link>
+        <Link to={holidayPath(place.id)} state={{ months: plan.tenure }} aria-label={place.name + " cost guide and agent checklist"}
+          onClick={() => trackHolidayExampleSelect({ destination_type: place.id, action: "guide", tenure: plan.tenure, cta_location: "holidays_card" })}>
+          Cost guide <ArrowRight size={14} aria-hidden="true" />
+        </Link>
+      </p>
     </div>
   </article>;
 }
@@ -98,9 +106,9 @@ function Brief({ m }: { m: Match }) {
       <span role="status" className="text-xs text-primary-deep">{status}</span>
     </div>
     <div className="sk-linkrow">
-      <span>No agent yet, or want help with EMI?</span>
-      <Link to="/for-travelers#emi-enquiry" state={{ estimateAmount: m.plan.tripAmount }}
-        onClick={() => trackHolidayHelpIntent({ action: "emi_help", cta_location: "holidays_brief" })}>Ask SanKash about EMI <ArrowRight size={14} /></Link>
+      <span>Want SanKash to call about EMI? Your agent still prices and books the trip.</span>
+      <Link to={ENQUIRY_PATH} state={callbackState({ amount: m.plan.tripAmount, example: m.place.id, travelMonth: travelMonthFrom(month), ownAgent: true })}
+        onClick={() => trackHolidayHelpIntent({ action: "emi_callback", cta_location: "holidays_brief" })}>Request an EMI callback <ArrowRight size={14} /></Link>
     </div>
   </section>;
 }
@@ -193,6 +201,9 @@ export default function Holidays() {
             </div>
             <p className="text-xs text-muted-foreground">A longer tenure lowers the monthly amount but adds interest. Check the total before choosing.</p>
           </>}
+          <p className="sk-linkrow"><span>Planning a different trip?</span>
+            <Link to={ENQUIRY_PATH} onClick={() => trackHolidayHelpIntent({ action: "emi_callback", cta_location: "holidays_no_match" })}>
+              Request an EMI callback for your own trip <ArrowRight size={14} aria-hidden="true" /></Link></p>
         </div>}
 
         {a.valid && beyond.length > 0 && <div className="space-y-3">

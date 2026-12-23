@@ -11,11 +11,9 @@ import { MapPin, IndianRupee, CalendarDays, UserRound, Phone, CheckCircle2, Load
 import { createLeadWithDedup } from "@/lib/leads-service";
 import { toast } from "sonner";
 import { trackEvent, trackLeadFormOpen, trackLeadFormError } from "@/lib/analytics";
+import { TRAVEL_MONTHS, type CallbackAsk } from "@/lib/emi-callback";
 
-const MONTHS = [
-  "January", "February", "March", "April", "May", "June",
-  "July", "August", "September", "October", "November", "December",
-];
+const MONTHS = TRAVEL_MONTHS;
 
 const BUDGET_OPTIONS = [
   { value: "under_50k", label: "Under ₹50,000" },
@@ -27,12 +25,22 @@ const BUDGET_OPTIONS = [
 
 const rangeFor = (amount: number) => amount <= 100000 ? "50k_1l" : amount <= 200000 ? "1l_2l" : "2l_5l";
 
-const TravelerEmiEnquiry = ({requested, requestId}:{requested?:number; requestId?:number}) => {
+const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+// `example` is a validated holiday example (see readCallback). It only fills
+// editable fields; nothing is saved until the traveller presses the button.
+const TravelerEmiEnquiry = ({requested, requestId, example}:{requested?:number; requestId?:number; example?:Omit<CallbackAsk,"amount">}) => {
   const [name, setName] = useState("");
   const [destination, setDestination] = useState("");
   const [budget, setBudget] = useState("");
   const [error, setError] = useState("");
-  const amount = requested && budget === rangeFor(requested) ? requested : undefined;
+  // The requested amount is only attributed while the budget range still
+  // matches it and, for an example, while the destination is still that example.
+  const exampleName = example?.destination;
+  const amount = requested && budget === rangeFor(requested) && (!exampleName || sameName(destination, exampleName)) ? requested : undefined;
+  const ownAgent = !!amount && !!example?.ownAgent;
+  const filled = useRef("");
+  const sending = useRef(false);
   const [travelMonth, setTravelMonth] = useState("");
   const [mobile, setMobile] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -44,7 +52,13 @@ const TravelerEmiEnquiry = ({requested, requestId}:{requested?:number; requestId
       setSubmitted(false);
       setError("");
     }
-  }, [requested, requestId]);
+    // An example fills the destination; a traveller's own trip never gets one.
+    // A destination we filled earlier is removed when the new request has none.
+    const before = filled.current;
+    filled.current = exampleName ?? "";
+    setDestination(now => exampleName ?? (before && sameName(now, before) ? "" : now));
+    if (exampleName && example?.travelMonth) setTravelMonth(example.travelMonth);
+  }, [requested, requestId, exampleName, example?.travelMonth]);
   // Measurement only: the form is always visible, so "open" = first interaction.
   const formOpenTracked = useRef(false);
 
@@ -64,7 +78,8 @@ const TravelerEmiEnquiry = ({requested, requestId}:{requested?:number; requestId
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (!canSubmit || !mobileValid) return;
+    if (!canSubmit || !mobileValid || sending.current) return;
+    sending.current = true;
     setError("");
 
     setSubmitting(true);
@@ -78,7 +93,7 @@ const TravelerEmiEnquiry = ({requested, requestId}:{requested?:number; requestId
         lead_source_type: "traveler_emi_enquiry" as any,
         emi_flag: true,
         destination_type: destination.trim(),
-        message: `Holiday EMI enquiry: ${destination.trim()}, budget ${budgetLabel}, travel month ${travelMonth}` + (amount ? `, selected trip ${formatINR(amount)}` : ""),
+        message: `Holiday EMI enquiry: ${destination.trim()}, budget ${budgetLabel}, travel month ${travelMonth}` + (amount ? `, selected trip ${formatINR(amount)}` : "") + (ownAgent ? ", booking with own travel agent" : ""),
         metadata_json: {
           // This form always offers the optional choice. Saving never waits on messaging.
           website_whatsapp: whatsappChoice(new FormData(e.currentTarget), mobileValid, true),
@@ -93,8 +108,6 @@ const TravelerEmiEnquiry = ({requested, requestId}:{requested?:number; requestId
       trackEvent("traveler_emi_enquiry", {
         source_type: "traveler_emi_enquiry",
         audience_type: "traveler",
-        destination: destination.trim(),
-        budget,
       });
 
       setSavedId(lead.id);
@@ -112,6 +125,7 @@ const TravelerEmiEnquiry = ({requested, requestId}:{requested?:number; requestId
         audience_type: "traveler",
       });
     } finally {
+      sending.current = false;
       setSubmitting(false);
     }
   };
@@ -153,14 +167,16 @@ const TravelerEmiEnquiry = ({requested, requestId}:{requested?:number; requestId
     >
       <div className="space-y-1">
         <p className="text-xs font-semibold text-primary uppercase tracking-widest">
-          {amount ? "Trip estimate" : "No quote yet?"}
+          {amount ? (exampleName ? "Illustrative example" : "Trip estimate") : "No quote yet?"}
         </p>
         <h3 className="font-heading font-bold text-foreground text-base sm:text-lg leading-snug">
-          {amount ? "Ask about EMI for " + formatINR(amount) : "Planning a holiday? Check EMI options first."}
+          {amount ? "Request an EMI callback for " + formatINR(amount) : "Planning a holiday? Request an EMI callback."}
         </h3>
         <p className="text-xs text-muted-foreground">
           Share your destination and travel month so our team can call you about EMI options.
+          {amount && exampleName ? " " + formatINR(amount) + " is an illustrative " + exampleName + " trip budget, not a price or offer. Change anything below." : ""}
         </p>
+        {ownAgent && <p className="text-xs text-foreground/80">You are planning this with your own travel agent. They still price and book your trip; this callback is only about EMI.</p>}
       </div>
 
       <div className="space-y-3">
@@ -262,12 +278,12 @@ const TravelerEmiEnquiry = ({requested, requestId}:{requested?:number; requestId
             <Loader2 size={16} className="animate-spin" /> Submitting...
           </>
         ) : (
-          "Check My EMI Options"
+          "Request my callback"
         )}
       </Button>
 
       <p className="text-[10px] text-muted-foreground text-center">
-        No spam. No credit score impact. We'll share indicative EMI options based on your trip details.
+        Nothing is sent until you press the button. No spam. No credit score impact. EMI options are indicative and subject to eligibility and lender approval.
       </p>
     </form>
   );

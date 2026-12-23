@@ -68,9 +68,9 @@ describe("Holiday estimate", () => {
     fireEvent.change(screen.getByRole("textbox",{name:"Monthly budget"}),{ target:{value:"15000"} });
     expect(card).toHaveTextContent("₹833 under");
     expect(card).toHaveTextContent("₹1,667 over");
-    fireEvent.click(screen.getByText("Ask about ₹1,00,000"));
+    fireEvent.click(screen.getByText("Callback for ₹1,00,000"));
     expect(enquire).toHaveBeenLastCalledWith(100000);
-    fireEvent.click(screen.getByText("Ask about ₹85,000"));
+    fireEvent.click(screen.getByText("Callback for ₹85,000"));
     expect(enquire).toHaveBeenLastCalledWith(85000);
     fireEvent.change(upgrade,{target:{value:"85000"}});
     expect(screen.queryByRole("table")).toBeNull();
@@ -100,10 +100,10 @@ describe("Holiday estimate", () => {
     render(<TravelCalculator kind="traveler" onEnquire={enquire}/>);
     fireEvent.change(screen.getByRole("textbox",{name:"Trip amount"}),{target:{value:"49999"}});
     expect(screen.queryByText("Share estimate")).toBeNull();
-    expect(screen.queryByText("Ask about EMI")).toBeNull();
+    expect(screen.queryByText("Request an EMI callback")).toBeNull();
     fireEvent.click(screen.getByRole("button",{name:"Monthly budget"}));
     expect(screen.getByText(/Ideas within/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button",{name:"Ask about EMI"}));
+    fireEvent.click(screen.getByRole("button",{name:"Request an EMI callback"}));
     expect(enquire).toHaveBeenCalledWith(60000);
     fireEvent.click(screen.getByRole("button",{name:/Goa/}));
     expect(screen.getByRole("textbox",{name:"Trip amount"})).toHaveValue("54000");

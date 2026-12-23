@@ -752,7 +752,7 @@ const TravelerQuoteUploader = () => {
       </div>
 
       {/* Local monthly-cost estimate. Usable without sharing a quote; a read total is only prefilled when reliable. */}
-      <QuoteEstimate key={reviewId} read={
+      <QuoteEstimate key={reviewId} captured={contactCaptured} read={
         stage === "results" ? readQuoteTotal(analysisResult, buildQuoteReviewRecoveryState(analysisResult, files).mode !== "full")
           : stage === "error" && files.length ? { ok: false, reason: "failed" } : undefined} />
 

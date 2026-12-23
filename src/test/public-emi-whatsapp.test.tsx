@@ -34,7 +34,7 @@ const open = async () => {
   }
   const consent = () => screen.queryByRole("checkbox", { name: /message me on WhatsApp/i });
   const submit = async () => {
-    fireEvent.click(screen.getByRole("button", { name: /check my emi options/i }));
+    fireEvent.click(screen.getByRole("button", { name: /request my callback/i }));
     await screen.findByText("Enquiry received");
     return rpc.mock.calls.at(-1)![1];
   };
@@ -117,7 +117,7 @@ describe("public holiday EMI form and the optional WhatsApp choice", () => {
     const page = await open();
     page.field("mobile", "9000000000");
     fireEvent.click(page.consent()!);
-    fireEvent.click(screen.getByRole("button", { name: /check my emi options/i }));
+    fireEvent.click(screen.getByRole("button", { name: /request my callback/i }));
     expect(await screen.findByRole("alert")).toHaveTextContent("We couldn’t confirm your enquiry");
     expect(screen.queryByText("Enquiry received")).toBeNull();
     expect(invoke).not.toHaveBeenCalled();

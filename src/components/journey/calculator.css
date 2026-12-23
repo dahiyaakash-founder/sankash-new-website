@@ -44,6 +44,9 @@
 .sk-summary:empty{display:none}
 .sk-summary{display:grid;gap:2px;font-size:12px;line-height:1.45}
 .sk-summary b{font-size:15px;color:#006755}
+.sk-callback{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:46px;padding:0 18px;border-radius:13px;background:#00556a;color:#fff;font-size:14px;font-weight:700}
+.sk-callback:hover{background:#003f50}
+.sk-callback:focus-visible{outline:3px solid #0088a6;outline-offset:2px}
 .sk-compare,.sk-ask-pair>*{display:flex;align-items:center;justify-content:center;gap:9px;min-height:46px;border-radius:13px;font-size:14px;font-weight:700}
 .sk-compare{color:#fff;background:#00556a;width:100%}
 .sk-compare:hover{background:#003f50}

@@ -53,3 +53,5 @@
 .sk-table th:first-child,.sk-table td:first-child{text-align:left}
 .sk-table thead th{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:#4a676e}
 .sk-table tr[data-current=true]{background:#ecf6f6;font-weight:700}
+.sk-hactions .sk-more{display:flex;justify-content:space-between;gap:10px}
+.sk-hactions .sk-more a{border:0;min-height:40px;padding-inline:4px;font-weight:600;text-decoration:underline;text-underline-offset:3px;text-decoration-color:#9ccfd4}

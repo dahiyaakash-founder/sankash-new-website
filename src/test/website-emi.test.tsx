@@ -37,7 +37,7 @@ it("keeps holiday EMI details and internal reference out of WhatsApp links", asy
     HTMLElement.prototype.scrollIntoView = prevScroll;
     HTMLElement.prototype.hasPointerCapture = prevCapture;
   }
-  const send = screen.getByRole("button", { name: /check my emi options/i });
+  const send = screen.getByRole("button", { name: /request my callback/i });
   expect(send).toBeDisabled();
   field("name", "  Akash  ");
   const consent = screen.getByRole("checkbox");

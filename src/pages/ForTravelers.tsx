@@ -20,7 +20,7 @@ import {
   Compass,
 } from "lucide-react";
 import TravelCalculator from "@/components/journey/TravelCalculator";
-import { validTrip } from "@/lib/travel-estimates";
+import { readCallback } from "@/lib/emi-callback";
 import TravelerQuoteUploader from "@/components/travelers/TravelerQuoteUploader";
 import TravelerEmiEnquiry from "@/components/travelers/TravelerEmiEnquiry";
 import BuildMyTrip from "@/components/travelers/BuildMyTrip";
@@ -64,12 +64,20 @@ const whyReasons = [
 
 
 const ForTravelers = () => {
-  const { hash, state } = useLocation();
+  const { hash, state, key: visit } = useLocation();
   const uploaderRef = React.useRef<HTMLDivElement>(null);
   const emiSectionRef = React.useRef<HTMLDivElement>(null);
   const buildTripRef = React.useRef<HTMLDivElement>(null);
-  const [requestId, setRequestId] = React.useState(0);
-  const [requested, setRequested] = React.useState<number>(() => hash==="#emi-enquiry" && validTrip(state?.estimateAmount) ? state.estimateAmount : undefined);
+  // What the enquiry form was last asked to show. Every arrival at the form,
+  // including a repeat from the same page, replaces it from validated state;
+  // a plain link with no state leaves the form empty.
+  const [ask, setAsk] = React.useState(() => ({ id: 0, ...(hash === "#emi-enquiry" ? readCallback(state) : {}) }));
+  const seenVisit = React.useRef(visit);
+  React.useLayoutEffect(() => {
+    if (seenVisit.current === visit) return;
+    seenVisit.current = visit;
+    if (hash === "#emi-enquiry") setAsk(a => ({ id: a.id + 1, ...readCallback(state) }));
+  }, [visit, hash, state]);
 
   React.useLayoutEffect(() => {
     // The browser may look for a fragment before this lazy route has mounted.
@@ -82,7 +90,7 @@ const ForTravelers = () => {
         ? section?.querySelector<HTMLElement>("[data-trip-action]") : null;
       (mobileTarget ?? section)?.scrollIntoView({block:"start"});
     }
-  }, [hash]);
+  }, [hash, visit]);
 
   const goToAction = (ref: React.RefObject<HTMLElement>) => {
     const section = ref.current;
@@ -273,8 +281,7 @@ const ForTravelers = () => {
             >
               <div className="scroll-mt-24" data-trip-action>
               <TravelCalculator kind="traveler" onEnquire={value=>{
-                setRequested(value);
-                setRequestId(id => id + 1);
+                setAsk(a => ({ id: a.id + 1, amount: value }));
                 document.getElementById("emi-form")?.scrollIntoView({block:"start"});
               }}/>
               </div>
@@ -325,7 +332,7 @@ const ForTravelers = () => {
               viewport={{ once: true }}
               transition={{ duration: 0.5, delay: 0.1 }}
             >
-              <div className="scroll-mt-24" id="emi-form" data-trip-action><TravelerEmiEnquiry requested={requested} requestId={requestId} /></div>
+              <div className="scroll-mt-24" id="emi-form" data-trip-action><TravelerEmiEnquiry requested={ask.amount} requestId={ask.id} example={ask} /></div>
             </motion.div>
           </div>
         </div>
