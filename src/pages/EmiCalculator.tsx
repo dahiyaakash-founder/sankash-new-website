@@ -66,17 +66,25 @@ export const emiFaqs = [
 ];
 
 const EmiCalculator = () => {
-  const { hash, search } = useLocation();
+  const { hash, search, key: visit } = useLocation();
   // The generic agent link or QR: a fixed label, never shown and never proof of anything.
   const origin = agentOrigin(search, hash);
   const hasTrackedView = useRef(false);
   useEffect(() => {
     if (!hasTrackedView.current) {
       trackEmiCalculatorView();
-      if (origin) trackEvent("agent_quote_link", { source_type: origin, action: "landing" });
       hasTrackedView.current = true;
     }
-  }, [origin]);
+  }, []);
+  // One fixed-label signal per arrival by a valid agent link, including a
+  // move between the two links on this page. Re-renders never repeat it.
+  const landed = useRef<string>();
+  useEffect(() => {
+    if (!origin) { landed.current = undefined; return; }
+    if (landed.current === visit) return;
+    landed.current = visit;
+    trackEvent("agent_quote_link", { source_type: origin, action: "landing" });
+  }, [origin, visit]);
 
   return (
     <SiteLayout>
@@ -102,7 +110,7 @@ const EmiCalculator = () => {
             </p>
             <p className="font-semibold text-foreground">Your agent handles the booking. Ask SanKash about EMI.</p>
           </div>}
-          <div id="calculator" className="scroll-mt-24"><TravelCalculator key={hash} hash={hash} origin={origin}/></div>
+          <div id="calculator" className="scroll-mt-24"><TravelCalculator key={(origin ?? "") + hash} hash={hash} origin={origin}/></div>
         </div>
       </section>
 

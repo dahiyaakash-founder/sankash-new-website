@@ -37,11 +37,11 @@ export default function AddEmiToQuote() {
       </DialogHeader>
       <div className="space-y-2">
         <label htmlFor="agent-quote-link" className="text-xs font-semibold">Customer link</label>
-        <input id="agent-quote-link" readOnly value={AGENT_LINK} onFocus={e => e.currentTarget.select()}
-          className="w-full min-w-0 rounded-lg border bg-accent px-3 py-2 text-xs select-all" />
+        <textarea id="agent-quote-link" readOnly rows={2} value={AGENT_LINK} onFocus={e => e.currentTarget.select()}
+          className="block w-full min-w-0 resize-none rounded-lg border bg-accent px-3 py-2 text-xs leading-5 break-all select-all" />
         <Button type="button" className="gap-2 w-full" onClick={copy}><Copy size={16} aria-hidden="true" /> Copy customer link</Button>
       </div>
-      <div className="flex items-center gap-4">
+      <div className="flex flex-col items-start gap-3 min-[420px]:flex-row min-[420px]:items-center min-[420px]:gap-4">
         <svg role="img" aria-label="QR code for the SanKash EMI calculator" data-testid="agent-qr" viewBox={"0 0 " + QR_SIZE + " " + QR_SIZE}
           shapeRendering="crispEdges" className="w-32 h-32 shrink-0 rounded-lg border">
           <rect width={QR_SIZE} height={QR_SIZE} fill="#ffffff" />
@@ -49,7 +49,7 @@ export default function AddEmiToQuote() {
         </svg>
         <div className="space-y-2 min-w-0">
           <p className="text-xs text-muted-foreground">For printed quotes. Opens the same calculator.</p>
-          <Button type="button" variant="outline" size="sm" className="gap-2" onClick={download}>
+          <Button type="button" variant="outline" size="sm" className="gap-2 max-w-full" onClick={download}>
             <Download size={15} aria-hidden="true" /> Download QR (PNG)
           </Button>
         </div>

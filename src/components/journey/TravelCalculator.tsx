@@ -164,7 +164,9 @@ export default function TravelCalculator({kind="standalone",hash="",onEnquire,or
     const key=[type,mode,active,months].join("-");
     if (!base || lastAmount.current === key) return;
     lastAmount.current=key;
-    if (!monthly) trackEmiAmountChange({trip_amount:base.tripAmount,tenure:months,emi_type:base.emiType});
+    // From the generic agent link the typed amount stays on this device: it is
+    // used for the calculation and a requested callback, never for measurement.
+    if (!monthly) { if (!origin) trackEmiAmountChange({trip_amount:base.tripAmount,tenure:months,emi_type:base.emiType}); }
     else event("budget_changed");
   }
   function asked(){

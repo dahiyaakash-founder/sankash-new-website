@@ -3,7 +3,7 @@
 // enquiry. Local mocks only; nothing here reaches a network.
 import { webcrypto } from "node:crypto";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+import { Link, MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AGENT_LINK, AGENT_QR_LINK, QR_ROWS, agentOrigin } from "@/lib/agent-quote";
 import { callbackState, readCallback } from "@/lib/emi-callback";
@@ -35,13 +35,16 @@ beforeEach(() => {
 });
 afterEach(() => { vi.unstubAllGlobals(); vi.resetAllMocks(); vi.restoreAllMocks(); });
 
-const Where = () => { const l = useLocation(); return <output data-testid="where">{l.pathname + l.search + l.hash}</output>; };
+const Where = () => { const l = useLocation(); return <output data-testid="where">{l.pathname + l.search + l.hash}
+  <Link to="/emi-calculator">go plain</Link><Link to="/emi-calculator?via=agent_quote">go link</Link><Link to="/emi-calculator?via=agent_qr">go code</Link>
+</output>; };
 const site = (at: string) => render(<MemoryRouter initialEntries={[at]}><Where /><Routes>
   <Route path="/emi-calculator" element={<EmiCalculator />} />
   <Route path="/for-travelers" element={<ForTravelers />} />
   <Route path="/for-travel-agents" element={<ForTravelAgents />} />
 </Routes></MemoryRouter>);
-const where = () => screen.getByTestId("where").textContent;
+const where = () => screen.getByTestId("where").firstChild!.textContent;
+const go = (name: string) => fireEvent.click(screen.getByRole("link", { name }));
 const form = () => within(document.getElementById("emi-form")!);
 const box = (id: string) => document.getElementById("emi-" + id) as HTMLInputElement;
 const type = (id: string, value: string) => fireEvent.change(box(id), { target: { value } });
@@ -326,5 +329,80 @@ describe("holiday EMI examples on the calculator page", () => {
     expect(trip()).toHaveValue("200000");
     expect(screen.getByRole("button", { name: "12 months" })).toHaveAttribute("aria-pressed", "true");
     expect(rpc).not.toHaveBeenCalled();
+  });
+});
+
+describe("agent landing QA", () => {
+  it("never measures the amount typed after an agent link, while the plain calculator still does", () => {
+    const agent = site("/emi-calculator?via=agent_quote");
+    fireEvent.change(trip(), { target: { value: "150000" } });
+    fireEvent.blur(trip());
+    fireEvent.click(screen.getByRole("button", { name: "12 months" }));
+    fireEvent.click(screen.getByRole("button", { name: "Monthly budget" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Monthly budget" }), { target: { value: "14000" } });
+    fireEvent.blur(screen.getByRole("textbox", { name: "Monthly budget" }));
+    expect(events.filter(e => e[0] === "trackEmiAmountChange")).toEqual([]);
+    expect(agentEvents()).toEqual([["agent_quote_link", { source_type: "agent_quote", action: "landing" }]]);
+    // Nothing typed, no address and no amount reaches any measurement call on this path.
+    expect(JSON.stringify(events)).not.toMatch(/150000|1,50,000|14000|14,000|via=|sankash\.in|\?/);
+    // Every property is a fixed lowercase label, or one of the six tenures.
+    for (const [, value] of events.flatMap(e => Object.entries(e[1])))
+      expect(typeof value === "number" ? [3, 6, 9, 12, 18, 24].includes(value) : /^[a-z_]+$/.test(String(value))).toBe(true);
+    agent.unmount();
+
+    events.length = 0;
+    site("/emi-calculator");
+    fireEvent.change(trip(), { target: { value: "150000" } });
+    fireEvent.blur(trip());
+    expect(events.filter(e => e[0] === "trackEmiAmountChange")).toEqual([["trackEmiAmountChange", { trip_amount: 150000, tenure: 6, emi_type: "no_cost" }]]);
+    expect(agentEvents()).toEqual([]);
+  });
+
+  it("clears stale amounts and counts one landing for each arrival when the source changes on the same page", () => {
+    const view = site("/emi-calculator");
+    fireEvent.change(trip(), { target: { value: "120000" } });
+    go("go link");
+    expect(where()).toBe("/emi-calculator?via=agent_quote");
+    expect(trip()).toHaveValue("");
+    expect(screen.getByText(prompt)).toBeInTheDocument();
+    fireEvent.change(trip(), { target: { value: "150000" } });
+    view.rerender(<></>);
+    expect(agentEvents()).toEqual([["agent_quote_link", { source_type: "agent_quote", action: "landing" }]]);
+    view.unmount();
+
+    events.length = 0;
+    site("/emi-calculator?via=agent_quote");
+    fireEvent.change(trip(), { target: { value: "150000" } });
+    fireEvent.click(screen.getByRole("button", { name: "Monthly budget" }));
+    fireEvent.click(screen.getByRole("button", { name: "Trip cost" }));
+    go("go code");
+    expect(trip()).toHaveValue("");
+    expect(screen.queryByRole("link", { name: /Request an EMI callback/ })).toBeNull();
+    fireEvent.change(trip(), { target: { value: "90000" } });
+    go("go plain");
+    expect(where()).toBe("/emi-calculator");
+    expect(trip()).toHaveValue("85000");
+    expect(screen.queryByText(prompt)).toBeNull();
+    fireEvent.click(screen.getByRole("link", { name: "Request an EMI callback" }));
+    expect(form().getByText("Request an EMI callback for ₹85,000")).toBeInTheDocument();
+    expect(form().queryByText(prompt)).toBeNull();
+    expect(agentEvents()).toEqual([
+      ["agent_quote_link", { source_type: "agent_quote", action: "landing" }],
+      ["agent_quote_link", { source_type: "agent_qr", action: "landing" }],
+    ]);
+    expect(events.filter(e => e[0] === "trackEmiCalculatorView")).toHaveLength(1);
+    expect(rpc).not.toHaveBeenCalled();
+  });
+
+  it("counts a return to the same agent link as a new arrival and keeps examples as ordinary plan links", () => {
+    site("/emi-calculator?via=agent_qr");
+    go("go plain");
+    go("go code");
+    expect(agentEvents()).toHaveLength(2);
+    fireEvent.click(screen.getByRole("link", { name: "Adjust the ₹1 lakh holiday over 6 months in the calculator" }));
+    expect(where()).toBe("/emi-calculator#plan=100000-6");
+    expect(trip()).toHaveValue("100000");
+    expect(screen.queryByText(prompt)).toBeNull();
+    expect(agentEvents()).toHaveLength(2);
   });
 });
