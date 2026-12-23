@@ -134,6 +134,13 @@
       "when": 1797929686546,
       "tag": "0018_website_desk_tnpl_jaya",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1798006798906,
+      "tag": "0019_website_desk_all_enquiries",
+      "breakpoints": true
     }
   ]
 }
