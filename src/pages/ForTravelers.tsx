@@ -332,7 +332,7 @@ const ForTravelers = () => {
               viewport={{ once: true }}
               transition={{ duration: 0.5, delay: 0.1 }}
             >
-              <div className="scroll-mt-24" id="emi-form" data-trip-action><TravelerEmiEnquiry requested={ask.amount} requestId={ask.id} example={ask} /></div>
+              <div className="scroll-mt-24" id="emi-form" data-trip-action><TravelerEmiEnquiry requested={ask.amount} requestId={ask.id} example={ask} origin={ask.origin} /></div>
             </motion.div>
           </div>
         </div>

@@ -47,6 +47,13 @@ for (const path of ["holidays", ...slugs.map(s => "holidays/" + s), ...Object.ke
       check(html.includes('"FAQPage"') && (html.match(/application\/ld\+json/g) ?? []).length === 1, file + " FAQ data");
       check(!/opacity:\s*0|display:\s*none|visibility:\s*hidden/.test(body.slice(0, body.indexOf("<script"))), file + " has hidden content");
       check(/Subject to (customer )?eligibility/.test(html), file + " eligibility wording");
+      if (path === "emi-calculator") {
+        // Worked examples are readable in the file, link to the calculator and never carry a source label.
+        check(body.includes("EMI for a ₹50,000, ₹1 lakh or ₹2 lakh holiday") && body.includes('href="/holidays"'), file + " holiday examples missing");
+        check([50000, 100000, 200000].every(a => [6, 12].every(m => body.includes('href="/emi-calculator#plan=' + a + "-" + m + '"'))), file + " example links");
+        check(["₹8,333", "₹4,896", "₹16,667", "₹9,792", "₹33,333", "₹19,583", "₹1,02,500", "₹2,35,000"].every(v => body.includes(v)), file + " example amounts");
+        check(!/via=|agent_quote|agent_qr|Have a quote from your travel agent/.test(html), file + " carries the agent landing");
+      }
       if (path === "emi-calculator") check(/<link rel="stylesheet" crossorigin href="\/assets\/TravelCalculator-[^"]+\.css">/.test(html), file + " calculator styles");
       continue;
     }

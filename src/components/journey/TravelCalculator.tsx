@@ -7,6 +7,8 @@ import { difference, estimate, estimateLines, feeBasis, MAX_TRIP, MIN_TRIP, plan
 import { Glide, Money, Range, Squash } from "./Controls";
 import { SharePanel } from "./SharePanel";
 import { places } from "./places";
+import { callbackState } from "@/lib/emi-callback";
+import type { AgentOrigin } from "@/lib/agent-quote";
 import "./calculator.css";
 
 const emiTypes = [["no_cost","No Cost EMI"],["standard","Standard EMI"]] as const;
@@ -125,12 +127,14 @@ function PackageComparison({base, upgrade, budget}:{
   </section>;
 }
 
-type Props = {kind?:"agent"|"traveler"|"standalone"; hash?:string; onEnquire?:(amount:number)=>void};
+// `origin` marks the generic agent link landing: amounts start empty so a
+// default is never mistaken for the traveller's own quote.
+type Props = {kind?:"agent"|"traveler"|"standalone"; hash?:string; onEnquire?:(amount:number)=>void; origin?:AgentOrigin|null};
 
-export default function TravelCalculator({kind="standalone",hash="",onEnquire}:Props){
+export default function TravelCalculator({kind="standalone",hash="",onEnquire,origin}:Props){
   const initial=readPlan(hash);
-  const [raw,setRaw]=useState(String(initial?.amount ?? 85000));
-  const [limit,setLimit]=useState("10000");
+  const [raw,setRaw]=useState(origin && !initial ? "" : String(initial?.amount ?? 85000));
+  const [limit,setLimit]=useState(origin && !initial ? "" : "10000");
   const [mode,setMode]=useState<"monthly"|"trip">("trip");
   const [months,setMonths]=useState<number>(initial?.months ?? 6);
   const [type,setType]=useState<EmiType>(initial?.type ?? "no_cost");
@@ -146,6 +150,7 @@ export default function TravelCalculator({kind="standalone",hash="",onEnquire}:P
   const budget=/^\d+$/.test(limit)?Number(limit):0;
   const active=monthly?budget:value;
   const valid=monthly?isBudget(budget):validTrip(value);
+  const blank=!!origin && (monthly?limit:raw)==="";
   const lo=monthly?1000:MIN_TRIP, hi=monthly?MAX_MONTHLY:MAX_TRIP;
   const base=valid?(monthly?tripForBudget(budget,months,type):estimate(value,months,type)):null;
   const upgrade=base && !monthly && compare && /^\d+$/.test(second) && validTrip(+second) && +second>value ? estimate(+second,months,type):null;
@@ -161,6 +166,10 @@ export default function TravelCalculator({kind="standalone",hash="",onEnquire}:P
     lastAmount.current=key;
     if (!monthly) trackEmiAmountChange({trip_amount:base.tripAmount,tenure:months,emi_type:base.emiType});
     else event("budget_changed");
+  }
+  function asked(){
+    event("enquire");
+    if(origin) trackEvent("agent_quote_link",{source_type:origin,action:"callback_intent"});
   }
   function enquiry(amount:number){
     if(!onEnquire) return;
@@ -189,7 +198,7 @@ export default function TravelCalculator({kind="standalone",hash="",onEnquire}:P
       <Glide options={modes} current={mode} label="Calculate by" select={opt=>{setMode(opt);event(opt);}}/>
       <div onBlur={commit} onPointerUp={e=>{if((e.target as HTMLInputElement).type==="range")commit();}}>
         <PriceInput label={monthly?"Monthly budget":"Trip amount"} raw={monthly?limit:raw}
-          change={monthly?setLimit:setRaw} valid={valid}
+          change={monthly?setLimit:setRaw} valid={valid||blank}
           hint={monthly?"Enter whole rupees up to ₹1,70,000.":"Enter a trip cost between ₹50,000 and ₹5,00,000."}/>
         <Range value={Math.min(hi,Math.max(lo,active))} min={lo} max={hi} step={monthly?500:1000} label={monthly?"Adjust monthly budget":"Adjust trip amount"}
           onChange={v=>(monthly?setLimit:setRaw)(String(v))}/>
@@ -224,7 +233,7 @@ export default function TravelCalculator({kind="standalone",hash="",onEnquire}:P
           {kind!=="traveler" && <PackagePhotos/>}
         </div>}
         <Squash label="Check against my monthly budget" active={measure} change={setMeasure}/>
-        {measure && <PriceInput label="Monthly budget" raw={limit} change={setLimit} valid={isBudget(budget)} hint="Enter whole rupees up to ₹1,70,000."/>}
+        {measure && <PriceInput label="Monthly budget" raw={limit} change={setLimit} valid={isBudget(budget)||(!!origin&&limit==="")} hint="Enter whole rupees up to ₹1,70,000."/>}
       </div>}
     </div>
 
@@ -253,11 +262,11 @@ export default function TravelCalculator({kind="standalone",hash="",onEnquire}:P
               const css = upgrade ? "text-sm font-semibold inline-flex items-center gap-1 min-h-11" : "sk-callback";
               return onEnquire
                 ? <button key={plan.tripAmount} type="button" className={css} onClick={()=>enquiry(plan.tripAmount)}>{content}</button>
-                : <Link key={plan.tripAmount} className={css} state={{estimateAmount:plan.tripAmount}} onClick={()=>event("enquire")} to="/for-travelers#emi-enquiry">{content}</Link>;
+                : <Link key={plan.tripAmount} className={css} state={callbackState({amount:plan.tripAmount,origin})} onClick={asked} to="/for-travelers#emi-enquiry">{content}</Link>;
             })}
           </div>}
         </div>
-      </> : <p className="sk-delta" role="status">{valid?"That budget falls below the ₹50,000 trip minimum at this tenure. Try a longer plan or a higher monthly budget.":"Enter a valid amount for an estimate."}</p>}
+      </> : <p className="sk-delta" role="status">{valid?"That budget falls below the ₹50,000 trip minimum at this tenure. Try a longer plan or a higher monthly budget.":blank?(monthly?"Enter your monthly budget to see a trip estimate.":"Enter the total from your agent's quote to see the monthly cost, fees and total payable."):"Enter a valid amount for an estimate."}</p>}
       {valid && <details className="sk-all" open={kind==="standalone"||monthly}>
         <summary>{monthly?"Trip budgets by tenure":upgrade && base ? "Tenures for the "+rupees(base.tripAmount)+" trip" : "Compare all six tenures"} <ChevronDown size={16}/></summary>
         {options.map(({t,r})=><button key={t} aria-pressed={months===t} type="button" onClick={()=>changeMonths(t)}>

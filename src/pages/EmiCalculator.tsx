@@ -8,6 +8,53 @@ import { AGENT_SIGNUP_URL } from "@/lib/constants";
 import { trackEmiCalculatorView } from "@/lib/analytics";
 import { useEffect, useRef } from "react";
 import { EMI_CALCULATOR_SEO } from "@/lib/site-seo";
+import { agentOrigin } from "@/lib/agent-quote";
+import { trackEvent } from "@/lib/analytics";
+import { formatINR } from "@/lib/emi-calculator";
+import { estimate, feeBasis, planHash } from "@/lib/travel-estimates";
+
+// Worked examples from the same functions as the calculator above.
+const exampleBudgets = [[50000, "₹50,000"], [100000, "₹1 lakh"], [200000, "₹2 lakh"]] as const;
+const exampleMonths = [6, 12];
+
+function HolidayExamples() {
+  return <section className="py-8 md:py-14" aria-labelledby="emi-examples">
+    <div className="container max-w-5xl space-y-5">
+      <div className="max-w-3xl space-y-2">
+        <h2 id="emi-examples" className="text-2xl font-heading font-bold text-foreground">EMI for a ₹50,000, ₹1 lakh or ₹2 lakh holiday</h2>
+        <p className="text-sm text-muted-foreground leading-relaxed">
+          What a whole-trip budget could cost per month over 6 and 12 months, with the fee, interest and total payable. These are illustrations on the calculator's current terms, not offers or prices.
+        </p>
+      </div>
+      <div className="grid gap-3 sm:grid-cols-3">
+        {exampleBudgets.map(([amount, name]) => <article key={amount} aria-label={name + " holiday"} className="rounded-2xl border bg-card p-4 space-y-3 min-w-0">
+          <h3 className="font-heading font-bold text-foreground">{name} holiday{amount >= 100000 && <span className="font-normal text-xs text-muted-foreground"> ({formatINR(amount)})</span>}</h3>
+          {exampleMonths.map(months => {
+            const r = estimate(amount, months), kind = r.emiType === "no_cost" ? "No Cost EMI" : "Standard EMI";
+            return <div key={months} className="border-t pt-3 space-y-1 text-sm">
+              <p className="text-xs font-semibold text-primary uppercase tracking-wide">{months} months · {kind}</p>
+              <p className="font-heading font-bold text-lg text-foreground">{formatINR(r.monthlyEmi)}<span className="text-xs font-normal text-muted-foreground"> / month</span></p>
+              <dl className="text-xs text-muted-foreground grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
+                <dt>Processing fee</dt><dd className="text-right">{formatINR(r.processingFee)} ({feeBasis(r)})</dd>
+                <dt>Interest</dt><dd className="text-right">{formatINR(r.totalInterest)}</dd>
+                <dt>Total payable</dt><dd className="text-right font-semibold text-foreground">{formatINR(r.totalPayable)}</dd>
+              </dl>
+              <Link to={"/emi-calculator" + planHash(r)} aria-label={"Adjust the " + name + " holiday over " + months + " months in the calculator"}
+                onClick={() => document.getElementById("calculator")?.scrollIntoView?.({ block: "start" })}
+                className="inline-flex items-center gap-1 min-h-11 text-sm font-semibold text-primary">
+                Adjust {months}-month example <ArrowRight size={14} aria-hidden="true" />
+              </Link>
+            </div>;
+          })}
+        </article>)}
+      </div>
+      <p className="text-xs text-muted-foreground leading-relaxed max-w-3xl">
+        Illustrative examples only. No Cost EMI is shown at zero interest for 6 months and Standard EMI at 1.25% flat monthly interest for 12 months, each with a 2.5% processing fee; instalments are rounded to the nearest rupee. Subject to customer eligibility and lender approval. This is not an APR, a credit offer or a holiday price.
+        {" "}Still choosing where to go? <Link to="/holidays" className="font-semibold text-primary underline underline-offset-2">See holiday ideas by monthly budget</Link>.
+      </p>
+    </div>
+  </section>;
+}
 
 export const emiFaqs = [
   { q: "What is a travel EMI calculator?", a: "A travel EMI calculator helps you estimate the monthly instalment for a holiday or travel booking. Enter your trip cost, choose a tenure between 3 and 24 months, and see what your booking would cost per month — with or without interest." },
@@ -19,14 +66,17 @@ export const emiFaqs = [
 ];
 
 const EmiCalculator = () => {
-  const { hash } = useLocation();
+  const { hash, search } = useLocation();
+  // The generic agent link or QR: a fixed label, never shown and never proof of anything.
+  const origin = agentOrigin(search, hash);
   const hasTrackedView = useRef(false);
   useEffect(() => {
     if (!hasTrackedView.current) {
       trackEmiCalculatorView();
+      if (origin) trackEvent("agent_quote_link", { source_type: origin, action: "landing" });
       hasTrackedView.current = true;
     }
-  }, []);
+  }, [origin]);
 
   return (
     <SiteLayout>
@@ -45,9 +95,18 @@ const EmiCalculator = () => {
             <h1 className="font-heading font-bold text-3xl sm:text-5xl tracking-tight">Travel EMI Calculator</h1>
             <p className="text-muted-foreground text-sm">Start with a quote or a monthly budget. See the full cost as you go.</p>
           </div>
-          <TravelCalculator key={hash} hash={hash}/>
+          {origin && <div role="note" className="mx-auto max-w-2xl rounded-2xl border bg-card p-4 text-sm space-y-1">
+            <p className="font-heading font-bold text-foreground">Have a quote from your travel agent?</p>
+            <p className="text-muted-foreground leading-relaxed">
+              Enter the total from your quote to see the monthly cost, the fee and the total payable on the calculator's current terms, and compare tenures. If it works for you, use Request an EMI callback.
+            </p>
+            <p className="font-semibold text-foreground">Your agent handles the booking. Ask SanKash about EMI.</p>
+          </div>}
+          <div id="calculator" className="scroll-mt-24"><TravelCalculator key={hash} hash={hash} origin={origin}/></div>
         </div>
       </section>
+
+      <HolidayExamples />
 
       {/* CTA section */}
       <section className="py-8 md:py-14 bg-section-alt">

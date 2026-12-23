@@ -25,6 +25,7 @@ import ItineraryUploader from "@/components/agents/ItineraryUploader";
 import TravelCalculator from "@/components/journey/TravelCalculator";
 import { AGENT_SIGNUP_URL, AGENT_LOGIN_URL } from "@/lib/constants";
 import WhatsAppSupportLink from "@/components/WhatsAppSupportLink";
+import AddEmiToQuote from "@/components/agents/AddEmiToQuote";
 
 const whyReasons = [
   {
@@ -146,6 +147,10 @@ const ForTravelAgents = () => {
                     Agent Login
                   </Button>
                 </a>
+              </div>
+              <div className="space-y-1.5">
+                <AddEmiToQuote />
+                <p className="text-xs text-muted-foreground">A customer link and QR for any quote. No upload or login needed.</p>
               </div>
               <WhatsAppSupportLink sourcePage="for-travel-agents" />
             </motion.div>

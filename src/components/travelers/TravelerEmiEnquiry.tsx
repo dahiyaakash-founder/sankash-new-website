@@ -12,6 +12,7 @@ import { createLeadWithDedup } from "@/lib/leads-service";
 import { toast } from "sonner";
 import { trackEvent, trackLeadFormOpen, trackLeadFormError } from "@/lib/analytics";
 import { TRAVEL_MONTHS, type CallbackAsk } from "@/lib/emi-callback";
+import type { AgentOrigin } from "@/lib/agent-quote";
 
 const MONTHS = TRAVEL_MONTHS;
 
@@ -29,7 +30,9 @@ const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().t
 
 // `example` is a validated holiday example (see readCallback). It only fills
 // editable fields; nothing is saved until the traveller presses the button.
-const TravelerEmiEnquiry = ({requested, requestId, example}:{requested?:number; requestId?:number; example?:Omit<CallbackAsk,"amount">}) => {
+// `origin` is the fixed label of the generic agent link the traveller arrived
+// by. It is saved for counting only and never changes routing or ownership.
+const TravelerEmiEnquiry = ({requested, requestId, example, origin}:{requested?:number; requestId?:number; example?:Omit<CallbackAsk,"amount">; origin?:AgentOrigin}) => {
   const [name, setName] = useState("");
   const [destination, setDestination] = useState("");
   const [budget, setBudget] = useState("");
@@ -102,12 +105,14 @@ const TravelerEmiEnquiry = ({requested, requestId, example}:{requested?:number; 
           enquiry_budget_label: budgetLabel,
           ...(amount ? { enquiry_trip_amount: amount } : {}),
           enquiry_travel_month: travelMonth,
+          ...(origin ? { enquiry_origin: origin } : {}),
         },
       });
 
       trackEvent("traveler_emi_enquiry", {
         source_type: "traveler_emi_enquiry",
         audience_type: "traveler",
+        ...(origin ? { enquiry_origin: origin } : {}),
       });
 
       setSavedId(lead.id);
@@ -176,6 +181,7 @@ const TravelerEmiEnquiry = ({requested, requestId, example}:{requested?:number; 
           Share your destination and travel month so our team can call you about EMI options.
           {amount && exampleName ? " " + formatINR(amount) + " is an illustrative " + exampleName + " trip budget, not a price or offer. Change anything below." : ""}
         </p>
+        {origin && <p className="text-xs text-foreground/80">Your agent handles the booking. Ask SanKash about EMI.</p>}
         {ownAgent && <p className="text-xs text-foreground/80">You are planning this with your own travel agent. They still price and book your trip; this callback is only about EMI.</p>}
       </div>
 
