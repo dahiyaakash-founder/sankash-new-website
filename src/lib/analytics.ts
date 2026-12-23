@@ -43,6 +43,7 @@ export function classifyPage(pathname: string): string {
   // Agent-sent customers applying for a loan — its own operational funnel.
   if (pathname.startsWith("/cce")) return "cce_loan_application";
   if (pathname === "/") return "homepage";
+  if (pathname.startsWith("/holidays")) return "holidays";
   if (pathname.startsWith("/for-travel-agents")) return "agent";
   if (pathname.startsWith("/for-travelers")) return "traveler";
   if (pathname.startsWith("/developers")) return "integrations";
@@ -360,3 +361,21 @@ export const trackItineraryUnlockOpen = (params: {
   form_context: LeadFormContext;
   cta_location?: string;
 }) => trackEvent("itinerary_unlock_open", { audience_type: "traveler", ...params });
+
+// ── Holiday discovery (no amounts, files, text inputs or query strings) ──
+
+/** A visitor changed the monthly budget or tenure themselves. Counts only. */
+export const trackHolidayBudgetSearch = (params: { source_type: "homepage" | "holidays"; tenure: number; match_count: number }) =>
+  trackEvent("holiday_budget_search", { audience_type: "traveler", ...params });
+
+/** A visitor picked one of the six sample destinations. */
+export const trackHolidayExampleSelect = (params: { destination_type: string; action: "calculator" | "guide" | "brief"; tenure?: number; cta_location?: string }) =>
+  trackEvent("holiday_example_select", { audience_type: "traveler", ...params });
+
+/** A visitor typed or corrected a whole-trip total for a local estimate. The amount is never sent. */
+export const trackHolidayEstimate = (params: { action: "manual" | "correction"; tenure: number; cta_location: string }) =>
+  trackEvent("holiday_manual_estimate", { audience_type: "traveler", ...params });
+
+/** A visitor asked for help: their own agent brief, a quote review or the EMI enquiry. */
+export const trackHolidayHelpIntent = (params: { action: "agent_brief_copy" | "quote_review" | "emi_help" | "calculator"; cta_location: string }) =>
+  trackEvent("holiday_help_intent", { audience_type: "traveler", ...params });

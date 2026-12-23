@@ -17,6 +17,7 @@ const footerSections = [
     title: "More",
     links: [
       { label: "For Travelers", href: "/for-travelers" },
+      { label: "Holidays by Budget", href: "/holidays" },
       { label: "Integrations", href: "/developers" },
     ],
   },

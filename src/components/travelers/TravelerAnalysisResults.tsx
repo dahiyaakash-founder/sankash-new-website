@@ -430,7 +430,7 @@ function buildPartialReadableQuestions(analysis: ItineraryAnalysis): TravelerQue
   return questions.slice(0, 2);
 }
 
-function buildQuoteReviewRecoveryState(
+export function buildQuoteReviewRecoveryState(
   analysis: ItineraryAnalysis | null,
   files: File[],
 ): QuoteReviewRecoveryState {

@@ -60,7 +60,9 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import type { ItineraryAnalysis } from "@/lib/itinerary-analysis-service";
-import TravelerAnalysisResults from "./TravelerAnalysisResults";
+import TravelerAnalysisResults, { buildQuoteReviewRecoveryState } from "./TravelerAnalysisResults";
+import QuoteEstimate from "@/components/journey/QuoteEstimate";
+import { readQuoteTotal } from "@/lib/quote-estimate";
 
 const MAX_FILES = 5;
 
@@ -745,6 +747,11 @@ const TravelerQuoteUploader = () => {
             />
           )}
       </div>
+
+      {/* Local monthly-cost estimate. Usable without sharing a quote; a read total is only prefilled when reliable. */}
+      <QuoteEstimate read={
+        stage === "results" ? readQuoteTotal(analysisResult, buildQuoteReviewRecoveryState(analysisResult, files).mode !== "full")
+          : stage === "error" && files.length ? { ok: false, reason: "failed" } : undefined} />
 
       {/* Lead capture modal */}
       <Dialog open={showLeadForm} onOpenChange={open=>{

@@ -16,6 +16,8 @@ const Payments = lazy(() => import("./pages/Payments"));
 const Developers = lazy(() => import("./pages/Developers"));
 const About = lazy(() => import("./pages/About"));
 const Contact = lazy(() => import("./pages/Contact"));
+const Holidays = lazy(() => import("./pages/Holidays"));
+const HolidayDestination = lazy(() => import("./pages/HolidayDestination"));
 const EmiCalculator = lazy(() => import("./pages/EmiCalculator"));
 const Resources = lazy(() => import("./pages/Resources"));
 const PrivacyPolicy = lazy(() => import("./pages/PrivacyPolicy"));
@@ -54,6 +56,8 @@ export const routeElements = (
     <Route path="/solutions/insurance" element={<Insurance />} />
     <Route path="/solutions/payments" element={<Payments />} />
     <Route path="/developers" element={<Developers />} />
+    <Route path="/holidays" element={<Holidays />} />
+    <Route path="/holidays/:slug" element={<HolidayDestination />} />
     <Route path="/emi-calculator" element={<EmiCalculator />} />
     <Route path="/resources" element={<Resources />} />
     <Route path="/blog" element={<Resources />} />

@@ -1,6 +1,8 @@
-# Public voice and WhatsApp contact update
+# Holiday discovery release (draft only)
 
-- [x] Confirm voice authorization and audit general public references while preserving protected contacts.
-- [x] Extend the shared contact identity and placements with calling and accurate structured data.
-- [x] Run production build and regression tests; inspect mobile links and external production contact.
-- [x] Prepare verified changes for commit without publishing; production still shows WhatsApp-only contact.
+- [x] Home first screen: monthly budget for the whole trip, tenure, instant answer, quote and agent links.
+- [x] /holidays: six examples matched by affordability, search, honest empty state, own-agent brief.
+- [x] Quote path: editable whole-trip estimate, reliable prefill only, manual fallback.
+- [x] Six destination guides with their own HTML, head tags, breadcrumbs and sitemap entries.
+- [x] Privacy-safe measurement, targeted tests, build and phone/desktop checks.
+- [ ] Waits on Akash: review and accept the draft; nothing has been merged or published.

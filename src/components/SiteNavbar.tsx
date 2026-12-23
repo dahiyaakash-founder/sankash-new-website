@@ -10,6 +10,7 @@ import { cn } from "@/lib/utils";
 
 const navItems = [
   { label: "Home", href: "/" },
+  { label: "Holidays", href: "/holidays" },
   { label: "For Travel Agents", href: "/for-travel-agents" },
   { label: "For Travelers", href: "/for-travelers" },
   { label: "Solutions", href: "/solutions" },
@@ -72,7 +73,7 @@ const SiteNavbar = () => {
     <div
       aria-label="Mobile navigation menu"
       aria-modal="true"
-      className="fixed left-0 right-0 bottom-0 z-[9998] bg-background md:hidden"
+      className="fixed left-0 right-0 bottom-0 z-[9998] bg-background lg:hidden"
       role="dialog"
       style={{ top: `${MOBILE_NAV_TOP}px` }}
     >
@@ -127,12 +128,12 @@ const SiteNavbar = () => {
             <img src={sankashLogo} alt="SanKash logo" className="h-11 lg:h-12 w-auto object-contain" />
           </Link>
 
-          <div className="hidden md:flex items-center gap-0.5">
+          <div className="hidden lg:flex items-center gap-0.5">
             {navItems.map((item) => (
               <Link
                 key={item.label}
                 to={item.href}
-                className={`px-3 py-2 text-[13px] font-medium rounded-md transition-colors ${
+                className={`px-2 xl:px-3 py-2 text-[13px] font-medium rounded-md whitespace-nowrap transition-colors ${
                   isActive(item.href) ? "text-primary bg-accent" : "text-muted-foreground hover:text-foreground"
                 }`}
               >
@@ -141,7 +142,7 @@ const SiteNavbar = () => {
             ))}
           </div>
 
-          <div className="hidden md:flex items-center gap-2">
+          <div className="hidden lg:flex items-center gap-2">
             <a className="sk-pull" onPointerMove={magnetic} href={AGENT_SIGNUP_URL} target="_blank" rel="noopener noreferrer" onClick={() => trackAgentSignupClick({ cta_location: "navbar" })}>
               <Button variant="ghost" size="sm" className="text-[13px] text-muted-foreground hover:text-foreground">
                 Agent Signup
@@ -154,8 +155,12 @@ const SiteNavbar = () => {
             </a>
           </div>
 
+          <a href={AGENT_LOGIN_URL} target="_blank" rel="noopener noreferrer" onClick={() => trackAgentLoginClick({ cta_location: "navbar_mobile" })}
+            className="lg:hidden ml-auto mr-1 inline-flex h-10 items-center rounded-md border border-primary/30 px-3 text-[13px] font-semibold text-primary">
+            Agent Login
+          </a>
           <button
-            className="md:hidden inline-flex h-10 w-10 items-center justify-center rounded-md text-foreground transition-colors hover:bg-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="lg:hidden inline-flex h-10 w-10 items-center justify-center rounded-md text-foreground transition-colors hover:bg-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             onClick={() => setMobileOpen(!mobileOpen)}
             aria-label={mobileOpen ? "Close menu" : "Open menu"}
             aria-expanded={mobileOpen}

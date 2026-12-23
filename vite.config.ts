@@ -5,8 +5,38 @@ import { componentTagger } from "lovable-tagger";
 
 const alias = { "@": path.resolve(__dirname, "./src") };
 
+type RouteHead = { title: string; description: string; canonical: string; image: string; jsonLd: string };
+type RoutePage = { files: string[]; head: RouteHead; html: string };
+
+const attr = (v: string) => v.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+// Give a prerendered route its own title, description, canonical and social tags.
+// Every replacement must land, so a page can never ship with the homepage's head.
+function routeHead(html: string, head: RouteHead, fail: (message: string) => never) {
+  const swap = (pattern: RegExp, value: string, what: string) => {
+    if (!pattern.test(html)) fail("Prerender: missing " + what + " in index.html");
+    html = html.replace(pattern, () => value);
+  };
+  const meta = (key: string, value: string) => swap(
+    new RegExp('<meta (name|property)="' + key + '" content="[^"]*"\\s*/?>'),
+    '<meta ' + (key.startsWith("og:") ? "property" : "name") + '="' + key + '" content="' + attr(value) + '">', key);
+  swap(/<title>[\s\S]*?<\/title>/, "<title>" + attr(head.title) + "</title>", "title");
+  swap(/<link rel="canonical" href="[^"]*"\s*\/?>/, '<link rel="canonical" href="' + attr(head.canonical) + '">', "canonical");
+  meta("description", head.description);
+  meta("og:url", head.canonical);
+  meta("og:title", head.title);
+  meta("og:description", head.description);
+  meta("og:image", head.image);
+  meta("twitter:title", head.title);
+  meta("twitter:description", head.description);
+  meta("twitter:image", head.image);
+  swap(/<\/head>/, '<script type="application/ld+json" data-seo-jsonld="true">' + head.jsonLd.replace(/</g, "\\u003c") + "</script></head>", "head end");
+  return html;
+}
+
 function prerenderHomepage(): Plugin {
   let routeFiles: string[] = [];
+  let pages: RoutePage[] = [];
   return {
     name: "prerender-homepage",
     apply: "build",
@@ -23,11 +53,14 @@ function prerenderHomepage(): Plugin {
           appType: "custom",
         });
         try {
-          const { renderHomepage, staticRouteFiles } = await renderer.ssrLoadModule("/build/render-homepage.tsx");
+          const { renderHomepage, staticRouteFiles, renderHolidayPages } = await renderer.ssrLoadModule("/build/render-homepage.tsx");
           routeFiles = staticRouteFiles();
+          pages = renderHolidayPages();
+          // Route pages ride through Vite's HTML pass so their asset URLs are rewritten too.
+          const staged = pages.map((page, i) => "<!--route-start:" + i + "-->" + page.html + "<!--route-end-->").join("");
           return html.replace("<!--homepage-preview-->", () =>
             "<!--homepage-start-->" + renderHomepage() + "<!--homepage-end-->"
-          );
+          ).replace("</div>\n    <script type=\"module\"", () => "</div>" + staged + "\n    <script type=\"module\"");
         } finally {
           await renderer.close();
         }
@@ -38,12 +71,24 @@ function prerenderHomepage(): Plugin {
       handler(_, bundle) {
         const entry = bundle["index.html"];
         if (!entry || entry.type !== "asset") this.error("Built index.html is missing");
-        const innerHtml = entry.source.toString()
-          .replace(/<!--homepage-start-->[\s\S]*?<!--homepage-end-->/,
+        const home = /<!--homepage-start-->[\s\S]*?<!--homepage-end-->/;
+        const built: string[] = [];
+        const full = entry.source.toString().replace(/<!--route-start:(\d+)-->([\s\S]*?)<!--route-end-->/g, (_all, i, body) => {
+          built[+i] = body;
+          return "";
+        });
+        if (!home.test(full)) this.error("Prerender: homepage block is missing");
+        entry.source = full;
+        const innerHtml = full.replace(home,
             '<noscript><p>Enable JavaScript to open this page. <a href="/">Return to the SanKash homepage</a>.</p></noscript>');
         for (const fileName of routeFiles) {
           this.emitFile({ type: "asset", fileName, source: innerHtml });
         }
+        pages.forEach((page, i) => {
+          if (!built[i]) this.error("Prerender: no HTML for " + page.files[0]);
+          const source = routeHead(full.replace(home, () => "<div data-route-preview=\"\">" + built[i] + "</div>"), page.head, m => this.error(m));
+          for (const fileName of page.files) this.emitFile({ type: "asset", fileName, source });
+        });
       },
     },
   };
