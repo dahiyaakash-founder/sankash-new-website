@@ -788,3 +788,95 @@ test("the placeholder name of the public EMI form is never used as a greeting",(
   assert.deepEqual(copyFor({...job,firstName:"Asha Rao"}).fields,["Asha","Bali"]);
   assert.deepEqual(copyFor({...job,route:"nanci",firstName:"Asha Rao"}).fields,["Asha","travel insurance enquiry","Nanci"]);
 });
+
+// Live, private only: every other public form for Shibani, and the Contact page insurance_query
+// for Nanci. The database hands these over without a WhatsApp choice and with opted false.
+// Offline and synthetic like everything above.
+const privateOnly=(lead={},task={},changes={})=>live(changes,
+  {insurance_flag:false,audience_type:"other",message:"A question",metadata_json:{},...lead},
+  {route:"shibani",agent:630640,opted:false,...task});
+for(const [label,lead,heading] of [
+  ["general Contact enquiry",{lead_source_type:"contact_form"},"CONTACT FORM"],
+  ["demo request",{lead_source_type:"demo_request",audience_type:"agent",company_name:"Example Travels"},"DEMO REQUEST"],
+  ["support request",{lead_source_type:"support_request"},"SUPPORT REQUEST"],
+  ["agent quote review",{lead_source_type:"agent_quote_review",lead_source_page:"for-travel-agents",audience_type:"agent",message:null},"AGENT QUOTE REVIEW"],
+  ["traveller quote or trip callback",{lead_source_type:"traveler_quote_unlock",lead_source_page:"for-travelers",audience_type:"traveler",message:null},"TRAVELER QUOTE UNLOCK"],
+  ["developer question",{lead_source_type:"integration_query",lead_source_page:"developers",audience_type:"developer"},"INTEGRATION QUERY"],
+  ["sandbox access request",{lead_source_type:"sandbox_access_request",lead_source_page:"integrations",audience_type:"developer"},"SANDBOX ACCESS REQUEST"],
+  ["production access request",{lead_source_type:"production_access_request",lead_source_page:"integrations",audience_type:"developer"},"PRODUCTION ACCESS REQUEST"]]){
+  test("live "+label+": Shibani's verified private brief and never a customer message",async()=>{
+    const w=privateOnly(lead);
+    assert.equal(await w.run(),204);
+    assert.equal(w.cardOwner,630640);assert.equal(w.cardPuts,1);assert.equal(w.posts.length,2);assert.equal(w.customer.length,0);
+    assert.ok(w.posts[1].startsWith("🟠 WEBSITE LEAD · "+heading+"\n"));
+    assert.ok(w.posts[1].includes("Asha Rao · +91"+phone+" · asha@example.invalid"));
+    assert.ok(w.posts[1].includes("Assigned to Shibani · "+ref+" (staff only)"));
+    assert.ok(w.posts[1].endsWith("No WhatsApp opt-in. Do not message on WhatsApp."));
+    assert.doesNotMatch(w.posts[0],/Asha|example\.invalid|9000000003/); // the placeholder carries no customer detail
+    assert.deepEqual(w.steps.map(([s])=>s).filter(s=>s!=="check"),["card","staff_only"]);
+    assert.deepEqual(w.steps.at(-1),["staff_only",{reason:"no_opt_in"}]);
+    assert.ok(w.calls.every(([,path])=>!path.includes("whatsapp")) && w.seen.every(x=>!x.startsWith("65514") && x!=="send"));
+    assert.equal(await w.run(),403);assert.equal(w.posts.length,2);assert.equal(w.cardPuts,1); // one brief, never repeated
+  });
+}
+test("live email-only enquiry: Shibani's brief carries the email, no mobile, and nothing is sent",async()=>{
+  const w=privateOnly({lead_source_type:"integration_query",lead_source_page:"developers",mobile_number:null},{phone:""});
+  assert.equal(await w.run(),204);
+  assert.equal(w.cardOwner,630640);assert.equal(w.customer.length,0);
+  assert.ok(w.posts[1].includes("\nAsha Rao · asha@example.invalid\n"));assert.doesNotMatch(w.posts[1],/\+91/);
+  assert.deepEqual(w.steps.at(-1),["staff_only",{reason:"no_opt_in"}]);
+  assert.ok(w.calls.every(([,path])=>!path.includes("whatsapp")) && w.seen.every(x=>!x.startsWith("65514")));
+});
+test("live: an enquiry with neither a callable mobile nor an email is refused before any ticket",async()=>{
+  const w=privateOnly({lead_source_type:"contact_form",mobile_number:null,email:null},{phone:""});
+  await w.run();
+  assert.equal(w.calls.length,0);assert.equal(w.customer.length,0);assert.equal(w.steps.at(-1)[0],"review");
+});
+test("live insurance_query: Nanci's private brief only, with or without a mobile",async()=>{
+  for(const [lead,task] of [[{},{}],[{mobile_number:null},{phone:""}]]){
+    const w=privateOnly({lead_source_type:"insurance_query",insurance_flag:true,audience_type:"traveler",message:"Cover",...lead},
+      {route:"nanci",agent:630633,...task});
+    assert.equal(await w.run(),204);
+    assert.equal(w.cardOwner,630633);assert.equal(w.posts.length,2);assert.equal(w.customer.length,0);
+    assert.ok(w.posts[1].startsWith("🟠 WEBSITE LEAD · TRAVEL INSURANCE · DIRECT CUSTOMER\n"));
+    assert.ok(w.posts[1].includes("Assigned to Nanci") && w.posts[1].endsWith("No WhatsApp opt-in. Do not message on WhatsApp."));
+    assert.deepEqual(w.steps.at(-1),["staff_only",{reason:"no_opt_in"}]);
+    assert.ok(w.calls.every(([,path])=>!path.includes("whatsapp")) && w.seen.every(x=>!x.startsWith("65514")));
+  }
+});
+test("live: even a task wrongly marked as opted in can never message a customer on Shibani's route",async()=>{
+  const w=privateOnly({lead_source_type:"demo_request",metadata_json:{website_whatsapp:{version:"website_enquiry_v1",granted:true}}},{opted:true});
+  assert.equal(await w.run(),204);
+  assert.equal(w.cardOwner,630640);assert.equal(w.posts.length,2);assert.equal(w.customer.length,0);
+  assert.deepEqual(w.steps.at(-1),["staff_only",{reason:"no_template"}]);
+  assert.ok(!w.steps.some(([s])=>s==="reserve_send"));
+  assert.ok(w.calls.every(([,path])=>!path.includes("whatsapp")) && w.seen.every(x=>!x.startsWith("65514")));
+});
+test("live: when the database refuses the reservation a private-only insurance_query cannot reach the provider",async()=>{
+  // The worker trusts the database for Nanci's route. The database test proves it refuses; this proves a refusal is final.
+  const w=privateOnly({lead_source_type:"insurance_query",insurance_flag:true,audience_type:"traveler",
+    metadata_json:{website_whatsapp:{version:"website_enquiry_v1",granted:true}}},{route:"nanci",agent:630633,opted:true},{deny:"reserve_send"});
+  await w.run();
+  assert.equal(w.posts.length,2);assert.equal(w.customer.length,0);assert.equal(w.steps.at(-1)[0],"review");
+  assert.ok(w.calls.every(([,path])=>!path.includes("/bulk/")));
+});
+test("live: Shibani's brief that cannot be confirmed, or lands with another owner, is held for review and never repeated",async()=>{
+  for(const change of [{lostBrief:true},{lands:630633},{unchanged:true}]){
+    const w=privateOnly({lead_source_type:"contact_form"},{},change);
+    await w.run();await w.run();
+    assert.equal(w.customer.length,0);assert.ok(w.cardPuts<=1);assert.ok(w.posts.length<=2);
+    assert.equal(w.steps.at(-1)[0],"review");assert.ok(!w.steps.some(([s])=>s==="card" || s==="reserve_send"));
+  }
+});
+test("live never runs a Shibani task for another owner, another route's kind or a pilot",async()=>{
+  for(const task of [{agent:630633},{agent:630635},{pilot:true}]){
+    const w=privateOnly({lead_source_type:"contact_form"},task);
+    assert.equal(await w.run(),403);assert.equal(w.calls.length,0);
+    assert.deepEqual(w.steps.at(-1),["review",{reason:"binding_mismatch"}]);
+  }
+  for(const lead of [{lead_source_type:"traveler_emi_enquiry"},{lead_source_type:"insurance_query"},{lead_source_type:"contact_form",insurance_flag:true},
+    {lead_source_type:"contact_form",metadata_json:{website_intent:"agent_onboarding"}}]){
+    const w=privateOnly(lead);await w.run();
+    assert.equal(w.calls.length,0);assert.equal(w.customer.length,0);assert.equal(w.steps.at(-1)[0],"review");
+  }
+});

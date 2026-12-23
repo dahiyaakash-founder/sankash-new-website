@@ -1,5 +1,5 @@
--- Disposable database only, with the application schema through the TNPL desk migration
--- (source: services/website-hello/tnpl-desk.sql). Synthetic data only.
+-- Disposable database only, with the application schema through the all-enquiries desk migration
+-- (sources: services/website-hello/tnpl-desk.sql, all-enquiries-desk.sql). Synthetic data only.
 -- No network possible: pg_net and pg_cron are local stand-ins and everything rolls back.
 BEGIN;
 DO $$ BEGIN
@@ -233,14 +233,17 @@ BEGIN
  ASSERT public.website_desk_step(l,k,'card','{"ticket":204,"agent":630633}') AND NOT public.website_desk_step(l,k,'reserve_send');
  ASSERT public.website_desk_step(l,k,'staff_only','{"reason":"no_opt_in"}');
 
- -- Every other source, and the EMI source from any other page, keeps its CRM owner and gets nothing.
+ -- Shibani's kinds (website-desk-all.sql) keep their CRM owner and, with no verified Shibani binding
+ -- as here, get no ticket, wake or message. The EMI source from any other page gets no job at all.
  SELECT count(*) INTO n FROM net.requests; SELECT count(*) INTO m FROM private.website_hello_jobs;
  FOREACH fn IN ARRAY ARRAY['general','demo','support','quote','agent_quote','emi_elsewhere'] LOOP
   l:=pg_temp.submit('90000000'||(70+array_position(ARRAY['general','demo','support','quote','agent_quote','emi_elsewhere'],fn))::text,fn,true);
   ASSERT (SELECT assigned_to IS NOT NULL AND assigned_to NOT IN (a,b) FROM public.leads WHERE id=l),'CRM owner unchanged '||fn;
-  ASSERT NOT EXISTS(SELECT FROM private.website_hello_jobs WHERE lead_id=l),'no job '||fn;
+  ASSERT (fn='emi_elsewhere')=NOT EXISTS(SELECT FROM private.website_hello_jobs WHERE lead_id=l)
+    AND NOT EXISTS(SELECT FROM private.website_hello_jobs WHERE lead_id=l AND (route<>'shibani' OR attempted_at IS NOT NULL))
+    AND NOT EXISTS(SELECT FROM private.website_desk_tasks WHERE lead_id=l),'unbound '||fn;
  END LOOP;
- ASSERT (SELECT count(*)=n FROM net.requests) AND (SELECT count(*)=m FROM private.website_hello_jobs)
+ ASSERT (SELECT count(*)=n FROM net.requests) AND (SELECT count(*)=m+5 FROM private.website_hello_jobs)
    AND (SELECT count(*)=4 FROM private.website_desk_tasks),'other sources never queue';
  ASSERT public.claim_website_hello() IS NULL AND public.claim_website_inbox() IS NULL;
 

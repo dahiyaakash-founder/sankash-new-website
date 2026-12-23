@@ -1,4 +1,4 @@
--- Disposable database only, with the application schema through the TNPL desk migration.
+-- Disposable database only, with the application schema through the all-enquiries desk migration.
 -- Nanci's two Contact topics; Jaya's holiday EMI route is in website-desk-tnpl.sql.
 -- No network possible: pg_net and pg_cron are local stand-ins and everything rolls back.
 BEGIN;
@@ -135,11 +135,13 @@ BEGIN
  ASSERT pg_temp.refused('SELECT private.start_website_desk_live()'),'no second activation';
  ASSERT pg_temp.refused($q$SELECT private.start_website_desk_pilot(repeat('1',64))$q$),'no pilot beside live';
 
- -- Every other source keeps its normal CRM save and gets no job, ticket, wake or message.
+ -- Shibani's kinds (website-desk-all.sql) keep their normal CRM save. With no verified Shibani
+ -- binding, as here, they get no ticket, wake or message.
  FOREACH fn IN ARRAY ARRAY['general','demo','support'] LOOP
   l:=pg_temp.submit('90000000'||(20+array_position(ARRAY['general','demo','support'],fn))::text,fn,true);
   ASSERT (SELECT assigned_to IS NOT NULL AND assigned_to NOT IN (a,b) FROM public.leads WHERE id=l),'CRM owner unchanged '||fn;
-  ASSERT NOT EXISTS(SELECT FROM private.website_hello_jobs WHERE lead_id=l),'no job '||fn;
+  ASSERT (SELECT route='shibani' AND attempted_at IS NULL FROM private.website_hello_jobs WHERE lead_id=l)
+    AND (SELECT state='review' AND reason='desk_ineligible' FROM private.website_hello_inbox WHERE lead_id=l),'unbound '||fn;
  END LOOP;
  ASSERT NOT EXISTS(SELECT FROM private.website_desk_tasks) AND NOT EXISTS(SELECT FROM net.requests),'other routes never queue';
  ASSERT public.claim_website_hello() IS NULL AND public.claim_website_inbox() IS NULL,'older workers stay silent';

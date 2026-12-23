@@ -1,4 +1,4 @@
--- Disposable database only, with the migrations through the TNPL desk. No network possible.
+-- Disposable database only, with the migrations through the all-enquiries desk. No network possible.
 BEGIN;
 DO $$ BEGIN
  IF EXISTS(SELECT FROM private.website_hello_jobs) OR EXISTS(SELECT FROM private.website_desk_policy)
@@ -88,9 +88,9 @@ BEGIN
  PERFORM private.website_desk_tick();
  ASSERT (SELECT count(*)=3 FROM net.requests);
  ASSERT NOT EXISTS (SELECT FROM private.website_desk_policy),'pilot closed after verification';
- -- Live is limited to Nanci's two Contact topics (website-desk-live.sql) and Jaya's holiday EMI
- -- form (website-desk-tnpl.sql). Any other source keeps its installed CRM owner and gets no job,
- -- ticket or message.
+ -- Live: Nanci's two Contact topics (website-desk-live.sql), Jaya's holiday EMI form
+ -- (website-desk-tnpl.sql) and Shibani's private-only kinds (website-desk-all.sql). Without a
+ -- verified Shibani binding, as here, her kinds keep their CRM owner and get no ticket or message.
  start_at:=now()-interval '20 seconds';
  INSERT INTO auth.users(id) VALUES('301e2938-8952-4cf1-ba33-4c26d2f88bc6') ON CONFLICT DO NOTHING;
  INSERT INTO private.website_desk_policy(scope,starts,accept_until,reply_until) VALUES('live',start_at,start_at+interval '12 hours',start_at+interval '36 hours');
@@ -98,7 +98,9 @@ BEGIN
  result:=public.upsert_lead_with_dedup(_full_name=>'Synthetic visitor',_email=>'visitor@example.invalid',_mobile_number=>'9000000003',_message=>'A later request',_lead_source_page=>'contact',_lead_source_type=>'demo_request',_audience_type=>'agent',_metadata_json=>meta-'__submission_scope');
  l:=(result->>'id')::uuid;
  ASSERT result->>'assigned_to' NOT IN (a::text,b::text),'a demo request keeps its CRM owner';
- ASSERT NOT EXISTS(SELECT FROM private.website_hello_jobs WHERE lead_id=l) AND (SELECT count(*)=3 FROM net.requests),'a demo request is outside live';
+ ASSERT (SELECT route='shibani' AND attempted_at IS NULL FROM private.website_hello_jobs WHERE lead_id=l)
+   AND (SELECT state='review' AND reason='desk_ineligible' FROM private.website_hello_inbox WHERE lead_id=l)
+   AND NOT EXISTS(SELECT FROM private.website_desk_tasks WHERE lead_id=l) AND (SELECT count(*)=3 FROM net.requests),'a demo request without a verified Shibani binding only saves';
  result:=public.upsert_lead_with_dedup(_full_name=>'Agency',_mobile_number=>'9000000002',_message=>'Onboarding',_lead_source_page=>'contact',_lead_source_type=>'contact_form',_audience_type=>'agent',_metadata_json=>'{"website_intent":"agent_onboarding","website_whatsapp":{"version":"website_enquiry_v1","granted":false}}');
  l:=(result->>'id')::uuid;
  SELECT token INTO tok FROM net.requests ORDER BY id DESC LIMIT 1;
