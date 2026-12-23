@@ -7,7 +7,11 @@ import HomepageHero from "../src/components/home/HomepageHero";
 import TrustBar from "../src/components/home/TrustBar";
 import Holidays from "../src/pages/Holidays";
 import HolidayDestination from "../src/pages/HolidayDestination";
-import { createBreadcrumbSchema } from "../src/components/SEOHead";
+import EmiCalculator, { emiFaqs } from "../src/pages/EmiCalculator";
+import SiteLayout from "../src/components/SiteLayout";
+import TravelerHero, { TravelerFaqList, travelerFaqs } from "../src/components/travelers/TravelerHero";
+import { createBreadcrumbSchema, createFAQSchema } from "../src/components/SEOHead";
+import { EMI_CALCULATOR_SEO, FOR_TRAVELERS_SEO } from "../src/lib/site-seo";
 import { holidayRoutes } from "../src/lib/holiday-discovery";
 
 // Build the first screen from the same components and links used by the app.
@@ -43,7 +47,7 @@ export function staticRouteFiles() {
   }
   visit(createRoutesFromElements(routeElements));
   // Holiday pages get their own readable HTML below, not the generic shell.
-  for (const page of holidayRoutes()) for (const file of routeFileNames(page.path)) files.delete(file);
+  for (const page of [...holidayRoutes(), EMI_CALCULATOR_SEO, FOR_TRAVELERS_SEO]) for (const file of routeFileNames(page.path)) files.delete(file);
   return [...files, "404.html"];
 }
 
@@ -65,4 +69,24 @@ export function renderHolidayPages() {
       </StaticRouter>,
     ),
   }));
+}
+
+// The calculator and the travellers page are the two other public entry
+// points. The calculator is the whole page in its opening state. The
+// travellers page is its first screen and its questions list, the parts that
+// read the same before and after the app starts.
+export function renderEntryPages() {
+  const page = (seo: typeof EMI_CALCULATOR_SEO, faqs: { q: string; a: string }[], body: JSX.Element, styles: string[] = []) => ({
+    files: routeFileNames(seo.path), styles,
+    head: { title: seo.title, description: seo.description, canonical: seo.canonical, image: seo.image,
+      jsonLd: JSON.stringify(createFAQSchema(faqs)) },
+    html: renderToStaticMarkup(<StaticRouter location={seo.path}>{body}</StaticRouter>),
+  });
+  return [
+    page(EMI_CALCULATOR_SEO, emiFaqs, <EmiCalculator />, ["TravelCalculator"]),
+    page(FOR_TRAVELERS_SEO, travelerFaqs, <SiteLayout>
+      <TravelerHero />
+      <section className="py-10 md:py-20"><div className="container max-w-3xl space-y-3"><TravelerFaqList /></div></section>
+    </SiteLayout>),
+  ];
 }

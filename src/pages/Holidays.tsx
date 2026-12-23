@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { ArrowRight, Calculator, Copy, Search, Upload } from "lucide-react";
 import SiteLayout from "@/components/SiteLayout";
@@ -10,7 +10,7 @@ import { places } from "@/components/journey/places";
 import { useHolidayPlan } from "@/hooks/use-holiday-plan";
 import { formatINR } from "@/lib/emi-calculator";
 import { feeBasis, planHash } from "@/lib/travel-estimates";
-import { budgetAnswer, holidayPath, holidaySeo, planLine, tripBrief, typeLabel, type Match } from "@/lib/holiday-discovery";
+import { budgetAnswer, holidayPath, holidaySeo, longerTermFor, planLine, tripBrief, typeLabel, type Match } from "@/lib/holiday-discovery";
 import { trackHolidayExampleSelect, trackHolidayHelpIntent } from "@/lib/analytics";
 
 const seo = holidaySeo()!;
@@ -42,7 +42,7 @@ function Card({ m, selected, pick }: { m: Match; selected: boolean; pick: () => 
         onClick={() => trackHolidayExampleSelect({ destination_type: place.id, action: "calculator", tenure: plan.tenure, cta_location: "holidays_card" })}>
         <Calculator size={15} /> Adjust {place.name} in the calculator
       </Link>
-      <Link to={holidayPath(place.id)}
+      <Link to={holidayPath(place.id)} state={{ months: plan.tenure }}
         onClick={() => trackHolidayExampleSelect({ destination_type: place.id, action: "guide", tenure: plan.tenure, cta_location: "holidays_card" })}>
         {place.name} cost guide and agent checklist <ArrowRight size={15} />
       </Link>
@@ -54,7 +54,10 @@ function Card({ m, selected, pick }: { m: Match; selected: boolean; pick: () => 
 // copies themselves. They never change a figure and are not stored or sent.
 function Brief({ m }: { m: Match }) {
   const [origin, setOrigin] = useState(""), [month, setMonth] = useState(""), [group, setGroup] = useState("");
-  const [edited, setEdited] = useState<string>();
+  // An edited note is tied to the term it was written for, so a term change never leaves old figures to copy.
+  const [draft, setDraft] = useState<{ text: string; tenure: number }>();
+  const edited = draft?.tenure === m.plan.tenure ? draft.text : undefined;
+  const setEdited = (text?: string) => { setDraft(text === undefined ? undefined : { text, tenure: m.plan.tenure }); setStatus(""); };
   const [status, setStatus] = useState("");
   const [start] = useState(() => new Date());
   const months = [...Array.from({ length: 12 }, (_, i) => new Date(start.getFullYear(), start.getMonth() + i, 1)
@@ -112,10 +115,21 @@ export default function Holidays() {
   const named = (name: string) => !term || name.toLowerCase().includes(term);
   const shown = a.matches.filter(m => named(m.place.name));
   const beyond = a.others.filter(m => named(m.place.name));
-  const selected = [...a.matches, ...a.others].find(m => m.place.id === picked);
+  // Only an example that fits and is on screen can carry a trip brief.
+  const selected = shown.find(m => m.place.id === picked);
+  const [dropped, setDropped] = useState("");
+  useEffect(() => {
+    if (!picked || selected) return;
+    setDropped(places.find(p => p.id === picked)?.name ?? "");
+    setPicked("");
+  }, [picked, selected]);
   const unknown = !!term && !places.some(p => named(p.name));
+  // Suggestions are worked out for the example the visitor is looking at.
+  const target = beyond[0];
+  const longer = target ? longerTermFor(budget, months, target.place.cost) : null;
   function pick(id: string, tenure: number) {
     setPicked(id);
+    setDropped("");
     trackHolidayExampleSelect({ destination_type: id, action: "brief", tenure, cta_location: "holidays_card" });
     requestAnimationFrame(() => brief.current?.scrollIntoView?.({ block: "start" }));
   }
@@ -174,7 +188,7 @@ export default function Holidays() {
             <div className="flex flex-wrap gap-2">
               {beyond[0] && <button type="button" className="sk-choice" onClick={() => update({ raw: String(beyond[0].needed) })}>
                 Raise the budget to {formatINR(beyond[0].needed)} a month for {beyond[0].place.name}</button>}
-              {a.longer && <button type="button" className="sk-choice" onClick={() => update({ months: a.longer! })}>Keep {formatINR(budget)} and pay over {a.longer} months</button>}
+              {longer && <button type="button" className="sk-choice" onClick={() => update({ months: longer })}>Keep {formatINR(budget)} and pay over {longer} months for {target.place.name}</button>}
               {term && <button type="button" className="sk-choice" onClick={() => setQuery("")}>Clear the search</button>}
             </div>
             <p className="text-xs text-muted-foreground">A longer tenure lowers the monthly amount but adds interest. Check the total before choosing.</p>
@@ -187,7 +201,7 @@ export default function Holidays() {
             {beyond.map(o => <li key={o.place.id} className="flex items-center gap-3 rounded-2xl border bg-card p-3 text-sm">
               <img src={o.place.image} alt="" width="56" height="56" loading="lazy" className="w-14 h-14 rounded-xl object-cover shrink-0" />
               <div className="min-w-0 flex-1">
-                <Link className="font-bold underline underline-offset-2" to={holidayPath(o.place.id)}>{o.place.name} cost guide</Link>
+                <Link className="font-bold underline underline-offset-2" to={holidayPath(o.place.id)} state={{ months }}>{o.place.name} cost guide</Link>
                 <p className="text-xs text-muted-foreground">{formatINR(o.place.cost)} example needs {formatINR(o.needed)} a month</p>
               </div>
               <button type="button" className="sk-choice shrink-0" aria-label={"Set budget to " + formatINR(o.needed) + " a month for " + o.place.name}
@@ -196,7 +210,10 @@ export default function Holidays() {
           </ul>
         </div>}
 
-        <div ref={brief} className="scroll-mt-20">{selected && <Brief key={selected.place.id} m={selected} />}</div>
+        <div ref={brief} className="scroll-mt-20">
+          {selected ? <Brief key={selected.place.id} m={selected} />
+            : dropped && <p role="status" className="sk-delta text-sm">Your {dropped} trip brief was removed because that example is no longer in your results. Pick an example above to start a new one.</p>}
+        </div>
 
         <div className="grid sm:grid-cols-2 gap-3">
           <div className="rounded-2xl border bg-card p-4 sm:p-5 space-y-2">

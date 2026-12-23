@@ -2,7 +2,6 @@ import { useEffect, useState } from "react";
 import { ArrowLeft, ArrowRight, ChevronDown, FileText, Plane, ScanLine, X } from "lucide-react";
 import type { ItineraryAnalysis, TravelerQuestion } from "@/lib/itinerary-analysis-service";
 import { formatINR } from "@/lib/emi-calculator";
-import { estimate, validTrip } from "@/lib/travel-estimates";
 import { Choice } from "./Controls";
 import { SharePanel } from "./SharePanel";
 import "./quote.css";
@@ -142,7 +141,6 @@ export function TripPass({a,files,partial=false}:{a:ItineraryAnalysis;files:File
   const passengers=a.traveller_count_total ? a.traveller_count_total+" travellers":"";
   const cost=a.total_price;
   const money=cost>0 && a.currency ? a.currency==="INR"? formatINR(cost):a.currency+" "+cost.toLocaleString("en-IN"):"";
-  const plan=!partial&&a.currency==="INR"&&validTrip(cost)&&!a.decision_flags_json?.per_person_unclear ? estimate(cost,6):null;
   const label=destination||route||"Trip summary";
   const footer="Review only · No booking or credit approval";
   const share=[label,duration,passengers,money&&"Quote total "+money,footer].filter(Boolean);
@@ -152,9 +150,12 @@ export function TripPass({a,files,partial=false}:{a:ItineraryAnalysis;files:File
       <h4>{label}</h4>
       <p>{[route!==label?route:"",dates,duration,passengers].filter(Boolean).join(" · ")}</p>
       {money&&<p><strong>Quote total {money}</strong></p>}
-      {plan&&<p>Illustrative {formatINR(plan.monthlyEmi)}/month × 6 · {formatINR(plan.processingFee)} separate fee · {formatINR(plan.totalPayable)} total. Subject to lender approval.</p>}
       <div><Plane size={17}/>{footer}</div>
     </section>
+    {/* One monthly figure per review: the editable estimate below, not a second fixed one here. */}
+    <button type="button" className="text-sm font-semibold underline underline-offset-4 min-h-11 text-left"
+      onClick={()=>document.getElementById("quote-estimate")?.scrollIntoView?.({block:"start"})}>
+      See what your whole-trip total costs per month ↓</button>
     <QuoteXray a={a} files={files}/>
     {share.length>2 && <SharePanel title="Holiday review" lines={share} name="trip-review" label="Save or share trip summary"/>}
   </div>;

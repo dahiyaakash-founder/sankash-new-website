@@ -6,7 +6,7 @@ import { componentTagger } from "lovable-tagger";
 const alias = { "@": path.resolve(__dirname, "./src") };
 
 type RouteHead = { title: string; description: string; canonical: string; image: string; jsonLd: string };
-type RoutePage = { files: string[]; head: RouteHead; html: string };
+type RoutePage = { files: string[]; head: RouteHead; html: string; styles?: string[] };
 
 const attr = (v: string) => v.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
@@ -53,9 +53,9 @@ function prerenderHomepage(): Plugin {
           appType: "custom",
         });
         try {
-          const { renderHomepage, staticRouteFiles, renderHolidayPages } = await renderer.ssrLoadModule("/build/render-homepage.tsx");
+          const { renderHomepage, staticRouteFiles, renderHolidayPages, renderEntryPages } = await renderer.ssrLoadModule("/build/render-homepage.tsx");
           routeFiles = staticRouteFiles();
-          pages = renderHolidayPages();
+          pages = [...renderHolidayPages(), ...renderEntryPages()];
           // Route pages ride through Vite's HTML pass so their asset URLs are rewritten too.
           const staged = pages.map((page, i) => "<!--route-start:" + i + "-->" + page.html + "<!--route-end-->").join("");
           return html.replace("<!--homepage-preview-->", () =>
@@ -86,7 +86,14 @@ function prerenderHomepage(): Plugin {
         }
         pages.forEach((page, i) => {
           if (!built[i]) this.error("Prerender: no HTML for " + page.files[0]);
-          const source = routeHead(full.replace(home, () => "<div data-route-preview=\"\">" + built[i] + "</div>"), page.head, m => this.error(m));
+          // A page whose styles live in a lazily loaded stylesheet links it, so the built first content is styled before the app starts.
+          const links = (page.styles ?? []).map(name => {
+            const file = Object.keys(bundle).find(f => f.startsWith("assets/" + name + "-") && f.endsWith(".css"));
+            if (!file) this.error("Prerender: no stylesheet for " + name);
+            return '<link rel="stylesheet" crossorigin href="/' + file + '">';
+          }).join("");
+          const source = routeHead(full.replace(home, () => "<div data-route-preview=\"\">" + built[i] + "</div>"), page.head, m => this.error(m))
+            .replace("</head>", () => links + "</head>");
           for (const fileName of page.files) this.emitFile({ type: "asset", fileName, source });
         });
       },

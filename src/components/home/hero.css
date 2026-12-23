@@ -16,7 +16,7 @@
 .sk-business{display:flex;flex-wrap:wrap;column-gap:24px;font-size:13px;color:#45636a}
 .sk-business a{padding-block:8px}
 .sk-business b{color:#00556a}
-.sk-postcard{width:100%;max-width:465px;justify-self:center;background:white;color:#004458;border-radius:27px;box-shadow:0 20px 70px -27px #08475863;padding:9px;overflow:hidden;touch-action:pan-y pinch-zoom;position:relative}
+.sk-postcard{width:100%;background:white;color:#004458;border-radius:27px;box-shadow:0 20px 70px -27px #08475863;padding:9px;overflow:hidden;touch-action:pan-y pinch-zoom;position:relative}
 .sk-cover{position:relative;isolation:isolate;aspect-ratio:1.27;background:#00556a;overflow:hidden;border-radius:19px}
 .sk-cover:after,.sk-cover img{position:absolute;inset:0;height:100%;width:100%;object-fit:cover;z-index:-1}
 .sk-cover:after{content:"";background:linear-gradient(180deg,#00263725,transparent 35%,#002838c9)}
@@ -46,3 +46,14 @@
 .sk-business{margin-top:4px;padding-top:6px;border-top:1px solid #d6e9eb;max-width:555px}
 @media(max-width:839px){.sk-finder{margin-top:14px;gap:11px}.sk-intro>p{font-size:14px;line-height:1.45}.sk-have-quote{margin-top:12px;gap:0 14px}}
 @media(max-width:400px){.sk-budget-field{font-size:13px}.sk-budget-input{font-size:21px;padding:7px 10px}.sk-answer{padding:13px 14px}}
+
+/* The photo ticket is a fixed 6-month example, set apart from the budget answer. */
+.sk-sample{width:100%;max-width:465px;justify-self:center;display:grid;gap:10px}
+.sk-sample-note{display:grid;gap:2px;font-size:12px;line-height:1.4;color:#45636a;padding-inline:6px}
+.sk-sample-note b{font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:#00556a}
+.sk-sample-note i{font-style:normal}
+.sk-above{display:none}
+@media(max-width:839px){.sk-sample{max-width:none;padding-top:20px;border-top:2px dashed #b9d9dc}.sk-above{display:inline}.sk-beside{display:none}}
+/* Phones: keep the matching-examples button well inside the first screen. */
+@media(max-width:510px){.sk-hero-inner{padding-top:14px}.sk-intro .sk-brand-label{display:none}.sk-intro h1{margin-block:0 6px}.sk-wide{display:none}
+  .sk-finder{margin-top:10px;gap:9px;padding:12px}.sk-finder .sk-answer{padding:11px 13px}.sk-finder .sk-go{min-height:50px}}

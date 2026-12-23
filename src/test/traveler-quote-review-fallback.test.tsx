@@ -15,7 +15,9 @@ const {
   trackQuoteAnalysisRequestedMock,
   validateFileMock,
   captureTravelerContactMock,
+  trackHolidayEstimateMock,
 } = vi.hoisted(() => ({
+  trackHolidayEstimateMock: vi.fn(),
   createLeadWithDedupMock: vi.fn(),
   uploadQuoteFileMock: vi.fn(),
   uploadLeadAttachmentMock: vi.fn(),
@@ -84,6 +86,7 @@ vi.mock("@/lib/analytics", () => ({
   trackLeadFormError: vi.fn(),
   trackLeadSubmit: vi.fn(),
   trackTravelerPathClick: vi.fn(),
+  trackHolidayEstimate: trackHolidayEstimateMock,
 }));
 
 vi.mock("@/lib/upload-validation", () => ({
@@ -374,5 +377,73 @@ describe("traveler quote review fallback", () => {
     expect(screen.queryByRole("button", {name: /request full review|re-analyze/i})).toBeNull();
     expect(triggerItineraryAnalysisMock.mock.calls[1][0].files.map((item:{file_name:string})=>item.file_name))
       .toEqual(["maldives-itinerary.pdf","travel-dates.png"]);
+  });
+
+  // Synthetic quote: destination, duration and a clear rupee group total.
+  const clearQuote = () => makeAnalysis({ destination_city: "Maldives", parsing_confidence: "high", duration_nights: 4, duration_days: 5,
+    total_price: 185000, extracted_completeness_score: 80 });
+  const totalBox = () => screen.getByRole("textbox", { name: "Whole-trip total" });
+  const review = (container: HTMLElement, name: string) => {
+    fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [new File(["%PDF-1.4"], name, { type: "application/pdf" })] } });
+    fireEvent.click(screen.getByRole("button", { name: /review my trip/i }));
+  };
+
+  it("starts the next review with an empty monthly-cost estimate: no read total, no typed total, no old measurement", async () => {
+    triggerItineraryAnalysisMock.mockResolvedValue(clearQuote());
+    const { container } = render(<TravelerQuoteUploader />);
+    review(container, "first-quote.pdf");
+    await waitFor(() => expect(totalBox()).toHaveValue("185000"));
+    expect(screen.getByText(/Read from your quote/)).toBeInTheDocument();
+    // One monthly figure on the review: the editable 12-month estimate, not a second fixed 6-month one.
+    expect(container).not.toHaveTextContent(/month × 6/);
+    expect(screen.getByRole("button", { name: /See what your whole-trip total costs per month/ })).toBeInTheDocument();
+    fireEvent.change(totalBox(), { target: { value: "150000" } });
+    fireEvent.click(screen.getByLabelText("18 months"));
+    fireEvent.blur(totalBox());
+    expect(trackHolidayEstimateMock).toHaveBeenCalledTimes(1);
+    expect(trackHolidayEstimateMock).toHaveBeenLastCalledWith({ action: "correction", tenure: 18, cta_location: "traveler_quote_estimate" });
+    expect(screen.getByText(/Using your figure/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Start over/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+    expect(totalBox()).toHaveValue("");
+    expect(screen.getByLabelText("12 months")).toHaveAttribute("aria-pressed", "true");
+    expect(container).not.toHaveTextContent(/Read from your quote|Using your figure|1,85,000|1,50,000|Estimated monthly EMI/);
+
+    // The next visitor's quote cannot be read. Nothing from the first review comes back.
+    triggerItineraryAnalysisMock.mockResolvedValue(null);
+    review(container, "second-quote.pdf");
+    expect(await screen.findByText(/couldn't read a total/)).toBeInTheDocument();
+    expect(totalBox()).toHaveValue("");
+    expect(container).not.toHaveTextContent(/1,85,000|1,50,000/);
+    fireEvent.change(totalBox(), { target: { value: "90000" } });
+    fireEvent.blur(totalBox());
+    expect(trackHolidayEstimateMock).toHaveBeenCalledTimes(2);
+    expect(trackHolidayEstimateMock).toHaveBeenLastCalledWith({ action: "manual", tenure: 12, cta_location: "traveler_quote_estimate" });
+    expect(JSON.stringify(trackHolidayEstimateMock.mock.calls)).not.toMatch(/90000|150000|185000/);
+  });
+
+  it("clears a prefilled total when adding a page makes the read unreliable, and never sends the estimate", async () => {
+    const firstRead = { ...clearQuote(), extracted_completeness_score: 46,
+      next_inputs_needed_json: [{ label: "Share your travel month", reason: "Needed for timing.", priority: "high" as const }] };
+    triggerItineraryAnalysisMock.mockReset();
+    // The re-read finds a per-person price equal to the "total" for two travellers.
+    triggerItineraryAnalysisMock.mockResolvedValueOnce(firstRead)
+      .mockResolvedValueOnce({ ...firstRead, price_per_person: 185000, traveller_count_total: 2 });
+    const { container } = render(<TravelerQuoteUploader />);
+    review(container, "quote.pdf");
+    await waitFor(() => expect(totalBox()).toHaveValue("185000"));
+    expect(await screen.findByText("What's Missing")).toBeInTheDocument();
+    const inputs = container.querySelectorAll('input[type="file"]');
+    fireEvent.change(inputs[inputs.length - 1], { target: { files: [new File(["image"], "page-2.png", { type: "image/png" })] } });
+    fireEvent.click(screen.getByRole("button", { name: /re-analyze/i }));
+    fireEvent.change(await screen.findByPlaceholderText("Full name"), { target: { value: "Test Traveller" } });
+    fireEvent.change(screen.getByPlaceholderText("10-digit mobile"), { target: { value: "9876543210" } });
+    fireEvent.submit(screen.getByPlaceholderText("Full name").closest("form")!);
+    await waitFor(() => expect(triggerItineraryAnalysisMock).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(totalBox()).toHaveValue(""));
+    expect(screen.getByText(/looks like a per-person figure, so we haven't multiplied it/)).toBeInTheDocument();
+    expect(container).not.toHaveTextContent(/Read from your quote|Estimated monthly EMI/);
+    expect(JSON.stringify([captureTravelerContactMock.mock.calls, createLeadWithDedupMock.mock.calls])).not.toMatch(/estimate|whole_trip/i);
   });
 });

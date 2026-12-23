@@ -90,6 +90,8 @@ const TravelerQuoteUploader = () => {
   const review = useRef<HTMLDivElement>(null);
   const alertRef = useRef<HTMLParagraphElement>(null);
   const [reviewRevision, setReviewRevision] = useState(0);
+  // Bumped on every explicit new review so the monthly-cost estimate starts empty.
+  const [reviewId, setReviewId] = useState(0);
   useLayoutEffect(() => {
     if (notice) {
       alertRef.current?.scrollIntoView?.({ block: "center" });
@@ -295,6 +297,7 @@ const TravelerQuoteUploader = () => {
     setLeadCaptureContext("unlock_review");
     setPendingAdditionalFiles([]);
     setIsReanalyzing(false);
+    setReviewId(n => n + 1);
     sessionStorage.removeItem("traveler_quote_session");
   };
 
@@ -749,7 +752,7 @@ const TravelerQuoteUploader = () => {
       </div>
 
       {/* Local monthly-cost estimate. Usable without sharing a quote; a read total is only prefilled when reliable. */}
-      <QuoteEstimate read={
+      <QuoteEstimate key={reviewId} read={
         stage === "results" ? readQuoteTotal(analysisResult, buildQuoteReviewRecoveryState(analysisResult, files).mode !== "full")
           : stage === "error" && files.length ? { ok: false, reason: "failed" } : undefined} />
 

@@ -1,14 +1,16 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { readFileSync } from "node:fs";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { TENURES, calculateEmi, defaultEmiType } from "@/lib/emi-calculator";
 import { estimate, feeBasis, tripForBudget } from "@/lib/travel-estimates";
 import { places } from "@/components/journey/places";
-import { budgetAnswer, budgetNeeded, directAnswer, guideFor, holidayRoutes, holidaySeo, tripBrief } from "@/lib/holiday-discovery";
+import { budgetAnswer, budgetNeeded, directAnswer, guideFor, holidayRoutes, holidaySeo, longerTermFor, tripBrief } from "@/lib/holiday-discovery";
 import { readQuoteTotal } from "@/lib/quote-estimate";
 import type { ItineraryAnalysis } from "@/lib/itinerary-analysis-service";
 import { AGENT_LOGIN_URL } from "@/lib/constants";
+import { EMI_CALCULATOR_SEO, FOR_TRAVELERS_SEO, HOME_SEO } from "@/lib/site-seo";
 import HomepageHero from "@/components/home/HomepageHero";
 import SiteNavbar from "@/components/SiteNavbar";
 import QuoteEstimate from "@/components/journey/QuoteEstimate";
@@ -31,7 +33,7 @@ vi.mock("@/lib/analytics", async () => {
 
 beforeEach(() => { events.length = 0; sessionStorage.clear(); });
 const budgetBox = () => screen.getByRole("textbox", { name: /Monthly budget/ });
-const analysis = (over: Partial<ItineraryAnalysis>) => ({ currency: "INR", total_price: null, price_per_person: null, decision_flags_json: {}, ...over }) as ItineraryAnalysis;
+const analysis = (over: Partial<ItineraryAnalysis>) => ({ currency: "INR", parsing_confidence: "high", total_price: null, price_per_person: null, decision_flags_json: {}, ...over }) as ItineraryAnalysis;
 
 describe("Budget matching uses the shared calculator", () => {
   it("matches every sample at its exact rupee boundary for all six tenures, never a rupee early", () => {
@@ -81,7 +83,7 @@ describe("Home first screen", () => {
     fireEvent.click(screen.getByRole("button", { name: "₹15,000" }));
     fireEvent.click(screen.getByLabelText("6 months"));
     expect(screen.getByText("3 of 6")).toBeInTheDocument();
-    expect(screen.getByText(/₹15,000\/month × 6 months · No Cost EMI · fee paid separately/)).toBeInTheDocument();
+    expect(screen.getByText(/No Cost EMI · fee paid separately/)).toHaveTextContent("₹15,000/month × 6 months · No Cost EMI · fee paid separately");
     unmount();
     render(<MemoryRouter><Holidays /></MemoryRouter>);
     expect(budgetBox()).toHaveValue("15000");
@@ -99,6 +101,8 @@ describe("Home first screen", () => {
     for (const link of logins) expect(link).toHaveAttribute("href", AGENT_LOGIN_URL);
     const ticket = screen.getByRole("region", { name: "Holiday examples" });
     expect(ticket).toHaveTextContent("6-month example");
+    expect(screen.getByText("Separate examples, always 6 months")).toBeInTheDocument();
+    expect(ticket).toHaveTextContent("fixed at 6 months");
     fireEvent.click(screen.getByLabelText("24 months"));
     expect(ticket).toHaveTextContent("₹1,20,000 sample trip · 6 months");
     expect(within(ticket).getByLabelText(/EMI example/)).toHaveAttribute("href", "/emi-calculator#plan=120000-6");
@@ -145,7 +149,7 @@ describe("/holidays", () => {
     expect(screen.queryByRole("article")).toBeNull();
     expect(screen.getByText(/None of the six examples fit ₹3,000 a month over 12 months/)).toBeInTheDocument();
     expect(screen.getByLabelText("12 months")).toHaveAttribute("aria-pressed", "true");
-    fireEvent.click(screen.getByRole("button", { name: "Keep ₹3,000 and pay over 24 months" }));
+    fireEvent.click(screen.getByRole("button", { name: "Keep ₹3,000 and pay over 24 months for Goa" }));
     expect(screen.getByLabelText("24 months")).toHaveAttribute("aria-pressed", "true");
     expect(screen.getAllByRole("article")).toHaveLength(1);
   });
@@ -176,6 +180,121 @@ describe("/holidays", () => {
   });
 });
 
+describe("/holidays selections and suggestions stay current", () => {
+  const Where = () => { const l = useLocation(); return <output data-testid="where">{l.pathname + l.search + l.hash}</output>; };
+  const pages = (at = "/holidays") => render(<MemoryRouter initialEntries={[at]}><Where /><Routes>
+    <Route path="/holidays" element={<Holidays />} /><Route path="/holidays/:slug" element={<HolidayDestination />} />
+  </Routes></MemoryRouter>);
+  const useExample = (name: string) => fireEvent.click(within(screen.getByRole("article", { name: name + " example" })).getByRole("button", { name: "Use this example" }));
+
+  it("only suggests a longer term that really affords the destination being looked at", () => {
+    // ₹5,000 a month: Goa fits at 18 months, Maldives does not fit at 18 or 24.
+    expect(budgetAnswer(5000, 12).longer).toBe(18);
+    expect(longerTermFor(5000, 12, 54000)).toBe(18);
+    expect(longerTermFor(5000, 12, 120000)).toBeNull();
+    expect(budgetNeeded(120000, 18)).toBeGreaterThan(5000);
+    for (const place of places) for (const months of TENURES) for (const budget of [3000, 5000, 8000, 12000]) {
+      const longer = longerTermFor(budget, months, place.cost);
+      if (longer) {
+        expect(longer).toBeGreaterThan(months);
+        expect(budgetAnswer(budget, longer).matches.some(m => m.place.id === place.id)).toBe(true);
+      }
+    }
+    pages();
+    fireEvent.change(budgetBox(), { target: { value: "5000" } });
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "Maldives" } });
+    expect(screen.getByText(/That example does not fit ₹5,000 a month over 12 months/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /pay over/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "Raise the budget to ₹11,750 a month for Maldives" })).toBeInTheDocument();
+    expect(screen.getByLabelText("12 months")).toHaveAttribute("aria-pressed", "true");
+    expect(budgetBox()).toHaveValue("5000");
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "Goa" } });
+    fireEvent.click(screen.getByRole("button", { name: "Keep ₹5,000 and pay over 18 months for Goa" }));
+    expect(screen.getByRole("article", { name: "Goa example" })).toBeInTheDocument();
+  });
+
+  it("drops a trip brief once budget, term or search no longer shows that example, and does not bring it back", () => {
+    pages();
+    useExample("Bali");
+    expect(screen.getByRole("heading", { name: /Take the Bali example/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText("6 months"));
+    expect(screen.queryByRole("heading", { name: /Take the Bali example/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Copy my note/ })).toBeNull();
+    expect(screen.queryByRole("link", { name: /Ask SanKash about EMI/ })).toBeNull();
+    expect(screen.getByText(/Your Bali trip brief was removed/)).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText("12 months"));
+    expect(screen.queryByRole("heading", { name: /Take the Bali example/ })).toBeNull();
+    useExample("Goa");
+    expect(screen.queryByText(/trip brief was removed/)).toBeNull();
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "bali" } });
+    expect(screen.queryByRole("heading", { name: /Take the Goa example/ })).toBeNull();
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "" } });
+    useExample("Goa");
+    fireEvent.change(budgetBox(), { target: { value: "4000" } });
+    expect(screen.queryByRole("button", { name: /Copy my note/ })).toBeNull();
+  });
+
+  it("never leaves figures from the old term in the note to copy", () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.assign(navigator, { clipboard: { writeText } });
+    pages();
+    useExample("Goa");
+    const note = () => screen.getByRole("textbox", { name: /Your note/ }) as HTMLTextAreaElement;
+    fireEvent.change(screen.getByRole("textbox", { name: /Travelling from/ }), { target: { value: "Pune" } });
+    fireEvent.change(note(), { target: { value: "Goa please, ₹5,288/month × 12 months" } });
+    fireEvent.click(screen.getByLabelText("18 months"));
+    expect(note().value).toContain("₹3,750/month × 18 months");
+    expect(note().value).toContain("Travelling from: Pune");
+    expect(note().value).not.toMatch(/5,288|12 months/);
+    fireEvent.click(screen.getByRole("button", { name: /Copy my note/ }));
+    expect(writeText.mock.calls[0][0]).toContain("× 18 months");
+  });
+
+  it("carries the chosen term into the guide and calculator, defaults direct visits to 12, and keeps the budget out of every address", () => {
+    const { unmount } = pages();
+    fireEvent.change(budgetBox(), { target: { value: "7777" } });
+    fireEvent.click(screen.getByLabelText("18 months"));
+    expect(within(screen.getByRole("article", { name: "Goa example" })).getByRole("link", { name: /Adjust Goa/ })).toHaveAttribute("href", "/emi-calculator#plan=54000-18");
+    fireEvent.click(screen.getByRole("link", { name: /Goa cost guide and agent checklist/ }));
+    expect(screen.getByTestId("where")).toHaveTextContent(/^\/holidays\/goa$/);
+    expect(screen.getByRole("link", { name: /Open this Goa example at 18 months/ })).toHaveAttribute("href", "/emi-calculator#plan=54000-18");
+    expect(screen.getByText(/18 months is highlighted, the term you chose/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("link", { name: /Kashmir holiday on EMI/ }));
+    expect(screen.getByRole("link", { name: /Open this Kashmir example at 18 months/ })).toHaveAttribute("href", "/emi-calculator#plan=72000-18");
+    for (const link of document.querySelectorAll("a[href]")) expect(link.getAttribute("href")).not.toContain("7777");
+    expect(screen.getByTestId("where").textContent).not.toMatch(/7777|\?|18/);
+    unmount();
+    pages("/holidays/goa");
+    expect(screen.getByRole("link", { name: /Open this Goa example at 12 months/ })).toHaveAttribute("href", "/emi-calculator#plan=54000-12");
+    expect(screen.getByText(/12 months is highlighted\./)).toBeInTheDocument();
+  });
+});
+
+describe("Head tags for the public entry pages", () => {
+  const html = readFileSync("index.html", "utf8");
+  const decode = (v: string) => v.replace(/&amp;/g, "&").replace(/&#39;/g, "'").replace(/&quot;/g, '"');
+  it("gives the home page one current title and description in the built file and the running page", () => {
+    expect(decode(/<title>([^<]*)<\/title>/.exec(html)![1])).toBe(HOME_SEO.title);
+    for (const key of ['name="description"', 'property="og:description"', 'name="twitter:description"']) {
+      expect(decode(new RegExp("<meta " + key + ' content="([^"]*)"').exec(html)![1])).toBe(HOME_SEO.description);
+    }
+    for (const key of ['property="og:title"', 'name="twitter:title"']) {
+      expect(decode(new RegExp("<meta " + key + ' content="([^"]*)"').exec(html)![1])).toBe(HOME_SEO.title);
+    }
+    expect(HOME_SEO.title + HOME_SEO.description).toMatch(/monthly budget/i);
+    expect(HOME_SEO.title + HOME_SEO.description).toMatch(/agent/i);
+    expect(HOME_SEO.description.length).toBeLessThanOrEqual(165);
+    expect(html).not.toMatch(/financial infrastructure|Travel Lending, Insurance and Payments Platform/);
+  });
+  it("keeps the calculator and travellers pages on their own canonical, distinct from home and each other", () => {
+    expect(EMI_CALCULATOR_SEO.canonical).toBe("https://www.sankash.in/emi-calculator");
+    expect(FOR_TRAVELERS_SEO.canonical).toBe("https://www.sankash.in/for-travelers");
+    const all = [HOME_SEO, EMI_CALCULATOR_SEO, FOR_TRAVELERS_SEO, ...holidayRoutes()];
+    expect(new Set(all.map(s => s.title)).size).toBe(all.length);
+    expect(new Set(all.map(s => s.description)).size).toBe(all.length);
+  });
+});
+
 describe("Quote estimate", () => {
   it("only prefills a reliable rupee group total and never guesses", () => {
     expect(readQuoteTotal(analysis({ total_price: 185000 }))).toEqual({ ok: true, amount: 185000 });
@@ -190,6 +309,47 @@ describe("Quote estimate", () => {
     expect(readQuoteTotal(analysis({ total_price: 185000 }), true)).toEqual({ ok: false, reason: "partial" });
     expect(readQuoteTotal(analysis({ total_price: 42000 }))).toEqual({ ok: false, reason: "out_of_range" });
     expect(readQuoteTotal(analysis({ total_price: 500001 }))).toEqual({ ok: false, reason: "out_of_range" });
+  });
+
+  it("rejects low-confidence reads and per-person evidence that contradicts the total", () => {
+    expect(readQuoteTotal(analysis({ total_price: 185000, parsing_confidence: "medium" }))).toEqual({ ok: true, amount: 185000 });
+    expect(readQuoteTotal(analysis({ total_price: 185000, parsing_confidence: "low" }))).toEqual({ ok: false, reason: "unclear" });
+    expect(readQuoteTotal(analysis({ total_price: 185000, parsing_confidence: "" }))).toEqual({ ok: false, reason: "unclear" });
+    // The "total" equals the per-person price for a group, or is smaller than it.
+    expect(readQuoteTotal(analysis({ total_price: 92500, price_per_person: 92500, traveller_count_total: 2 }))).toEqual({ ok: false, reason: "per_person" });
+    expect(readQuoteTotal(analysis({ total_price: 92500, price_per_person: 92500 }))).toEqual({ ok: false, reason: "per_person" });
+    expect(readQuoteTotal(analysis({ total_price: 92500, price_per_person: 185000, traveller_count_total: 2 }))).toEqual({ ok: false, reason: "per_person" });
+    expect(readQuoteTotal(analysis({ total_price: 185000, price_per_person: 92500, traveller_count_total: 1 }))).toEqual({ ok: false, reason: "unclear" });
+    // Consistent evidence is still accepted, and never multiplied.
+    expect(readQuoteTotal(analysis({ total_price: 185000, price_per_person: 92500, traveller_count_total: 2 }))).toEqual({ ok: true, amount: 185000 });
+    expect(readQuoteTotal(analysis({ total_price: 92500, price_per_person: 92500, traveller_count_total: 1 }))).toEqual({ ok: true, amount: 92500 });
+  });
+
+  it("clears a prefilled total when a re-read is no longer reliable, but keeps the traveller's own correction", () => {
+    const show = (a: ItineraryAnalysis | null, partial = false) => <MemoryRouter><QuoteEstimate read={readQuoteTotal(a, partial)} /></MemoryRouter>;
+    const { rerender } = render(show(analysis({ total_price: 185000 })));
+    const total = screen.getByRole("textbox", { name: "Whole-trip total" });
+    expect(total).toHaveValue("185000");
+    for (const [bad, partial] of [[analysis({ total_price: 185000 }), true], [null, false], [analysis({ total_price: 185000, parsing_confidence: "low" }), false],
+      [analysis({ total_price: 92500, price_per_person: 92500, traveller_count_total: 2 }), false]] as const) {
+      rerender(show(bad, partial));
+      expect(total).toHaveValue("");
+      expect(screen.queryByText(/Read from your quote|Estimated monthly EMI/)).toBeNull();
+      rerender(show(analysis({ total_price: 185000 })));
+      expect(total).toHaveValue("185000");
+    }
+    fireEvent.change(total, { target: { value: "200000" } });
+    rerender(show(null));
+    expect(total).toHaveValue("200000");
+    expect(screen.queryByText(/Your quote read/)).toBeNull();
+    expect(screen.getByText(/couldn't read a total/)).toBeInTheDocument();
+  });
+
+  it("does not claim the figure stays on the device, because the calculator link carries it", () => {
+    render(<MemoryRouter><QuoteEstimate /></MemoryRouter>);
+    fireEvent.change(screen.getByRole("textbox", { name: "Whole-trip total" }), { target: { value: "185000" } });
+    expect(screen.getByRole("region")).not.toHaveTextContent(/stays on (your|this) device/i);
+    expect(screen.getByRole("region")).toHaveTextContent("Opening the calculator puts this amount and tenure in that page's link.");
   });
 
   it("works with no quote shared and shows no example in place of the traveller's amount", () => {

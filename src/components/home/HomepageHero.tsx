@@ -23,7 +23,9 @@ function DestinationTicket(){
     setIndex(prev=>(prev+offset+places.length)%places.length);
     trackEvent("holiday_example_swipe",{source_type:"homepage"});
   };
-  return <div className="sk-postcard" role="region" aria-label="Holiday examples" aria-roledescription="carousel"
+  return <div className="sk-sample">
+   <p className="sk-sample-note"><b>Separate examples, always 6 months</b><span>These do not follow the budget or term you set{" "}<i className="sk-above">above</i><i className="sk-beside">alongside</i>.</span></p>
+   <div className="sk-postcard" role="region" aria-label="Holiday examples" aria-roledescription="carousel"
     onTouchStart={e=>{const t=e.touches[0];start.current=e.touches.length===1?[t.clientX,t.clientY]:undefined;}}
     onTouchCancel={()=>{start.current=undefined;}}
     onTouchEnd={e=>{
@@ -58,8 +60,9 @@ function DestinationTicket(){
         </Link>
       </div>
       <p>{formatINR(plan.processingFee)} separate fee · {formatINR(plan.totalPayable)} total</p>
-      <small>Illustration only. Zero interest subject to lender approval.</small>
+      <small>Illustration only, fixed at 6 months. Zero interest subject to lender approval.</small>
     </div>
+   </div>
   </div>;
 }
 
@@ -74,7 +77,7 @@ function BudgetAnswer(){
       {a.max ? <>
         <p className="sk-answer-label">Example trip amount, up to</p>
         <Money amount={a.max.tripAmount}/>
-        <p>{formatINR(a.max.monthlyEmi)}/month × {months} months · {typeLabel(a.max)} · fee {feeBasis(a.max)}</p>
+        <p><span className="sk-wide">{formatINR(a.max.monthlyEmi)}/month × {months} months · </span>{typeLabel(a.max)} · fee {feeBasis(a.max)}</p>
         <p><b>{count} of {places.length}</b> sample destinations fit this budget{a.capped?" · ₹5,00,000 is the most these illustrations cover":""}</p>
       </> : a.valid ? <>
         <p className="sk-answer-label">Below the smallest example</p>
@@ -99,7 +102,7 @@ export default function HomepageHero(){
       <div className="sk-intro">
         <div className="sk-brand-label"><span/> Holidays on a monthly budget</div>
         <h1>Where can I go on my <em>monthly budget?</em></h1>
-        <p>Tell us what you can pay each month for the whole trip. See what it could cover, with every cost shown.</p>
+        <p>Set what you can pay each month for the whole trip. See what it could cover, with every cost shown.</p>
         <BudgetAnswer/>
         <div className="sk-linkrow sk-have-quote">
           <b>Already have a quote?</b>

@@ -26,6 +26,12 @@ export function budgetNeeded(amount: number, months: number) {
   return Math.ceil(financed(estimate(amount, months)) / months);
 }
 
+/** The next longer tenure at which this budget really affords this trip amount, or null. Never applied for the visitor. */
+export function longerTermFor(budget: number, months: number, cost: number) {
+  if (!validBudget(budget) || !validMonths(months)) return null;
+  return TENURES.find(t => t > months && budgetNeeded(cost, t) <= budget) ?? null;
+}
+
 export type Match = { place: Place; plan: EmiResult };
 export type Shortfall = Match & { needed: number };
 
@@ -40,9 +46,7 @@ export function budgetAnswer(budget: number, months: number) {
     else others.push({ place, plan, needed: budgetNeeded(place.cost, months) });
   }
   // Explicit suggestions only. The caller offers these as buttons, never applies them.
-  const longer = ok && !matches.length
-    ? TENURES.find(t => t > months && (tripForBudget(budget, t)?.tripAmount ?? 0) >= byCost[0].cost) ?? null
-    : null;
+  const longer = ok && !matches.length ? longerTermFor(budget, months, byCost[0].cost) : null;
   return { valid: ok, max, matches, others, longer, capped: max?.tripAmount === MAX_TRIP, belowMinimum: ok && !max };
 }
 

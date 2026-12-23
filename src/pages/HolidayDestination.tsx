@@ -1,4 +1,4 @@
-import { Link, useParams } from "react-router-dom";
+import { Link, useLocation, useParams } from "react-router-dom";
 import { ArrowRight, Calculator, CheckCircle2, Upload } from "lucide-react";
 import SiteLayout from "@/components/SiteLayout";
 import SEOHead, { createBreadcrumbSchema } from "@/components/SEOHead";
@@ -6,16 +6,20 @@ import Crumbs from "@/components/holidays/Crumbs";
 import "@/components/holidays/holidays.css";
 import { TENURES, formatINR } from "@/lib/emi-calculator";
 import { estimate, feeBasis, planHash } from "@/lib/travel-estimates";
-import { DEFAULT_MONTHS, SHARED_ASSUMPTIONS, directAnswer, guideFor, holidayPath, holidaySeo, related, typeLabel } from "@/lib/holiday-discovery";
+import { DEFAULT_MONTHS, SHARED_ASSUMPTIONS, directAnswer, guideFor, holidayPath, holidaySeo, related, typeLabel, validMonths } from "@/lib/holiday-discovery";
 import { trackHolidayExampleSelect, trackHolidayHelpIntent } from "@/lib/analytics";
 import NotFound from "./NotFound";
 
 export default function HolidayDestination() {
   const { slug } = useParams();
   const guide = guideFor(slug), seo = holidaySeo(slug);
+  // A term chosen on the budget results arrives in navigation state only.
+  // Direct visits and the built page use the 12-month default.
+  const chosen = Number(useLocation().state?.months);
   if (!guide || !seo) return <NotFound />;
   const { place } = guide;
-  const plan = estimate(place.cost, DEFAULT_MONTHS);
+  const months = validMonths(chosen) ? chosen : DEFAULT_MONTHS;
+  const plan = estimate(place.cost, months);
   return <SiteLayout>
     <SEOHead title={seo.title} description={seo.description} canonical={seo.canonical} ogImage={seo.image}
       jsonLd={createBreadcrumbSchema(seo.breadcrumbs)} />
@@ -47,7 +51,7 @@ export default function HolidayDestination() {
                 <thead><tr><th scope="col">Tenure</th><th scope="col">Per month</th><th scope="col">Interest</th><th scope="col">Processing fee</th><th scope="col">Total paid</th></tr></thead>
                 <tbody>{TENURES.map(t => {
                   const r = estimate(place.cost, t);
-                  return <tr key={t} data-current={t === DEFAULT_MONTHS}>
+                  return <tr key={t} data-current={t === months}>
                     <td>{t} months<br /><small className="font-normal text-muted-foreground">{typeLabel(r)}</small></td>
                     <td>{formatINR(r.monthlyEmi)}</td><td>{formatINR(r.totalInterest)}</td>
                     <td>{formatINR(r.processingFee)}<br /><small className="font-normal text-muted-foreground">{feeBasis(r)}</small></td>
@@ -56,10 +60,10 @@ export default function HolidayDestination() {
                 })}</tbody>
               </table>
             </div>
-            <p className="text-xs text-muted-foreground">Illustration only for a sample {formatINR(place.cost)} whole-trip budget. Not a price, package or credit offer. Subject to eligibility and lender approval.</p>
+            <p className="text-xs text-muted-foreground">{months} months is highlighted{months === DEFAULT_MONTHS ? "" : ", the term you chose"}. Illustration only for a sample {formatINR(place.cost)} whole-trip budget. Not a price, package or credit offer. Subject to eligibility and lender approval.</p>
             <Link to={"/emi-calculator" + planHash(plan)} className="sk-go sm:inline-flex"
               onClick={() => trackHolidayExampleSelect({ destination_type: place.id, action: "calculator", tenure: plan.tenure, cta_location: "holiday_guide" })}>
-              <Calculator size={18} /> Open this {place.name} example in the EMI calculator
+              <Calculator size={18} /> Open this {place.name} example at {months} months in the EMI calculator
             </Link>
           </div>
           <div className="space-y-3 rounded-2xl border bg-card p-4 sm:p-5">
@@ -106,7 +110,7 @@ export default function HolidayDestination() {
             <h2 className="font-heading font-bold text-lg text-foreground">Compare with other examples</h2>
             <ul className="grid sm:grid-cols-3 gap-3">
               {related(place.id).map(p => <li key={p.id}>
-                <Link to={holidayPath(p.id)} className="flex items-center gap-3 rounded-2xl border bg-card p-3 hover:shadow-card transition-shadow">
+                <Link to={holidayPath(p.id)} state={{ months }} className="flex items-center gap-3 rounded-2xl border bg-card p-3 hover:shadow-card transition-shadow">
                   <img src={p.image} alt="" width="56" height="56" loading="lazy" className="w-14 h-14 rounded-xl object-cover shrink-0" />
                   <span className="text-sm"><b className="block text-foreground">{p.name} holiday on EMI</b>
                     <span className="text-muted-foreground">{formatINR(p.cost)} illustrative budget</span></span>

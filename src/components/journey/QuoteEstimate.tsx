@@ -12,9 +12,12 @@ import "../holidays/holidays.css";
 
 const terms = TENURES.map(t => [t, String(t)] as const);
 
-// A local what-if for a quote from any agent or website. The typed amount
-// never leaves this component: it is not saved, not attached to a review
-// request and never written back over what was read from the quote.
+// A what-if for a quote from any agent or website. The amount is not saved,
+// not attached to a review request and never written back over what was read
+// from the quote. It only leaves this component if the visitor opens the
+// calculator link, which carries the amount and tenure in the page address.
+// The uploader remounts this component (key) when a new review starts, so no
+// figure, edit flag or measurement carries over to the next review.
 export default function QuoteEstimate({ read }: { read?: QuoteRead }) {
   const id = useId();
   const routed = useInRouterContext();
@@ -22,12 +25,17 @@ export default function QuoteEstimate({ read }: { read?: QuoteRead }) {
   const [months, setMonths] = useState<number>(DEFAULT_MONTHS);
   const typed = useRef(false);
   const quoted = read && "amount" in read ? read.amount : undefined;
-  // Fill in a reliable read only when the traveller has not entered their own figure.
-  useEffect(() => { if (quoted !== undefined && !typed.current) setRaw(String(quoted)); }, [quoted]);
+  const sent = useRef("");
+  // Follow the latest read unless the traveller has entered their own figure:
+  // a reliable total is filled in, and an earlier prefill is cleared when a
+  // re-read is partial, failed or no longer reliable.
+  useEffect(() => {
+    sent.current = "";
+    if (!typed.current) setRaw(quoted !== undefined ? String(quoted) : "");
+  }, [quoted]);
   const amount = parseAmount(raw), valid = validTrip(amount);
   const plan = valid ? estimate(amount, months) : null;
   const fromQuote = quoted !== undefined && amount === quoted;
-  const sent = useRef("");
   function measure(tenure = months) {
     if (!valid || fromQuote) return;
     const action = quoted !== undefined ? "correction" as const : "manual" as const;
@@ -35,11 +43,11 @@ export default function QuoteEstimate({ read }: { read?: QuoteRead }) {
     sent.current = action;
     trackHolidayEstimate({ action, tenure, cta_location: "traveler_quote_estimate" });
   }
-  return <section className="sk-journey sk-calculator mt-4" aria-labelledby={id + "-title"} data-clarity-mask="true">
+  return <section id="quote-estimate" className="sk-journey sk-calculator mt-4 scroll-mt-20" aria-labelledby={id + "-title"} data-clarity-mask="true">
     <div className="sk-settings">
       <div>
         <h3 id={id + "-title"} className="font-heading font-bold text-base text-foreground">What would your quote cost per month?</h3>
-        <p className="text-xs text-muted-foreground mt-1">Works for a quote from any travel agent or website, with or without sharing it. Enter the total for the whole trip and everyone travelling. This figure stays on your device.</p>
+        <p className="text-xs text-muted-foreground mt-1">Works for a quote from any travel agent or website, with or without sharing it. Enter the total for the whole trip and everyone travelling. We don't save this figure or add it to a review request.</p>
       </div>
       {read && "reason" in read && <p role="status" className="sk-delta text-xs">{quoteReadNote[read.reason]}</p>}
       {quoted !== undefined && <p role="status" className="sk-delta text-xs">
@@ -51,7 +59,7 @@ export default function QuoteEstimate({ read }: { read?: QuoteRead }) {
         <label htmlFor={id} className="sk-field">Whole-trip total
           <span><b aria-hidden="true">₹</b><input id={id} type="text" inputMode="numeric" autoComplete="off" value={raw}
             placeholder="Your quote total" aria-invalid={!!raw && !valid} aria-describedby={raw && !valid ? id + "-hint" : undefined}
-            onChange={e => { typed.current = true; setRaw(cleanAmount(e.target.value)); }} onBlur={() => measure()} /></span>
+            onChange={e => { const next = cleanAmount(e.target.value); typed.current = next !== ""; setRaw(next); }} onBlur={() => measure()} /></span>
         </label>
         {raw && !valid && <p id={id + "-hint"} role="status" className="text-xs mt-2 text-red-700">Enter a whole-trip total between ₹50,000 and ₹5,00,000.</p>}
       </div>
@@ -75,6 +83,7 @@ export default function QuoteEstimate({ read }: { read?: QuoteRead }) {
         </div>
         {routed && <Link to={"/emi-calculator" + planHash(plan)} className="text-sm font-semibold inline-flex items-center gap-1 min-h-11">
           Compare all tenures in the calculator <ArrowRight size={15} aria-hidden="true" /></Link>}
+        {routed && <p className="text-xs text-muted-foreground">Opening the calculator puts this amount and tenure in that page's link.</p>}
       </> : <p className="sk-delta text-sm">{raw ? "Enter a valid total for an estimate." : "Type the total from your quote to see the monthly cost, interest, fee and total. We don't show an example in its place."}</p>}
       <p className="text-xs text-muted-foreground leading-relaxed">Illustration only. No Cost EMI for 3 or 6 months, Standard EMI at 1.25% flat monthly for longer tenures, 2.5% processing fee. Subject to eligibility and lender approval. Not an APR or credit offer.</p>
     </div>

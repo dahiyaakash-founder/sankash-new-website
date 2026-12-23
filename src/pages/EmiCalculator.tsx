@@ -7,8 +7,9 @@ import { Calculator, ArrowRight, Upload, Users } from "lucide-react";
 import { AGENT_SIGNUP_URL } from "@/lib/constants";
 import { trackEmiCalculatorView } from "@/lib/analytics";
 import { useEffect, useRef } from "react";
+import { EMI_CALCULATOR_SEO } from "@/lib/site-seo";
 
-const emiFaqs = [
+export const emiFaqs = [
   { q: "What is a travel EMI calculator?", a: "A travel EMI calculator helps you estimate the monthly instalment for a holiday or travel booking. Enter your trip cost, choose a tenure between 3 and 24 months, and see what your booking would cost per month — with or without interest." },
   { q: "How does No Cost EMI work for holidays?", a: "No Cost EMI means you pay exactly the trip cost divided across monthly instalments, with zero interest. A one-time processing fee of 2.5% applies. On SanKash, No Cost EMI is generally available for 3 and 6-month tenures. No Cost EMI is subject to customer eligibility, lender approval, and applicable partner criteria. T&C apply." },
   { q: "What is the difference between No Cost EMI and Standard EMI?", a: "No Cost EMI carries zero interest — you only pay a one-time processing fee. Standard EMI applies a flat interest rate of 1.25% per month on the loan amount, making it more suitable for longer tenures of 9 to 24 months. Both options include a 2.5% processing fee. Subject to eligibility and lender approval. T&C apply." },
@@ -30,8 +31,10 @@ const EmiCalculator = () => {
   return (
     <SiteLayout>
       <SEOHead
-        title="Travel EMI Calculator — Holiday and Tour Package EMI Calculator | SanKash"
-        description="Estimate monthly EMI for holidays and tour packages across 3, 6, 9, 12, 18 and 24-month tenures with SanKash's travel EMI calculator."
+        title={EMI_CALCULATOR_SEO.title}
+        description={EMI_CALCULATOR_SEO.description}
+        canonical={EMI_CALCULATOR_SEO.canonical}
+        ogImage={EMI_CALCULATOR_SEO.image}
         jsonLd={createFAQSchema(emiFaqs)}
       />
 

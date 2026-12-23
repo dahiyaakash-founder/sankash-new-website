@@ -1,5 +1,5 @@
 // Decides whether a read quote total is safe to prefill into the local
-// estimate. Never multiplies a per-person price, converts a currency or
+// estimate: only an unambiguous whole-rupee group total from a confident read. Never multiplies a per-person price, converts a currency or
 // substitutes an example amount.
 import type { ItineraryAnalysis } from "./itinerary-analysis-service";
 import { validTrip } from "./travel-estimates";
@@ -14,7 +14,12 @@ export function readQuoteTotal(a: ItineraryAnalysis | null | undefined, partial 
   if (priced && a.currency && a.currency !== "INR") return { ok: false, reason: "foreign" };
   if (total == null) return { ok: false, reason: a.price_per_person != null ? "per_person" : "missing" };
   if (flags.per_person_unclear) return { ok: false, reason: "per_person" };
+  // A per-person price that contradicts the total means the total may not be for the whole group.
+  const each = a.price_per_person, group = a.traveller_count_total;
+  if (each != null && (each > total || (each === total && group !== 1))) return { ok: false, reason: "per_person" };
   if (partial) return { ok: false, reason: "partial" };
+  if (each != null && group === 1 && each !== total) return { ok: false, reason: "unclear" };
+  if (a.parsing_confidence !== "high" && a.parsing_confidence !== "medium") return { ok: false, reason: "unclear" };
   if (flags.price_unclear || a.currency !== "INR" || typeof total !== "number" || !Number.isSafeInteger(total)) return { ok: false, reason: "unclear" };
   if (!validTrip(total)) return { ok: false, reason: "out_of_range" };
   return { ok: true, amount: total };

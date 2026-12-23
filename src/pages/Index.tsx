@@ -1,5 +1,6 @@
 import SiteLayout from "@/components/SiteLayout";
 import SEOHead, { organizationSchema, websiteSchema } from "@/components/SEOHead";
+import { HOME_SEO } from "@/lib/site-seo";
 import HomepageHero from "@/components/home/HomepageHero";
 import TrustBar from "@/components/home/TrustBar";
 import AgentToolkit from "@/components/home/AgentToolkit";
@@ -12,8 +13,8 @@ const Index = () => {
   return (
     <SiteLayout>
       <SEOHead
-        title="SanKash — Travel Fintech Platform for Payments, Protection & Financing"
-        description="SanKash is a travel fintech platform enabling payments, protection, financing, and customer servicing for travel businesses and travelers across the booking journey."
+        title={HOME_SEO.title}
+        description={HOME_SEO.description}
         jsonLd={[organizationSchema, websiteSchema]}
       />
       <HomepageHero />
