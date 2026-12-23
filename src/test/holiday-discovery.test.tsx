@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { readFileSync } from "node:fs";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { TENURES, calculateEmi, defaultEmiType } from "@/lib/emi-calculator";
+import { TENURES, calculateEmi, defaultEmiType, formatINR } from "@/lib/emi-calculator";
 import { estimate, feeBasis, tripForBudget } from "@/lib/travel-estimates";
 import { places } from "@/components/journey/places";
 import { budgetAnswer, budgetNeeded, directAnswer, guideFor, holidayRoutes, holidaySeo, longerTermFor, tripBrief } from "@/lib/holiday-discovery";
@@ -12,6 +12,7 @@ import type { ItineraryAnalysis } from "@/lib/itinerary-analysis-service";
 import { AGENT_LOGIN_URL } from "@/lib/constants";
 import { EMI_CALCULATOR_SEO, FOR_TRAVELERS_SEO, HOME_SEO } from "@/lib/site-seo";
 import HomepageHero from "@/components/home/HomepageHero";
+import SEOHead from "@/components/SEOHead";
 import SiteNavbar from "@/components/SiteNavbar";
 import QuoteEstimate from "@/components/journey/QuoteEstimate";
 import Holidays from "@/pages/Holidays";
@@ -286,6 +287,20 @@ describe("Head tags for the public entry pages", () => {
     expect(HOME_SEO.description.length).toBeLessThanOrEqual(165);
     expect(html).not.toMatch(/financial infrastructure|Travel Lending, Insurance and Payments Platform/);
   });
+  it("uses the existing Maldives image for home social tags and the runtime fallback", () => {
+    expect(HOME_SEO.image).toBe("https://www.sankash.in/trips/maldives.webp");
+    for (const key of ['property="og:image"', 'name="twitter:image"']) {
+      expect(new RegExp("<meta " + key + ' content="([^"]*)"').exec(html)![1]).toBe(HOME_SEO.image);
+    }
+    render(<MemoryRouter><SEOHead title={HOME_SEO.title} description={HOME_SEO.description} /></MemoryRouter>);
+    expect(document.querySelector('meta[property="og:image"]')).toHaveAttribute("content", HOME_SEO.image);
+    expect(document.querySelector('meta[name="twitter:image"]')).toHaveAttribute("content", HOME_SEO.image);
+  });
+  it("describes editable traveller estimates without a lender-count promise", () => {
+    expect(FOR_TRAVELERS_SEO.description).toMatch(/Edit your whole-trip group total, review processing fees and illustrative monthly amounts/);
+    expect(FOR_TRAVELERS_SEO.description).toMatch(/choose whether to share your phone number/);
+    expect(FOR_TRAVELERS_SEO.description).not.toMatch(/15\+ lenders/);
+  });
   it("keeps the calculator and travellers pages on their own canonical, distinct from home and each other", () => {
     expect(EMI_CALCULATOR_SEO.canonical).toBe("https://www.sankash.in/emi-calculator");
     expect(FOR_TRAVELERS_SEO.canonical).toBe("https://www.sankash.in/for-travelers");
@@ -447,5 +462,17 @@ describe("Destination pages", () => {
     }
     expect(holidaySeo("paris")).toBeNull();
     expect(html("paris")).not.toContain("holiday on EMI");
+  });
+
+  it("derives all six guide descriptions from the worked 12-month estimate", () => {
+    for (const place of places) {
+      const plan = estimate(place.cost, 12), description = holidaySeo(place.id)!.description;
+      for (const value of [plan.tripAmount, plan.monthlyEmi, plan.totalPayable, plan.totalInterest, plan.processingFee]) {
+        expect(description).toContain(formatINR(value));
+      }
+      expect(description).toContain("12 months");
+      expect(description).toMatch(/processing fee/);
+      expect(description).not.toMatch(/from ₹|availabilit/i);
+    }
   });
 });

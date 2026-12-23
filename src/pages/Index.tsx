@@ -15,6 +15,7 @@ const Index = () => {
       <SEOHead
         title={HOME_SEO.title}
         description={HOME_SEO.description}
+        ogImage={HOME_SEO.image}
         jsonLd={[organizationSchema, websiteSchema]}
       />
       <HomepageHero />

@@ -185,11 +185,13 @@ export function holidaySeo(slug?: string): RouteSeo | null {
   const g = guideFor(slug);
   if (!g) return null;
   const url = SITE_URL + holidayPath(g.slug);
+  const plan = estimate(g.place.cost, DEFAULT_MONTHS);
   return {
     path: holidayPath(g.slug),
     title: g.place.name + " Holiday on EMI — Monthly Cost Example & Agent Checklist | SanKash",
-    description: "See what an illustrative " + formatINR(g.place.cost) + " " + g.place.name + " trip costs per month on 3 to 24-month EMI, and what to ask your travel agent about " +
-      g.decisions[0].title.toLowerCase() + " and " + g.decisions[1].title.toLowerCase() + ".",
+    description: "Illustrative " + g.place.name + " whole-trip amount " + formatINR(plan.tripAmount) + ": " + formatINR(plan.monthlyEmi) +
+      "/month × 12 months. " + formatINR(plan.totalPayable) + " total includes " + formatINR(plan.totalInterest) + " interest and " +
+      formatINR(plan.processingFee) + " processing fee. Subject to approval.",
     canonical: url, image: SITE_URL + g.place.image, breadcrumbs: [home, hub, { name: g.place.name, url }],
   };
 }

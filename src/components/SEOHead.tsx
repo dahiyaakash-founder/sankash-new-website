@@ -1,9 +1,10 @@
 import { useEffect } from "react";
 import { useLocation } from "react-router-dom";
 import { SANKASH_PUBLIC_CONTACT } from "@/lib/constants";
+import { HOME_SEO } from "@/lib/site-seo";
 
 const SITE_URL = "https://www.sankash.in";
-const DEFAULT_OG_IMAGE = `${SITE_URL}/og-image.png`;
+const DEFAULT_OG_IMAGE = HOME_SEO.image;
 
 interface SEOHeadProps {
   title: string;

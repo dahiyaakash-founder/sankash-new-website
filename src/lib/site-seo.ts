@@ -7,6 +7,7 @@ const SITE_URL = "https://www.sankash.in";
 export const HOME_SEO = {
   title: "SanKash — Holidays on a Monthly Budget, Travel EMI & Agent Tools",
   description: "See where your monthly budget could take you, check the EMI on a holiday quote from any agent, or use SanKash EMI, insurance and payment tools as a travel agent.",
+  image: SITE_URL + "/trips/maldives.webp",
 };
 
 export const EMI_CALCULATOR_SEO = {
@@ -20,7 +21,7 @@ export const EMI_CALCULATOR_SEO = {
 export const FOR_TRAVELERS_SEO = {
   path: "/for-travelers",
   title: "Travel EMI — Pay for Your Holiday in Easy Monthly Instalments | SanKash",
-  description: "Review your quote, check EMI options, or build a trip from scratch. Upload a quote or enter an amount to see No Cost EMI options from 15+ lenders.",
+  description: "Edit your whole-trip group total, review processing fees and illustrative monthly amounts, then choose whether to share your phone number for help.",
   canonical: SITE_URL + "/for-travelers",
   image: SITE_URL + "/trips/kashmir.webp",
 };
