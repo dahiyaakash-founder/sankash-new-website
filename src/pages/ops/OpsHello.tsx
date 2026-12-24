@@ -81,6 +81,7 @@ export default function OpsHello() {
           <Button size="sm" asChild><a href="https://control.msg91.com/app/m/l/hello" target="_blank" rel="noopener noreferrer">Open Hello<ExternalLink size={14}/></a></Button>
         </div>
       </header>
+      <p className="text-sm rounded-lg border p-3">This page tracks website handoffs only. <Link className="text-primary underline min-h-11 inline-flex items-center" to="/ops/work?scope=team&bucket=all">My work</Link> keeps the full inbound WhatsApp inbox separate, along with email and website cases. Full inbox reader is not connected.</p>
       <p className="text-sm">Open the assigned WhatsApp conversation to read the private brief and reply. Owners reflect the last verified handoff.</p>
       {error ? <p role="alert" className="rounded-lg border p-4">Couldn’t load MSG91 status. <Link to="/ops/leads" className="underline">Open Leads</Link> to continue follow-up.</p>
         : !result ? <p role="status">Checking handoffs…</p>

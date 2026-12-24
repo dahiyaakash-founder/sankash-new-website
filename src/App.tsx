@@ -28,6 +28,8 @@ const LinkRedirect = lazy(() => import("./pages/LinkRedirect"));
 
 // Ops pages — lazy loaded
 const OpsLogin = lazy(() => import("./pages/ops/OpsLogin"));
+const OpsWork = lazy(() => import("./pages/ops/OpsWork"));
+const WorkProviders = lazy(() => import("./components/ops/work/WorkProviders"));
 const OpsDashboard = lazy(() => import("./pages/ops/OpsDashboard"));
 const OpsCallback = lazy(() => import("./pages/ops/OpsCallback"));
 const OpsHello = lazy(() => import("./pages/ops/OpsHello"));
@@ -111,13 +113,14 @@ export const routeElements = (
     <Route path="/customer/*" element={<Navigate to="/for-travelers" replace />} />
     <Route element={<><Outlet /><Sonner /></>}>
       <Route path="/for-travelers" element={<ForTravelers />} />
-      <Route path="/ops" element={<OpsAuthProvider><Outlet /></OpsAuthProvider>}>
+      <Route path="/ops" element={<OpsAuthProvider><WorkProviders><Outlet /></WorkProviders></OpsAuthProvider>}>
         <Route index element={<Navigate to="/ops/dashboard" replace />} />
         <Route path="setup" element={<Navigate to="/ops/login" replace />} />
         <Route path="login" element={<OpsLogin />} />
         <Route path="accept-invite" element={<OpsAcceptInvite />} />
         <Route element={<ProtectedOpsRoute><Outlet /></ProtectedOpsRoute>}>
           <Route path="dashboard" element={<OpsDashboard />} />
+          <Route path="work" element={<OpsWork />} />
           <Route path="leads" element={<OpsLeads />} />
           <Route path="hello" element={<OpsHello />} />
           <Route path="hello/:reference" element={<OpsCallback />} />

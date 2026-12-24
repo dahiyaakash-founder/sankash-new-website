@@ -1,3 +1,4 @@
+import WorkSummary from "@/components/ops/work/WorkSummary";
 import "./journey-leads.css";
 import "@/components/journey/controls.css";
 import { useEffect, useState, useCallback, useRef } from "react";
@@ -283,6 +284,7 @@ const OpsLeads = () => {
 
   return (
     <OpsLayout>
+      <div className="mb-5"><WorkSummary/></div>
       <div className="space-y-4">
         <div className="flex items-center justify-between flex-wrap gap-3">
           <h1 className="text-xl font-heading font-bold">Leads</h1>

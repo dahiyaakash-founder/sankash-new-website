@@ -1,0 +1,3 @@
+REVOKE ALL ON public.work_contacts,public.work_stops,public.work_links,public.work_claims_staff,public.work_lease,public.work_website_receipts FROM PUBLIC,anon,authenticated;
+REVOKE INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER ON public.work_cases,public.work_events,public.work_commitments,public.work_alerts,public.work_settings,public.work_sources,public.work_sync_runs FROM PUBLIC,anon,authenticated;
+REVOKE SELECT ON public.work_cases,public.work_events,public.work_commitments,public.work_alerts,public.work_settings,public.work_sources,public.work_sync_runs,public.work_queue FROM PUBLIC,anon;

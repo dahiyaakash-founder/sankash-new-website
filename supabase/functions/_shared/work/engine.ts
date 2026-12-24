@@ -40,7 +40,9 @@ export interface Store {
   getCase(id: string): Promise<WorkCase | null>;
   addEvent(e: WorkEvent): Promise<boolean>; // false when the event already exists
   findCases(q: { thread?: string; ref?: string; lead?: string; contact?: string }): Promise<WorkCase[]>;
-  createCase(c: Omit<WorkCase, "id" | "reference">, contact: { key: string | null; phone?: string; email?: string }): Promise<WorkCase>;
+  createCase(c: Omit<WorkCase, "id" | "reference">, contact: { key: string | null; phone?: string; email?: string; refs?: string[] }): Promise<WorkCase>;
+  bindContact(id: string, contact: { key: string | null; phone?: string; email?: string; refs?: string[] }): Promise<void>;
+  restrictLinked(id: string, level: "claims" | "quarantine"): Promise<void>;
   patchCase(id: string, patch: Partial<WorkCase>): Promise<void>;
   scrubCase(id: string): Promise<void>; // removes stored text, summaries and alerts for a case that became restricted
   openCases(): Promise<WorkCase[]>;
@@ -85,6 +87,7 @@ async function restrict(store: Store, c: Pick<WorkCase, "id" | "classification" 
     display_name: RESTRICTED_NAME, reason: RESTRICTED_REASON, ambiguity_note: null, evidence_refs: [],
     owner_id: c.owner_id && staff.includes(c.owner_id) ? c.owner_id : null });
   await store.scrubCase(c.id);
+  await store.restrictLinked(c.id, level as "claims" | "quarantine");
 }
 
 export async function ingest(store: Store, hours: Hours, ev: Incoming, _now: Date): Promise<IngestResult> {
@@ -107,7 +110,7 @@ export async function ingest(store: Store, hours: Hours, ev: Incoming, _now: Dat
   const text = stripQuoted(`${ev.subject ? ev.subject + "\n" : ""}${ev.text ?? ""}`);
   if (ev.source === "gmail") { const noise = mailNoise(ev); if (noise) return exclude(noise); }
   if (isTest(text) || isTest(ev.name ?? "")) return exclude("test");
-  const key = contactKey(ev.phone, ev.email), refs = level === "standard" ? findRefs(text) : [];
+  const key = contactKey(ev.phone, ev.email), refs = findRefs(text);
 
   if (ev.kind !== "enquiry" && ev.kind !== "message") {
     const c = await locate(store, ev, []);
@@ -150,8 +153,10 @@ export async function ingest(store: Store, hours: Hours, ev: Incoming, _now: Dat
 
   const actor = ev.source === "gmail" && /no-?reply|donotreply|system@|notifications?@/i.test(ev.from ?? ev.email ?? "") ? "partner_system" : "customer";
   if (linked) {
+    await store.bindContact(linked.id, { key, phone: ev.phone, email: ev.email, refs });
     const worst: Classification = linked.classification === "claims" || level === "claims" ? "claims" : linked.classification === "quarantine" || level === "quarantine" ? "quarantine" : "standard";
-    const distinct = worst === "standard" && !VAGUE.includes(need.intent) && !VAGUE.includes(linked.intent) && need.queue !== linked.queue;
+    const newReference = refs.length > 0 && linked.evidence_refs.length > 0 && !refs.some((r) => linked.evidence_refs.includes(r));
+    const distinct = worst === "standard" && !VAGUE.includes(need.intent) && !VAGUE.includes(linked.intent) && (need.queue !== linked.queue || newReference);
     if (isOpen(linked) && !distinct) {
       // Minutes from provider acceptance of our acknowledgement to this genuine reply, when both are known.
       const accepted = linked.milestones.includes("ack_accepted") && !linked.milestones.includes("customer_replied")
@@ -183,7 +188,7 @@ export async function ingest(store: Store, hours: Hours, ev: Incoming, _now: Dat
 
   // New case. Same contact alone is never proof of the same enquiry: flag it instead of merging.
   const inherited: Classification = linked && linked.classification !== "standard" ? (linked.classification === "claims" || level === "claims" ? "claims" : "quarantine") : level;
-  const others = key && inherited === "standard" && !linked ? (await store.findCases({ contact: key })).filter((c) => isOpen(c) && c.classification === "standard" && c.id !== linked?.id) : [];
+  const others = key && inherited === "standard" && !linked ? (await store.findCases({ contact: key })).filter((c) => isOpen(c) && c.classification === "standard") : [];
   const similar = others.find((o) => o.queue === need.queue || VAGUE.includes(need.intent) || VAGUE.includes(o.intent));
   const restricted = inherited !== "standard";
   const tier: Tier = restricted ? (isMedicalEmergency(text) ? "critical" : "regular") : need.tier;
@@ -201,10 +206,11 @@ export async function ingest(store: Store, hours: Hours, ev: Incoming, _now: Dat
     first_human_response_at: null, next_action: restricted ? "review" : channel === "whatsapp" ? "open_chat" : phone ? "call" : "reply_email",
     next_action_due_at: !restricted && need.callbackAt ? iso(need.callbackAt) : null, promised_at: null, escalation_level: 0,
     out_of_hours: d.outOfHours, coverage_gap: tier === "critical" && d.outOfHours, departure_at: !restricted && need.departureAt ? iso(need.departureAt) : null,
-    milestones: [], evidence_refs: refs, summary: restricted ? null : ruleSummary(need.reason, channel, text), summary_source: restricted ? null : "rules",
+    milestones: [], evidence_refs: restricted ? [] : refs, summary: restricted ? null : ruleSummary(need.reason, channel, text), summary_source: restricted ? null : "rules",
     summary_event_count: 1, hello_channel_id: Number.isInteger(wa) && wa > 0 ? wa : null, thread_keys: ev.thread ? [ev.thread] : [],
     phone_tail: phone.length >= 4 ? phone.slice(-4) : null, has_phone: phone.length >= 10, has_email: !!ev.email,
-  }, { key, phone: ev.phone, email: ev.email });
+  }, { key, phone: ev.phone, email: ev.email, refs });
+  if (restricted) await store.restrictLinked(c.id, inherited as "claims" | "quarantine");
   await store.addEvent(event(c.id, { actor, snippet: restricted ? null : redact(text), meta: { ...(ev.mailbox ? { mailbox: ev.mailbox } : {}), first: true } }));
   if (c.coverage_gap) {
     // Out-of-hours critical work is shown and flagged at once; nobody is promised a response by staff who are not on duty.

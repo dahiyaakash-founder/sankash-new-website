@@ -2209,6 +2209,57 @@ export type Database = {
           },
         ]
       }
+      work_lease: {
+        Row: {
+          id: boolean
+          token: string | null
+          until_at: string | null
+        }
+        Insert: {
+          id?: boolean
+          token?: string | null
+          until_at?: string | null
+        }
+        Update: {
+          id?: boolean
+          token?: string | null
+          until_at?: string | null
+        }
+        Relationships: []
+      }
+      work_links: {
+        Row: {
+          case_id: string
+          key_hash: string
+          kind: string
+        }
+        Insert: {
+          case_id: string
+          key_hash: string
+          kind: string
+        }
+        Update: {
+          case_id?: string
+          key_hash?: string
+          kind?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "work_links_case_id_fkey"
+            columns: ["case_id"]
+            isOneToOne: false
+            referencedRelation: "work_cases"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "work_links_case_id_fkey"
+            columns: ["case_id"]
+            isOneToOne: false
+            referencedRelation: "work_queue"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       work_settings: {
         Row: {
           ai_enabled: boolean
@@ -2364,6 +2415,29 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "work_sources"
             referencedColumns: ["key"]
+          },
+        ]
+      }
+      work_website_receipts: {
+        Row: {
+          contact_at: string
+          lead_id: string
+        }
+        Insert: {
+          contact_at?: string
+          lead_id: string
+        }
+        Update: {
+          contact_at?: string
+          lead_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "work_website_receipts_lead_id_fkey"
+            columns: ["lead_id"]
+            isOneToOne: true
+            referencedRelation: "leads"
+            referencedColumns: ["id"]
           },
         ]
       }
@@ -2653,8 +2727,13 @@ export type Database = {
         Returns: boolean
       }
       work_alert_read: { Args: { _id: string }; Returns: boolean }
+      work_claim_worker: { Args: never; Returns: string }
       work_commitment_update: {
         Args: { _due?: string; _id: string; _state?: string }
+        Returns: boolean
+      }
+      work_configure_hours: {
+        Args: { _days: number[]; _end: string; _sla: Json; _start: string }
         Returns: boolean
       }
       work_contact: { Args: { _case: string }; Returns: Json }
@@ -2667,7 +2746,15 @@ export type Database = {
         }
         Returns: boolean
       }
+      work_merge_cases: {
+        Args: { _keep: string; _other: string }
+        Returns: boolean
+      }
       work_overview: { Args: never; Returns: Json }
+      work_public_source: {
+        Args: { _page: string; _type: string }
+        Returns: boolean
+      }
       work_reassign: {
         Args: { _case: string; _owner: string }
         Returns: boolean
@@ -2684,7 +2771,14 @@ export type Database = {
         Returns: Json
       }
       work_recovery: { Args: never; Returns: Json }
+      work_release_worker: { Args: { _token: string }; Returns: boolean }
+      work_restrict_linked: {
+        Args: { _case: string; _level: string }
+        Returns: boolean
+      }
       work_restricted_summary: { Args: never; Returns: Json }
+      work_safety_status: { Args: never; Returns: Json }
+      work_scrub_case: { Args: { _case: string }; Returns: boolean }
       work_team_summary: { Args: never; Returns: Json }
       work_website_feed: {
         Args: { _limit?: number; _since: string }

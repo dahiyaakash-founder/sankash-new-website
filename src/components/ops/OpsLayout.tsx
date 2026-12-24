@@ -2,16 +2,17 @@ import { type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useAuth } from "@/hooks/use-auth";
 import { Button } from "@/components/ui/button";
-import { LayoutDashboard, Users, LogOut, Shield, Inbox } from "lucide-react";
+import { LayoutDashboard, Users, LogOut, Shield, Inbox, ListTodo } from "lucide-react";
 
 const OpsLayout = ({ children }: { children: ReactNode }) => {
   const { user, role, signOut } = useAuth();
   const location = useLocation();
 
-  // Team page visible only to super_admin and admin
-  const canSeeTeam = role === "super_admin" || role === "admin";
+  // Team work is visible to managers; existing account actions retain their own permission checks.
+  const canSeeTeam = role === "super_admin" || role === "admin" || role === "team_supervisor";
 
   const navItems = [
+    { to: "/ops/work", label: "My work", icon: ListTodo, visible: true },
     { to: "/ops/dashboard", label: "Dashboard", icon: LayoutDashboard, visible: true },
     { to: "/ops/leads", label: "Leads", icon: Users, visible: true },
     { to: "/ops/hello", label: "MSG91", icon: Inbox, visible: true },
@@ -32,7 +33,7 @@ const OpsLayout = ({ children }: { children: ReactNode }) => {
                   <Button
                     variant={location.pathname.startsWith(item.to) ? "secondary" : "ghost"}
                     size="sm"
-                    className="gap-1.5 text-xs"
+                    className="gap-1.5 text-xs min-h-11"
                   >
                     <item.icon size={14} />
                     {item.label}
@@ -50,18 +51,18 @@ const OpsLayout = ({ children }: { children: ReactNode }) => {
                 </span>
               )}
             </div>
-            <Button variant="ghost" size="sm" onClick={signOut} className="gap-1.5 text-xs">
+            <Button variant="ghost" size="sm" onClick={signOut} className="gap-1.5 text-xs min-h-11">
               <LogOut size={14} /> Sign out
             </Button>
           </div>
         </div>
-        <nav className="grid grid-cols-2 min-[400px]:flex md:hidden gap-1 px-3 pb-2">
+        <nav className="grid grid-cols-5 md:hidden gap-1 px-2 pb-2">
           {navItems.map((item) => (
             <Link key={item.to} to={item.to}>
               <Button
                 variant={location.pathname.startsWith(item.to) ? "secondary" : "ghost"}
                 size="sm"
-                className="gap-1.5 text-xs"
+                className="flex-col gap-1 px-1 text-[10px] min-h-11 w-full"
               >
                 <item.icon size={14} />
                 {item.label}
@@ -70,7 +71,7 @@ const OpsLayout = ({ children }: { children: ReactNode }) => {
           ))}
         </nav>
       </header>
-      <main className="p-4 md:p-6 max-w-7xl mx-auto">{children}</main>
+      <main className="p-4 md:p-6 max-w-7xl mx-auto min-w-0">{children}</main>
     </div>
   );
 };

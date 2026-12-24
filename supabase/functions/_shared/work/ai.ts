@@ -11,7 +11,7 @@ export type Summarise = (input: AiInput) => Promise<unknown>;
 export function buildAiInput(c: WorkCase, events: WorkEvent[]): AiInput | null {
   if (c.classification !== "standard") return null;
   const messages = events.filter((e) => e.snippet && (e.actor === "customer" || e.actor === "staff") && e.snippet !== "STOP")
-    .slice(-6).map((e) => ({ who: e.actor as "customer" | "staff", text: redact(e.snippet!, 240) }));
+    .slice(-6).map((e) => ({ who: e.actor as "customer" | "staff", text: redact(e.snippet!, 240).replace(new RegExp(c.display_name.split(/\W+/).filter(w => w.length >= 3 && !["Unknown","example"].includes(w)).join("|") || "(?!)", "gi"), "[name]") }));
   return messages.length ? { channel: c.origin, current_reason: c.reason, messages } : null;
 }
 export function validateAi(raw: unknown): AiOutput | null {

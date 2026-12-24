@@ -1,3 +1,4 @@
+import WorkTeam from "@/components/ops/work/WorkTeam";
 import { useEffect, useState } from "react";
 import OpsLayout from "@/components/ops/OpsLayout";
 import { useAuth, type AppRole } from "@/hooks/use-auth";
@@ -350,6 +351,7 @@ const OpsTeamManagement = () => {
 
   return (
     <OpsLayout>
+      <div className="mb-5"><WorkTeam/></div>
       <div className="space-y-6 max-w-5xl">
         <div className="flex items-center justify-between">
           <div>

@@ -1,6 +1,10 @@
-# Public voice and WhatsApp contact update
+# Ops My work — isolated draft only
 
-- [x] Confirm voice authorization and audit general public references while preserving protected contacts.
-- [x] Extend the shared contact identity and placements with calling and accurate structured data.
-- [x] Run production build and regression tests; inspect mobile links and external production contact.
-- [x] Prepare verified changes for commit without publishing; production still shows WhatsApp-only contact.
+- [x] Confirm draft backend isolation and existing Ops access; no live records or provider calls.
+- [x] Add additive case, commitment, alert, source-health and private-contact structure (all sources/workers off).
+- [x] Implement fixture-tested classification, linked-case handling, read-only Gmail boundary, reminders and fallback summaries.
+- [x] Extend protected Ops navigation and My work, Team, recovery, source health and outcome sheet.
+- [ ] Finish disabled server worker, cursor/reconciliation persistence and privacy-safe correction/merge actions.
+- [ ] Add invented example data to this draft and exercise UI/actions and direct access denials.
+- [ ] Run offline tests and build checks; inspect 360/390 mobile and desktop.
+- [ ] Record per-source evidence and remaining authorisation; leave live ingestion/deployment/activation off.

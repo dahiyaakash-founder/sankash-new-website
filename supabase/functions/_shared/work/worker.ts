@@ -1,0 +1,129 @@
+// Read-only source synchronisation and in-app reminders. No send, assignment, template, forwarding or attachment API.
+// Off until work_settings.workers_enabled AND the individual work_source is connected/enabled with an activation time.
+import { ingest, tick, reconcile, type Incoming } from "./engine.ts";
+import { DEFAULT_HOURS, type Hours } from "./sla.ts";
+import { DatabaseStore } from "./store.ts";
+import { reader, syncMailbox, type Http } from "./gmail.ts";
+import { websiteEvents, helloListUrl, helloEvents, type WebsiteRow } from "./feeds.ts";
+// Strict zoned ISO or epoch time only. Never guess a timezone for provider timestamps.
+function instant(value: unknown): number | null {
+  if (typeof value === "number" || (typeof value === "string" && /^\d{10}(?:\d{3})?$/.test(value))) {
+    const n = Number(value); return Number.isSafeInteger(n) ? n >= 1e12 && n < 1e13 ? n : n >= 1e9 && n < 1e10 ? n * 1000 : null : null;
+  }
+  if (typeof value === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(value)) {
+    const t = Date.parse(value); return Number.isFinite(t) ? t : null;
+  }
+  return null;
+}
+import { refreshSummary } from "./ai.ts";
+import type { Summarise } from "./ai.ts";
+
+export type Dependencies = {
+  http: Http; emailCredentials: () => { lovableKey: string; connectionKey: string } | null;
+  helloKey: () => string | null; summarise: Summarise; now: () => Date;
+};
+const safe = (error: unknown) => {
+  const message = error instanceof Error ? error.message : "source_failed";
+  return /^([a-z_]+)(_[0-9]{3})?$/.test(message) ? message.slice(0, 60) : "source_failed";
+};
+async function check<T>(q: PromiseLike<{ data: T; error: unknown }>): Promise<T> { const { data, error } = await q; if (error) throw new Error("work_store_failed"); return data; }
+
+// Uses the project's documented ticket-list endpoint only. It requires full messages, not only last_message; if unavailable it fails closed and marks a gap.
+export async function readHello(http: Http, key: string, since: Date): Promise<{ events: Incoming[]; seen: { id: string; at: string }[] }> {
+  const all: Incoming[] = [];
+  for (const type of ["open", "snooze", "close"]) {
+    for (let page = 0; page < 5; page++) {
+      const url = helloListUrl("65514", page * 50).replace("type=open", "type=" + type); // 8102 is integration; 65514 is this project's CC WhatsApp inbox
+      const r = await http(url, { method: "GET", headers: { authkey: key, Accept: "application/json" }, redirect: "error" });
+      if (!r.ok) throw new Error("hello_read_" + r.status);
+      const body = await r.json();
+      if (!Array.isArray(body.chat_channels) || body.success === false) throw new Error("hello_format_unverified");
+      for (const c of body.chat_channels) {
+        if (c.origin !== "whatsapp" || c.is_deleted || c.is_blocked) continue;
+        if (![65514, 8102].includes(Number(c.inbox_id)) && !(c.inbox_ids ?? []).some((i: any) => [65514, 8102].includes(Number(i.inbox_id)) && i.origin === "whatsapp")) continue;
+        if (!Array.isArray(c.messages)) throw new Error("hello_full_history_unavailable");
+        for (const m of c.messages) {
+          const at = instant(m.created_at ?? m.timestamp), id = m.id ?? m.message_id;
+          if (at == null || id == null || !["client", "agent", "system"].includes(m.by ?? m.sender_type)) throw new Error("hello_message_unverified");
+          if (at < since.getTime()) continue;
+          const text = typeof m.message?.text === "string" ? m.message.text : typeof m.text === "string" ? m.text : "";
+          all.push(helloEvents({ id: String(id), ticket: Number(c.id), at: new Date(at).toISOString(), direction: (m.by ?? m.sender_type) === "client" ? "in" : "out",
+            automated: (m.by ?? m.sender_type) === "system" || m.automated === true, phone: c.customer_number, name: c.customer_name, text }));
+        }
+      }
+      if (body.chat_channels.length < 50) break;
+      if (page === 4 && Number(body.total_ticket_count) > 250) throw new Error("hello_page_gap");
+    }
+  }
+  all.sort((a, b) => a.at.localeCompare(b.at));
+  return { events: all, seen: all.map((e) => ({ id: e.id, at: e.at })) };
+}
+
+export async function runWork(db: any, dep: Dependencies): Promise<{ result: string; sources?: Record<string, { ok: boolean; new: number; duplicates: number; excluded: number; error?: string }>; alerts?: number }> {
+  const setting = await check<any>(db.from("work_settings").select("*").eq("id", true).single());
+  if (!setting?.workers_enabled) return { result: "off" }; // BEFORE any credential lookup or provider call
+  const lease = await check<string | null>(db.rpc("work_claim_worker"));
+  if (!lease) return { result: "busy_or_off" };
+  const store = new DatabaseStore(db), now = dep.now();
+  const hours: Hours = { start: setting.work_start?.slice(0, 5) ?? DEFAULT_HOURS.start, end: setting.work_end?.slice(0, 5) ?? DEFAULT_HOURS.end,
+    days: setting.work_days ?? DEFAULT_HOURS.days, sla: setting.sla ?? DEFAULT_HOURS.sla };
+  const result: Record<string, { ok: boolean; new: number; duplicates: number; excluded: number; error?: string }> = {};
+  try {
+    const sources = await check<any[]>(db.from("work_sources").select("*").eq("enabled", true));
+    for (const src of sources) {
+      if (!src.connected || !src.activation_at) { result[src.key] = { ok: false, new: 0, duplicates: 0, excluded: 0, error: "not_connected" }; continue; }
+      const start = dep.now();
+      await check(db.from("work_sources").update({ last_attempt_at: start.toISOString() }).eq("key", src.key));
+      let events: Incoming[] = [], excluded: { id: string; reason: string }[] = [], cursor = src.sync_cursor, gap: string | null = null, seen: { id: string; at: string }[] = [];
+      let made = 0, duplicates = 0, excludedCount = 0;
+      try {
+        if (src.kind === "gmail") {
+          const keys = dep.emailCredentials(); if (!keys) throw new Error("not_connected");
+          const out = await syncMailbox(reader(dep.http, keys.lovableKey, keys.connectionKey), { address: src.address, cursor: src.sync_cursor, activation_at: src.activation_at }, now);
+          events = out.events; excluded = out.excluded; cursor = out.cursor; gap = out.gap_from; seen = out.seen;
+          if (out.failed) throw new Error("gmail_partial_read");
+        } else if (src.kind === "website") {
+          // Recheck the overlap since the last good sync, including prior leads whose first contact or brief appeared later.
+          const since = new Date(Math.max(new Date(src.activation_at).getTime(), new Date(src.last_good_sync_at ?? src.activation_at).getTime() - 120000));
+          const rows = await check<WebsiteRow[]>(db.rpc("work_website_feed", { _since: since.toISOString(), _limit: 500 }));
+          if (rows.length >= 500) throw new Error("website_page_gap");
+          events = rows.flatMap(websiteEvents); seen = events.map((e) => ({ id: e.id, at: e.at })); cursor = now.toISOString();
+        } else {
+          const key = dep.helloKey(); if (!key) throw new Error("not_connected");
+          const since = new Date(Math.max(new Date(src.activation_at).getTime(), new Date(src.last_good_sync_at ?? src.activation_at).getTime() - 120000));
+          const out = await readHello(dep.http, key, since); events = out.events; seen = out.seen; cursor = now.toISOString();
+        }
+        // Incoming events are in time order, and sources are processed serially under one lease (no double queues).
+        // Claims restriction happens inside ingest before any routing, summary or alert and propagates to linked cases.
+        for (const ev of events) {
+          const out = await ingest(store, hours, ev, now);
+          if (out.result === "created") made++; else if (out.result === "duplicate") duplicates++; else if (out.result === "excluded" || out.result === "suppressed") excludedCount++;
+        }
+        const eventSource = src.kind === "gmail" ? "gmail" : src.kind;
+        for (const x of excluded) { if (await store.addEvent({ case_id: null, source: eventSource, source_event_id: x.id, kind: "message", actor: "system", occurred_at: now.toISOString(), snippet: null, excluded_reason: x.reason, meta: {} })) excludedCount++; else duplicates++; }
+        // Independent read-back: compare source IDs with durable event IDs, not with an in-memory success counter.
+        const unique = [...new Set(seen.map((x) => x.id))], captured = new Map<string, string>(), leftOut = new Set<string>();
+        for (let i = 0; i < unique.length; i += 200) {
+          const records = await check<any[]>(db.from("work_events").select("source_event_id,recorded_at,excluded_reason").eq("source", eventSource).in("source_event_id", unique.slice(i, i + 200)));
+          records.forEach((r) => r.excluded_reason ? leftOut.add(r.source_event_id) : captured.set(r.source_event_id, r.recorded_at));
+        }
+        const recon = reconcile(seen, captured, leftOut);
+        if (recon.missing.length) gap = src.last_good_sync_at ?? src.activation_at;
+        await check(db.from("work_sync_runs").insert({ source: src.key, started_at: start.toISOString(), finished_at: dep.now().toISOString(), ok: !gap,
+          seen: recon.seen, new_events: made, duplicates, excluded: excludedCount, unexplained_missing: recon.missing.length, recovered: 0, max_delay_seconds: recon.max_delay_seconds }));
+        await check(db.from("work_sources").update({ sync_cursor: gap ? src.sync_cursor : cursor, last_good_sync_at: gap ? src.last_good_sync_at : now.toISOString(),
+          last_error: gap ? "gap_needs_review" : null, gap_from: gap }).eq("key", src.key));
+        result[src.key] = { ok: !gap, new: made, duplicates, excluded: excludedCount };
+      } catch (e) {
+        const category = safe(e);
+        await check(db.from("work_sources").update({ last_error: category, gap_from: src.gap_from ?? src.last_good_sync_at ?? src.activation_at }).eq("key", src.key));
+        await check(db.from("work_sync_runs").insert({ source: src.key, started_at: start.toISOString(), finished_at: dep.now().toISOString(), ok: false, note: category }));
+        result[src.key] = { ok: false, new: made, duplicates, excluded: excludedCount, error: category };
+      }
+    }
+    // Model summaries are optional. AI-off still refreshes deterministic summaries. No duplicate processing of unchanged cases.
+    for (const c of await store.openCases()) await refreshSummary(store, c, setting.ai_enabled ? dep.summarise : null, now);
+    const reminders = await tick(store, hours, now);
+    return { result: "checked", sources: result, alerts: reminders.alerts };
+  } finally { await check(db.rpc("work_release_worker", { _token: lease })); }
+}

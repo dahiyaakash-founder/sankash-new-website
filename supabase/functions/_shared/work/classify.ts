@@ -69,7 +69,9 @@ export function classifyNeed(raw: string, now: Date, sourceType?: string, mailbo
   if (/urgent.{0,40}(correction|change)|(name|date|passport|dob).{0,20}(correction|wrong|mistake|incorrect)/.test(t))
     return { ...base, intent: "correction", queue: "issuance", tier: "urgent", reason: "Urgent policy correction" };
   if (/call\s*(me|back|us)|callback|give me a call|please call|can (you|someone) call/.test(t))
-    return { ...base, intent: base.intent === "unknown" ? "callback" : base.intent, tier: "callback", reason: "Asked for a call back", callbackAt };
+    return { ...base, intent: /emi|tnpl|holiday/.test(t) ? "holiday_emi" : /insurance|policy/.test(t) ? "insurance_quote" : /onboard/.test(t) ? "onboarding" : base.intent === "unknown" ? "callback" : base.intent,
+      queue: /emi|tnpl|holiday/.test(t) ? "sales" : /insurance|policy/.test(t) ? "issuance" : /onboard/.test(t) ? "onboarding" : base.queue,
+      tier: "callback", reason: "Asked for a call back", callbackAt };
   if (/(send|share|need|want).{0,20}quote|quote please|ready to (buy|book|pay)|how much/.test(t))
     return { ...base, intent: "quote", queue: base.queue === "general" ? "sales" : base.queue, tier: "callback", reason: "Wants a quote now" };
   if (/payment (failed|link|issue|pending)|transaction failed|refund|charged twice/.test(t)) return { intent: "payment", queue: "payments", tier: "support", reason: "Payment question" };

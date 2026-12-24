@@ -3,19 +3,32 @@ import type { Alert, Commitment, Store, WorkCase, WorkEvent } from "../../../sup
 
 export class MemoryStore implements Store {
   cases: WorkCase[] = []; events: WorkEvent[] = []; commitments: Commitment[] = []; alerts: Alert[] = [];
-  contacts = new Map<string, { key: string | null; phone?: string; email?: string }>(); stops = new Set<string>();
+  contacts = new Map<string, { key: string | null; phone?: string; email?: string; refs?: string[] }>(); stops = new Set<string>();
   supervisors = new Map<string, string>(); admins: string[] = ["admin-1"]; claims: string[] = [];
   private n = 0;
+  private contactAliases = new Map<string, Set<string>>();
   async findEvent(source: string, id: string) { const e = this.events.find((x) => x.source === source && x.source_event_id === id); return e ? { case_id: e.case_id } : null; }
   async getCase(id: string) { return this.cases.find((c) => c.id === id) ?? null; }
   async addEvent(e: WorkEvent) { if (await this.findEvent(e.source, e.source_event_id)) return false; this.events.push({ ...e }); return true; }
   async findCases(q: { thread?: string; ref?: string; lead?: string; contact?: string }) {
-    return this.cases.filter((c) => (q.thread && c.thread_keys.includes(q.thread)) || (q.ref && c.evidence_refs.includes(q.ref)) || (q.lead && c.lead_id === q.lead)
-      || (q.contact && this.contacts.get(c.id)?.key === q.contact));
+    return this.cases.filter((c) => (q.thread && c.thread_keys.includes(q.thread)) || (q.ref && (c.evidence_refs.includes(q.ref) || (this.contacts.get(c.id)?.refs ?? []).includes(q.ref))) || (q.lead && c.lead_id === q.lead)
+      || (q.contact && (this.contacts.get(c.id)?.key === q.contact || this.contactAliases.get(c.id)?.has(q.contact))));
   }
-  async createCase(c: Omit<WorkCase, "id" | "reference">, contact: { key: string | null; phone?: string; email?: string }) {
+  async createCase(c: Omit<WorkCase, "id" | "reference">, contact: { key: string | null; phone?: string; email?: string; refs?: string[] }) {
     const id = "case-" + ++this.n, row = { ...c, id, reference: "WK-" + String(this.n).padStart(10, "0") } as WorkCase;
     this.cases.push(row); this.contacts.set(id, contact); return row;
+  }
+  async bindContact(id: string, c: { key: string | null; phone?: string; email?: string; refs?: string[] }) { const prev = this.contacts.get(id); const keys = this.contactAliases.get(id) ?? new Set<string>(); if (prev?.key) keys.add(prev.key); if (c.key) keys.add(c.key); this.contactAliases.set(id, keys); this.contacts.set(id, { ...prev, ...c, refs: [...new Set([...(prev?.refs ?? []), ...(c.refs ?? [])])] }); }
+  async restrictLinked(id: string, level: "claims" | "quarantine") {
+    const c = this.cases.find((x) => x.id === id)!;
+    const refs = this.contacts.get(id)?.refs ?? [];
+    const all = this.cases.filter((x) => x.id === id || x.thread_keys.some((t) => c.thread_keys.includes(t)) || (this.contacts.get(x.id)?.refs ?? []).some((r) => refs.includes(r)));
+    for (const x of all) {
+      const classification = level === "claims" || x.classification === "claims" ? "claims" : "quarantine";
+      Object.assign(x, { classification, queue: "claims", display_name: "Restricted case", reason: "Restricted — authorised claims staff only", intent: "restricted", summary: null,
+        summary_source: null, evidence_refs: [], ambiguity_note: null, owner_id: x.owner_id && this.claims.includes(x.owner_id) ? x.owner_id : null });
+      await this.scrubCase(x.id);
+    }
   }
   async patchCase(id: string, patch: Partial<WorkCase>) { Object.assign(this.cases.find((c) => c.id === id)!, patch); }
   async scrubCase(id: string) {

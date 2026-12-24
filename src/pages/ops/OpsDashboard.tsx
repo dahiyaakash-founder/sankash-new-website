@@ -1,3 +1,4 @@
+import WorkSummary from "@/components/ops/work/WorkSummary";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import OpsLayout from "@/components/ops/OpsLayout";
@@ -144,6 +145,7 @@ const OpsDashboard = () => {
 
   return (
     <OpsLayout>
+      <div className="mb-5"><WorkSummary/></div>
       <div className="space-y-6">
         <h1 className="text-xl font-heading font-bold">Dashboard</h1>
 
