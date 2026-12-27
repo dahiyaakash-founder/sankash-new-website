@@ -1,6 +1,6 @@
 // Read-only source synchronisation and in-app reminders. No send, assignment, template, forwarding or attachment API.
 // Off until work_settings.workers_enabled AND the individual work_source is connected/enabled with an activation time.
-import { ingest, tick, reconcile, type Incoming } from "./engine.ts";
+import { ingest, tick, reconcile, replayMissing, type Incoming } from "./engine.ts";
 import { DEFAULT_HOURS, type Hours } from "./sla.ts";
 import { DatabaseStore } from "./store.ts";
 import { reader, syncMailbox, type Http } from "./gmail.ts";
@@ -29,7 +29,7 @@ const safe = (error: unknown) => {
 async function check<T>(q: PromiseLike<{ data: T; error: unknown }>): Promise<T> { const { data, error } = await q; if (error) throw new Error("work_store_failed"); return data; }
 
 // Uses the project's documented ticket-list endpoint only. It requires full messages, not only last_message; if unavailable it fails closed and marks a gap.
-export async function readHello(http: Http, key: string, since: Date): Promise<{ events: Incoming[]; seen: { id: string; at: string }[] }> {
+export async function readHello(http: Http, key: string, since: Date, ownerOf: (agent:number)=>Promise<string|null> = async()=>null): Promise<{ events: Incoming[]; seen: { id: string; at: string }[] }> {
   const all: Incoming[] = [];
   for (const type of ["open", "snooze", "close"]) {
     for (let page = 0; page < 5; page++) {
@@ -42,13 +42,16 @@ export async function readHello(http: Http, key: string, since: Date): Promise<{
         if (c.origin !== "whatsapp" || c.is_deleted || c.is_blocked) continue;
         if (![65514, 8102].includes(Number(c.inbox_id)) && !(c.inbox_ids ?? []).some((i: any) => [65514, 8102].includes(Number(i.inbox_id)) && i.origin === "whatsapp")) continue;
         if (!Array.isArray(c.messages)) throw new Error("hello_full_history_unavailable");
+        const owner = c.assignee_type === "agent" && Number.isInteger(Number(c.assignee_id)) ? await ownerOf(Number(c.assignee_id)) : null;
         for (const m of c.messages) {
           const at = instant(m.created_at ?? m.timestamp), id = m.id ?? m.message_id;
           if (at == null || id == null || !["client", "agent", "system"].includes(m.by ?? m.sender_type)) throw new Error("hello_message_unverified");
           if (at < since.getTime()) continue;
           const text = typeof m.message?.text === "string" ? m.message.text : typeof m.text === "string" ? m.text : "";
-          all.push(helloEvents({ id: String(id), ticket: Number(c.id), at: new Date(at).toISOString(), direction: (m.by ?? m.sender_type) === "client" ? "in" : "out",
-            automated: (m.by ?? m.sender_type) === "system" || m.automated === true, phone: c.customer_number, name: c.customer_name, text }));
+          const ev = helloEvents({ id: String(id), ticket: Number(c.id), at: new Date(at).toISOString(), direction: (m.by ?? m.sender_type) === "client" ? "in" : "out",
+            automated: (m.by ?? m.sender_type) === "system" || m.automated === true, phone: c.customer_number, name: c.customer_name, text, agent_user: (m.by ?? m.sender_type)==="agent" && Number.isInteger(Number(m.agent_id)) ? await ownerOf(Number(m.agent_id)) ?? undefined : undefined });
+          if(ev.kind==="message")ev.owner_id=owner;
+          all.push(ev);
         }
       }
       if (body.chat_channels.length < 50) break;
@@ -91,7 +94,7 @@ export async function runWork(db: any, dep: Dependencies): Promise<{ result: str
         } else {
           const key = dep.helloKey(); if (!key) throw new Error("not_connected");
           const since = new Date(Math.max(new Date(src.activation_at).getTime(), new Date(src.last_good_sync_at ?? src.activation_at).getTime() - 120000));
-          const out = await readHello(dep.http, key, since); events = out.events; seen = out.seen; cursor = now.toISOString();
+          const out = await readHello(dep.http, key, since, agent=>check<string|null>(db.rpc("work_hello_owner",{_agent:agent}))); events = out.events; seen = out.seen; cursor = now.toISOString();
         }
         // Incoming events are in time order, and sources are processed serially under one lease (no double queues).
         // Claims restriction happens inside ingest before any routing, summary or alert and propagates to linked cases.
@@ -107,11 +110,19 @@ export async function runWork(db: any, dep: Dependencies): Promise<{ result: str
           const records = await check<any[]>(db.from("work_events").select("source_event_id,recorded_at,excluded_reason").eq("source", eventSource).in("source_event_id", unique.slice(i, i + 200)));
           records.forEach((r) => r.excluded_reason ? leftOut.add(r.source_event_id) : captured.set(r.source_event_id, r.recorded_at));
         }
-        const recon = reconcile(seen, captured, leftOut);
+        let recon = reconcile(seen, captured, leftOut), recovered = 0;
+        if (recon.missing.length) {
+          const missing = [...recon.missing];
+          await replayMissing(store,hours,events.filter(e=>missing.includes(e.id)),now); // one bounded pass through the deduped normal path
+          const checked = await check<any[]>(db.from("work_events").select("source_event_id,recorded_at,excluded_reason").eq("source",eventSource).in("source_event_id",missing));
+          for (const r of checked) { if(r.excluded_reason)leftOut.add(r.source_event_id); else captured.set(r.source_event_id,r.recorded_at); }
+          recovered=checked.length; // verified durable rows only, never an in-memory success count
+          recon=reconcile(seen,captured,leftOut);
+        }
         if (recon.missing.length) gap = src.last_good_sync_at ?? src.activation_at;
         await check(db.from("work_sync_runs").insert({ source: src.key, started_at: start.toISOString(), finished_at: dep.now().toISOString(), ok: !gap,
-          seen: recon.seen, new_events: made, duplicates, excluded: excludedCount, unexplained_missing: recon.missing.length, recovered: 0, max_delay_seconds: recon.max_delay_seconds }));
-        await check(db.from("work_sources").update({ sync_cursor: gap ? src.sync_cursor : cursor, last_good_sync_at: gap ? src.last_good_sync_at : now.toISOString(),
+          seen: recon.seen, new_events: made, duplicates, excluded: excludedCount, unexplained_missing: recon.missing.length, recovered, max_delay_seconds: recon.max_delay_seconds }));
+        await check(db.from("work_sources").update({ sync_cursor: src.kind === "gmail" ? cursor : gap ? src.sync_cursor : cursor, last_good_sync_at: gap ? src.last_good_sync_at : now.toISOString(),
           last_error: gap ? "gap_needs_review" : null, gap_from: gap }).eq("key", src.key));
         result[src.key] = { ok: !gap, new: made, duplicates, excluded: excludedCount };
       } catch (e) {

@@ -10,6 +10,12 @@ export class DatabaseStore implements Store {
     const r = await q; if (r.error) throw new Error(category); return r.data;
   }
   async findEvent(source: string, id: string) { return await this.checked<{ case_id: string | null } | null>(this.db.from("work_events").select("case_id").eq("source", source).eq("source_event_id", id).maybeSingle()); }
+  async verifyRefs(refs: string[]) {
+    if (!refs.length) return [];
+    const pairs = await Promise.all(refs.map(async ref => ({ ref, hash: await hashKey("reference:"+ref) })));
+    const known = await this.checked<{key_hash:string}[]>(this.db.from("work_links").select("key_hash").eq("kind","reference").in("key_hash",pairs.map(p => p.hash)));
+    return pairs.filter(p => known.some(k => k.key_hash === p.hash)).map(p => p.ref);
+  }
   async getCase(id: string) { return await this.checked<WorkCase | null>(this.db.from("work_cases").select("*").eq("id", id).maybeSingle()); }
   async addEvent(e: WorkEvent) {
     const r = await this.db.from("work_events").insert(e);
@@ -35,8 +41,15 @@ export class DatabaseStore implements Store {
     const ids = [...new Set(links.map((l) => l.case_id))];
     return ids.length ? await this.checked<WorkCase[]>(this.db.from("work_cases").select("*").in("id", ids)) : [];
   }
-  async createCase(c: Omit<WorkCase, "id" | "reference">, contact: { key: string | null; phone?: string; email?: string; refs?: string[] }) {
-    const row = await this.checked<WorkCase>(this.db.from("work_cases").insert(c).select("*").single());
+  async createCase(c: Omit<WorkCase, "id" | "reference">, contact: { key: string | null; phone?: string; email?: string; refs?: string[]; event_key?: string }) {
+    // Stable case ID for the first incoming event: after a crash between the case and event writes,
+    // replay repairs that case instead of opening a second one.
+    const hash = await hashKey(contact.event_key ?? crypto.randomUUID());
+    const id = `${hash.slice(0,8)}-${hash.slice(8,12)}-${hash.slice(12,16)}-${hash.slice(16,20)}-${hash.slice(20,32)}`;
+    const inserted = await this.db.from("work_cases").insert({ ...c, id }).select("*").single();
+    if (inserted.error && inserted.error.code !== "23505") throw new Error("case_save_failed");
+    const row: WorkCase = inserted.data ?? await this.getCase(id);
+    if(!row)throw new Error("case_save_failed");
     await this.bindContact(row.id, contact);
     if (c.lead_id) await this.link(row.id, c.lead_id, "lead");
     for (const thread of c.thread_keys) await this.link(row.id, thread, "thread");
@@ -65,7 +78,13 @@ export class DatabaseStore implements Store {
       out.push(...page); if (page.length < 500) return out;
     }
   }
-  async pendingCommitments() { return await this.checked<Commitment[]>(this.db.from("work_commitments").select("*").or("state.eq.open,and(state.eq.missed,escalated_at.is.null)").order("due_at").limit(1000)); }
+  async pendingCommitments() {
+    const out: Commitment[]=[];
+    for(let offset=0;;offset+=500){
+      const page=await this.checked<Commitment[]>(this.db.from("work_commitments").select("*").or("state.eq.open,and(state.eq.missed,escalated_at.is.null)").order("due_at").order("id").range(offset,offset+499));
+      out.push(...page);if(page.length<500)return out;
+    }
+  }
   async addCommitment(c: Pick<Commitment, "case_id" | "text" | "due_at" | "source"> & { created_at: string }) { await this.checked(this.db.from("work_commitments").insert(c)); }
   async patchCommitment(id: string, patch: Partial<Commitment>) { await this.checked(this.db.from("work_commitments").update(patch).eq("id", id)); }
   async addAlert(a: Alert) {

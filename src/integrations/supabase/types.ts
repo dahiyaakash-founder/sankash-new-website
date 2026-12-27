@@ -1900,6 +1900,7 @@ export type Database = {
           last_inbound_at: string | null
           lead_id: string | null
           management_due_at: string | null
+          merged_into: string | null
           milestones: string[]
           next_action: string
           next_action_due_at: string | null
@@ -1949,6 +1950,7 @@ export type Database = {
           last_inbound_at?: string | null
           lead_id?: string | null
           management_due_at?: string | null
+          merged_into?: string | null
           milestones?: string[]
           next_action?: string
           next_action_due_at?: string | null
@@ -1998,6 +2000,7 @@ export type Database = {
           last_inbound_at?: string | null
           lead_id?: string | null
           management_due_at?: string | null
+          merged_into?: string | null
           milestones?: string[]
           next_action?: string
           next_action_due_at?: string | null
@@ -2031,6 +2034,20 @@ export type Database = {
             columns: ["lead_id"]
             isOneToOne: false
             referencedRelation: "leads"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "work_cases_merged_into_fkey"
+            columns: ["merged_into"]
+            isOneToOne: false
+            referencedRelation: "work_cases"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "work_cases_merged_into_fkey"
+            columns: ["merged_into"]
+            isOneToOne: false
+            referencedRelation: "work_queue"
             referencedColumns: ["id"]
           },
         ]
@@ -2468,6 +2485,7 @@ export type Database = {
           last_inbound_at: string | null
           lead_id: string | null
           management_due_at: string | null
+          merged_into: string | null
           milestones: string[] | null
           next_action: string | null
           next_action_due_at: string | null
@@ -2503,6 +2521,20 @@ export type Database = {
             columns: ["lead_id"]
             isOneToOne: false
             referencedRelation: "leads"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "work_cases_merged_into_fkey"
+            columns: ["merged_into"]
+            isOneToOne: false
+            referencedRelation: "work_cases"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "work_cases_merged_into_fkey"
+            columns: ["merged_into"]
+            isOneToOne: false
+            referencedRelation: "work_queue"
             referencedColumns: ["id"]
           },
         ]
@@ -2746,6 +2778,11 @@ export type Database = {
         }
         Returns: boolean
       }
+      work_hello_owner: { Args: { _agent: number }; Returns: string }
+      work_merge_by_reference: {
+        Args: { _keep: string; _reference: string }
+        Returns: boolean
+      }
       work_merge_cases: {
         Args: { _keep: string; _other: string }
         Returns: boolean
@@ -2771,6 +2808,7 @@ export type Database = {
         Returns: Json
       }
       work_recovery: { Args: never; Returns: Json }
+      work_redact_text: { Args: { _text: string }; Returns: string }
       work_release_worker: { Args: { _token: string }; Returns: boolean }
       work_restrict_linked: {
         Args: { _case: string; _level: string }
@@ -2779,7 +2817,17 @@ export type Database = {
       work_restricted_summary: { Args: never; Returns: Json }
       work_safety_status: { Args: never; Returns: Json }
       work_scrub_case: { Args: { _case: string }; Returns: boolean }
+      work_sensitive_text: { Args: { _text: string }; Returns: boolean }
       work_team_summary: { Args: never; Returns: Json }
+      work_verify_evidence: {
+        Args: {
+          _case: string
+          _kind: string
+          _proof: string
+          _reference: string
+        }
+        Returns: boolean
+      }
       work_website_feed: {
         Args: { _limit?: number; _since: string }
         Returns: Json

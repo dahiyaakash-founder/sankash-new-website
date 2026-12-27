@@ -8,7 +8,7 @@ export const workRpc = async <T,>(name: string, args: Record<string, unknown> = 
 };
 export type WorkFilters = { search: string; bucket: string; scope: string; owner?: string | null; page: number };
 export async function workList(f: WorkFilters, user: string) {
-  let q = (supabase as any).from("work_queue").select("*", { count: "exact" });
+  let q = (supabase as any).from("work_queue").select("*", { count: "exact" }).is("merged_into", null);
   if (f.scope === "mine") q = q.eq("owner_id", user);
   if (f.scope === "unassigned") q = q.is("owner_id", null).neq("bucket", "done");
   if (f.scope === "overdue") q = q.eq("overdue", true);
@@ -34,8 +34,8 @@ export async function workSources() {
   if (error) throw new Error("Couldn’t load source status.");
   return data ?? [];
 }
-export const workOutcome = (id: string, outcome: string, note: string, due: string | null, evidence_kind: string | null, evidence_ref: string | null) => workRpc("work_record_outcome", {
+export const workOutcome = async (id: string, outcome: string, note: string, due: string | null, evidence_kind: string | null, evidence_ref: string | null) => { const r = await workRpc<any>("work_record_outcome", {
   _case: id, _outcome: outcome, _note: note || null, _due: due, _evidence_kind: evidence_kind, _evidence_ref: evidence_ref,
-});
+}); if (r?.restricted) throw new Error("Moved to the protected claims queue. No outcome was saved."); return r; };
 export const workReassign = (id: string, owner: string) => workRpc<boolean>("work_reassign", { _case: id, _owner: owner });
 export const workContact = (id: string) => workRpc<{ phone: string | null; email: string | null; hello_channel_id: number | null }>("work_contact", { _case: id });

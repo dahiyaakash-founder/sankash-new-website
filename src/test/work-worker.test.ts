@@ -34,3 +34,16 @@ describe("disabled worker and read boundary", () => {
     expect(http).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("verified owner, never inferred sender identity",()=>{
+  it("keeps a verified existing owner and never overwrites a staff handover on later sync",async()=>{
+    const body={chat_channels:[{id:502,inbox_id:8102,origin:"whatsapp",assignee_type:"agent",assignee_id:630633,messages:[{id:"w1",created_at:"2026-12-23T04:31:00Z",by:"client",text:"Need insurance"}]}]};
+    const http=vi.fn(async(url:string)=>Response.json(url.includes("type=open")?body:{chat_channels:[]}));
+    const ownerOf=vi.fn(async(agent:number)=>agent===630633?"owner-1":null);
+    const out=await readHello(http,"fixture-not-a-key",now,ownerOf);
+    expect(out.events[0].owner_id).toBe("owner-1");expect(ownerOf).toHaveBeenCalledExactlyOnceWith(630633);
+    const s=new MemoryStore();await ingest(s,H,out.events[0],now);s.cases[0].owner_id="handover-owner";
+    await ingest(s,H,{...out.events[0],id:"wa:w2",text:"Please call",at:"2026-12-23T04:35:00Z"},now);
+    expect(s.cases).toHaveLength(1);expect(s.cases[0].owner_id).toBe("handover-owner");
+  });
+});

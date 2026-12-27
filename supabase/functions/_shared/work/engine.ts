@@ -32,15 +32,16 @@ export interface Incoming {
   source: "website" | "whatsapp" | "gmail"; id: string; at: string;
   kind: "enquiry" | "message" | "brief_verified" | "ack_accepted" | "ack_failed" | "delivered" | "read" | "staff_message" | "auto_message";
   name?: string; phone?: string; email?: string; text?: string; subject?: string; thread?: string;
-  lead_id?: string; source_type?: string; owner_id?: string | null; origin_hint?: string; staff_id?: string;
+  verified_refs?: string[]; lead_id?: string; source_type?: string; owner_id?: string | null; origin_hint?: string; staff_id?: string;
   mailbox?: string; to?: string[]; cc?: string[]; list_id?: string; from?: string; auto_submitted?: string; precedence?: string;
 }
 export interface Store {
   findEvent(source: string, id: string): Promise<{ case_id: string | null } | null>;
+  verifyRefs(refs: string[]): Promise<string[]>;
   getCase(id: string): Promise<WorkCase | null>;
   addEvent(e: WorkEvent): Promise<boolean>; // false when the event already exists
   findCases(q: { thread?: string; ref?: string; lead?: string; contact?: string }): Promise<WorkCase[]>;
-  createCase(c: Omit<WorkCase, "id" | "reference">, contact: { key: string | null; phone?: string; email?: string; refs?: string[] }): Promise<WorkCase>;
+  createCase(c: Omit<WorkCase, "id" | "reference">, contact: { key: string | null; phone?: string; email?: string; refs?: string[]; event_key?: string }): Promise<WorkCase>;
   bindContact(id: string, contact: { key: string | null; phone?: string; email?: string; refs?: string[] }): Promise<void>;
   restrictLinked(id: string, level: "claims" | "quarantine"): Promise<void>;
   patchCase(id: string, patch: Partial<WorkCase>): Promise<void>;
@@ -110,7 +111,9 @@ export async function ingest(store: Store, hours: Hours, ev: Incoming, _now: Dat
   const text = stripQuoted(`${ev.subject ? ev.subject + "\n" : ""}${ev.text ?? ""}`);
   if (ev.source === "gmail") { const noise = mailNoise(ev); if (noise) return exclude(noise); }
   if (isTest(text) || isTest(ev.name ?? "")) return exclude("test");
-  const key = contactKey(ev.phone, ev.email), refs = findRefs(text);
+  const key = contactKey(ev.phone, ev.email), candidates = findRefs(text);
+  // Message text and source hints are never self-verifying. Only established references or an internal website receipt can link a case.
+  const refs = union(await store.verifyRefs(candidates), ev.verified_refs ?? []);
 
   if (ev.kind !== "enquiry" && ev.kind !== "message") {
     const c = await locate(store, ev, []);
@@ -155,8 +158,8 @@ export async function ingest(store: Store, hours: Hours, ev: Incoming, _now: Dat
   if (linked) {
     await store.bindContact(linked.id, { key, phone: ev.phone, email: ev.email, refs });
     const worst: Classification = linked.classification === "claims" || level === "claims" ? "claims" : linked.classification === "quarantine" || level === "quarantine" ? "quarantine" : "standard";
-    const newReference = refs.length > 0 && linked.evidence_refs.length > 0 && !refs.some((r) => linked.evidence_refs.includes(r));
-    const distinct = worst === "standard" && !VAGUE.includes(need.intent) && !VAGUE.includes(linked.intent) && (need.queue !== linked.queue || newReference);
+    const newReference = candidates.length > 0 && linked.evidence_refs.length > 0 && !candidates.some((r) => linked.evidence_refs.includes(r));
+    const distinct = worst === "standard" && !VAGUE.includes(need.intent) && !VAGUE.includes(linked.intent) && ((need.queue !== linked.queue && need.intent !== "callback") || newReference);
     if (isOpen(linked) && !distinct) {
       // Minutes from provider acceptance of our acknowledgement to this genuine reply, when both are known.
       const accepted = linked.milestones.includes("ack_accepted") && !linked.milestones.includes("customer_replied")
@@ -209,7 +212,7 @@ export async function ingest(store: Store, hours: Hours, ev: Incoming, _now: Dat
     milestones: [], evidence_refs: restricted ? [] : refs, summary: restricted ? null : ruleSummary(need.reason, channel, text), summary_source: restricted ? null : "rules",
     summary_event_count: 1, hello_channel_id: Number.isInteger(wa) && wa > 0 ? wa : null, thread_keys: ev.thread ? [ev.thread] : [],
     phone_tail: phone.length >= 4 ? phone.slice(-4) : null, has_phone: phone.length >= 10, has_email: !!ev.email,
-  }, { key, phone: ev.phone, email: ev.email, refs });
+  }, { key, phone: ev.phone, email: ev.email, refs, event_key: ev.source+":"+ev.id });
   if (restricted) await store.restrictLinked(c.id, inherited as "claims" | "quarantine");
   await store.addEvent(event(c.id, { actor, snippet: restricted ? null : redact(text), meta: { ...(ev.mailbox ? { mailbox: ev.mailbox } : {}), first: true } }));
   if (c.coverage_gap) {
@@ -259,8 +262,20 @@ export async function tick(store: Store, _hours: Hours, now: Date): Promise<{ al
       await store.patchCommitment(m.id, { reminded_at: iso(now) }); m.reminded_at = iso(now);
     }
     if (t < due) continue;
-    const kept = (await store.caseEvents(c.id)).some((e) => isHumanResponse(e) && e.occurred_at > m.created_at && e.occurred_at <= iso(now));
-    if (kept) { await store.patchCommitment(m.id, { state: "fulfilled", verified_at: iso(now) }); continue; }
+    const kept = (await store.caseEvents(c.id)).some((e) => {
+      if(!isHumanResponse(e) || e.occurred_at <= m.created_at || e.occurred_at > iso(now))return false;
+      // A later "thanks" or acknowledgement is not proof that a promised call or quote happened.
+      const promise=m.text.toLowerCase(), outcome=String(e.meta?.outcome ?? "");
+      if(/call|phone|ring/.test(promise))return e.kind==="outcome" && outcome==="connected";
+      if(/quote/.test(promise))return e.kind==="outcome" && outcome==="quote_shared";
+      return e.kind==="outcome" && ["connected","resolved"].includes(outcome);
+    });
+    if (kept) {
+      await store.patchCommitment(m.id, { state: "fulfilled", verified_at: iso(now) });
+      if(c.promised_at===m.due_at || c.next_action_due_at===m.due_at)
+        await store.patchCase(c.id,{promised_at:c.promised_at===m.due_at?null:c.promised_at,next_action_due_at:c.next_action_due_at===m.due_at?null:c.next_action_due_at});
+      continue;
+    }
     if (!m.verified_at) await store.patchCommitment(m.id, { verified_at: iso(now) });
     if (!m.missed_at && t >= due + 10 * 60000) {
       await store.patchCommitment(m.id, { state: "missed", missed_at: iso(now) }); m.missed_at = iso(now);

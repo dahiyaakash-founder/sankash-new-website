@@ -8,6 +8,7 @@ export class MemoryStore implements Store {
   private n = 0;
   private contactAliases = new Map<string, Set<string>>();
   async findEvent(source: string, id: string) { const e = this.events.find((x) => x.source === source && x.source_event_id === id); return e ? { case_id: e.case_id } : null; }
+  async verifyRefs(refs: string[]) { return refs.filter(r => this.cases.some(c => c.evidence_refs.includes(r))); }
   async getCase(id: string) { return this.cases.find((c) => c.id === id) ?? null; }
   async addEvent(e: WorkEvent) { if (await this.findEvent(e.source, e.source_event_id)) return false; this.events.push({ ...e }); return true; }
   async findCases(q: { thread?: string; ref?: string; lead?: string; contact?: string }) {

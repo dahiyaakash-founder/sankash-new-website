@@ -109,7 +109,26 @@ describe("filters, duplicates and recovery", () => {
     const results = [];
     for (const ev of out.events) results.push(await ingest(s, H, ev, now));
     expect(results.map((r) => r.reason ?? r.result)).toEqual(["auto_response", "created"]);
-    expect(s.cases[0]).toMatchObject({ intent: "cancellation", queue: "issuance", evidence_refs: ["BKG-778812"] });
+    expect(s.cases[0]).toMatchObject({ intent: "cancellation", queue: "issuance", evidence_refs: [] }); // reference in message text alone is not checked evidence
     expect(s.events.find((e) => e.case_id)?.actor).toBe("partner_system");
+  });
+});
+
+describe("durable pages and full text privacy",()=>{
+  it("keeps a page position so a bounded read continues rather than rereading page one",async()=>{
+    const box={pppppp01:msg("pppppp01",5,{To:"support@sankash.in"},"Login not working"),pppppp02:msg("pppppp02",10,{To:"support@sankash.in"},"Login not working")};
+    const g=gateway(box,{pages:[["pppppp01"],["pppppp02"]]});
+    const first=await syncMailbox(g.r,src("support@sankash.in"),now,1);
+    expect(first.events).toHaveLength(1);expect(JSON.parse(first.cursor!).page).toBe("1");
+    const second=await syncMailbox(g.r,src("support@sankash.in",first.cursor),now,1);
+    expect(second.events[0].id).toBe("mid:pppppp02@mail.example");expect(second.cursor).toBe("9001");
+  });
+  it("classifies claims from the full text before storing anything, even when the preview looks ordinary",async()=>{
+    const m=msg("kkkkkk01",5,{To:"support@sankash.in"},"Please help with my policy");
+    (m.payload as any).parts=[{mimeType:"text/plain",body:{data:btoa("Please help with my policy.\nClaim form attached, hospitalisation in Phuket.")}}];
+    const normal=normalise(m,"support@sankash.in",new Date(ACT));
+    const s=new MemoryStore();await ingest(s,H,normal.event!,now);
+    expect(s.cases[0]).toMatchObject({classification:"claims",summary:null,display_name:"Restricted case",owner_id:null});
+    expect(s.events[0].snippet).toBeNull();
   });
 });

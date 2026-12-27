@@ -102,7 +102,7 @@ describe("one case per need", () => {
     expect(s.cases[0]).toMatchObject({ next_action: "reply_email", has_phone: false, has_email: true, channels: ["website"], tier: "support" });
   });
   it("links two channels only on verified evidence, flags same-contact guesses, and separates distinct needs", async () => {
-    await put({ id: "w1", thread: "wa:777", phone: "919812300033", name: "Skyline Travels", text: "Please issue policy for two adults, REQ-445566" });
+    await put({ id: "w1", thread: "wa:777", phone: "919812300033", name: "Skyline Travels", text: "Please issue policy for two adults, REQ-445566", verified_refs: ["REQ-445566"] });
     expect((await put({ source: "gmail", id: "mid:a1", mailbox: "insurance@sankash.in", to: ["insurance@sankash.in"], email: "ops@agent.example", name: "Skyline Travels",
       subject: "Passports for REQ-445566", text: "Copies shared with your team" }, 5)).result).toBe("appended");
     expect(s.cases).toHaveLength(1);
@@ -281,4 +281,40 @@ describe("source checks", () => {
     expect(feedHealth(base, at(10))).toBe("stale");
     expect(feedHealth({ ...base, gap_from: iso(-60) }, at(1))).toBe("gap");
   });
+});
+
+describe("untrusted hints and distinct requests", () => {
+  it("does not give identity, consent, ownership or linkage authority to QR hints or a reference in message text", async () => {
+    await put({ source:"gmail",id:"mid:u1",mailbox:"insurance@sankash.in",to:["insurance@sankash.in"],email:"person@example.com",text:"Need policy for REQ-112233",origin_hint:"agent_qr" });
+    expect(s.cases[0].evidence_refs).toEqual([]);
+    await wa("u2","Update on REQ-112233",1,{thread:"wa:999",origin_hint:"agent_quote"});
+    expect(s.cases).toHaveLength(2); // no checked evidence: not a verified match
+    expect(s.cases.every(c=>c.owner_id===null && c.first_human_response_at===null && !c.milestones.includes("ack_accepted"))).toBe(true);
+  });
+  it("keeps different request references separate, even for the same agent and channel",async()=>{
+    await wa("a1","Issue policy REQ-112233 for two adults",0,{verified_refs:["REQ-112233"],owner_id:"owner-1"});
+    await wa("a2","Issue policy REQ-998877 for another family",5,{verified_refs:["REQ-998877"]});
+    expect(s.cases).toHaveLength(2);
+    expect(s.cases.map(c=>c.evidence_refs)).toEqual([["REQ-112233"],["REQ-998877"]]);
+    expect(s.cases[1].ambiguous).toBe(false);
+  });
+  it("restricts a late claims merge on a checked reference across different channels",async()=>{
+    await wa("a1","Issue policy REQ-112233 for two adults",0,{verified_refs:["REQ-112233"],owner_id:"owner-1"});
+    await put({source:"gmail",id:"mid:c-late",mailbox:"support@sankash.in",to:["support@sankash.in"],email:"person@example.com",thread:"gm:late",subject:"Claim form for REQ-112233",text:"Please register my claim"},10);
+    expect(s.cases).toHaveLength(1);
+    expect(s.cases[0]).toMatchObject({classification:"claims",owner_id:null,summary:null,display_name:"Restricted case"});
+    expect(s.events.every(e=>e.snippet===null)).toBe(true);
+  });
+});
+
+describe("commitment evidence",()=>{
+ it("does not mark a promised call as kept just because staff later sent an acknowledgement",async()=>{
+   await wa("m1","Need insurance",0,{owner_id:"owner-1"});
+   await put({id:"s1",kind:"staff_message",thread:"wa:501",text:"I will call you in 20 minutes"},5);
+   await put({id:"s2",kind:"staff_message",thread:"wa:501",text:"Thanks, checking this for you"},20);
+   await tick(s,H,at(55));
+   expect(s.commitments[0].state).toBe("missed");
+   expect(s.alerts.some(a=>a.kind==="commitment_escalated")).toBe(true);
+   expect(s.cases[0].state).toBe("in_progress");
+ });
 });
