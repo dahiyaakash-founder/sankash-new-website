@@ -1,13 +1,15 @@
 // Gmail reader tests against an invented mailbox served by a fake gateway. No real mailbox, connection or network is used.
 import { describe, it, expect } from "vitest";
 import { allowed, reader, syncMailbox, normalise, GATEWAY, BATCH, type Http } from "../../supabase/functions/_shared/work/gmail";
-import { ingest } from "../../supabase/functions/_shared/work/engine";
+import { ingest, tick } from "../../supabase/functions/_shared/work/engine";
 import { DEFAULT_HOURS as H } from "../../supabase/functions/_shared/work/sla";
 import { MemoryStore } from "./work/memory-store";
 
 const ACT = "2026-12-23T04:30:00Z", now = new Date("2026-12-23T06:00:00Z");
+// A copy delivered through a group carries that group's list identity. Fixtures addressed to a group get it unless the test sets List-Id itself.
+const viaGroup = (h: Record<string, string>) => { const g = /(insuranceclaims|insurance|support)@sankash\.in/.exec(h.To ?? "")?.[0]; return g && !("List-Id" in h) ? { "List-Id": `<${g.replace("@", ".")}>` } : {}; };
 const msg = (id: string, minutes: number, headers: Record<string, string>, snippet = "Please issue policy for two adults") => ({ id, threadId: "t" + id, snippet,
-  internalDate: String(Date.parse(ACT) + minutes * 60000), payload: { headers: Object.entries({ "Message-ID": `<${id}@mail.example>`, From: "Asha Nair <asha@agent.example>", Subject: "Policy request", ...headers }).map(([name, value]) => ({ name, value })) } });
+  internalDate: String(Date.parse(ACT) + minutes * 60000), payload: { headers: Object.entries({ "Message-ID": `<${id}@mail.example>`, From: "Asha Nair <asha@agent.example>", Subject: "Policy request", ...viaGroup(headers), ...headers }).map(([name, value]) => ({ name, value })) } });
 function gateway(box: Record<string, any>, opts: { pages?: string[][]; history?: "expired" | string[]; failBatch?: boolean } = {}) {
   const calls: string[] = [];
   const http: Http = async (url, init) => {
@@ -70,16 +72,57 @@ describe("each mailbox", () => {
 });
 
 describe("filters, duplicates and recovery", () => {
-  it("leaves out unrelated personal mail and accepts a verified list identity", () => {
-    expect(normalise(msg("bbbbbb01", 5, { To: "akshay.personal@example.com" }), "support@sankash.in", new Date(ACT)).excluded?.reason).toBe("unrelated");
-    expect(normalise(msg("bbbbbb02", 5, { To: "undisclosed-recipients:;", "List-Id": "Support <support.sankash.in>" }), "support@sankash.in", new Date(ACT)).event?.mailbox).toBe("support@sankash.in");
-    expect(normalise(msg("bbbbbb03", 5, { To: "x@example.com", "Delivered-To": "insurance@sankash.in" }), "insurance@sankash.in", new Date(ACT)).event).toBeTruthy();
+  it("accepts only a proven delivery through one of the three groups, never an employee, shared or personal mailbox copy", () => {
+    const n = (h: Record<string, string>) => normalise(msg("bbbbbb01", 5, h), "support@sankash.in", new Date(ACT));
+    expect(n({ To: "undisclosed-recipients:;", "List-Id": "Support <support.sankash.in>" }).event).toMatchObject({ mailbox: "support@sankash.in", scope: "gmail_support" });
+    // Addressed or copied to a group but with no proof it came through the group: left out.
+    for (const h of [{ To: "support@sankash.in", "List-Id": "" }, { To: "x@example.com", "Delivered-To": "insurance@sankash.in" }, { To: "x@example.com", Cc: "insuranceclaims@sankash.in" },
+      { To: "priya.staff@sankash.in" }, { To: "ceo@sankash.in", "Delivered-To": "ceo@sankash.in" }, { To: "someone.personal@gmail.com" },
+      { To: "sales@sankash.in", "List-Id": "<sales.sankash.in>" }, { To: "support@sankash.in", "List-Id": "<support.sankash.in.evil.example>" }, { To: "support@sankash.in", "List-Id": "<notsupport.sankash.in>" }])
+      expect(n(h)).toMatchObject({ excluded: { reason: "no_group_proof" } });
+    expect(n({ To: "priya.staff@sankash.in" }).event).toBeUndefined();
+  });
+  it("shows a private reply as coverage unknown, and counts a captured reply only with trusted evidence and a thread link", async () => {
+    const s = new MemoryStore(), to = { To: "support@sankash.in" }, thread = { "In-Reply-To": "<gggggg01@mail.example>", References: "<gggggg01@mail.example>" };
+    const put = async (m: any) => { const x = normalise(m, "support@sankash.in", new Date(ACT)); return x.event ? await ingest(s, H, x.event, now) : { result: "excluded", reason: x.excluded!.reason }; };
+    await put(msg("gggggg01", 0, to, "Portal login is not working"));
+    await s.patchCase(s.cases[0].id, { owner_id: "owner-1" });
+    // Staff answered the customer directly, outside the group. Nothing arrives: this is unknown, not a confirmed miss.
+    await tick(s, H, new Date(Date.parse(ACT) + 70 * 60000));
+    expect(s.cases[0].first_human_response_at).toBeNull();
+    expect(s.alerts.find((a) => a.audience === "supervisor")?.body).toContain("coverage unknown");
+    expect(s.alerts.some((a) => /missed|no first response/i.test(a.body))).toBe(false);
+    // A sender address alone proves nothing, an automatic reply is not a human reply, and a reply with no thread link starts nothing.
+    expect(await put(msg("gggggg02", 80, { ...to, ...thread, From: "Priya <priya.staff@sankash.in>" }, "Reset link sent"))).toMatchObject({ reason: "reply_unverified" });
+    expect((await put(msg("gggggg03", 81, { ...to, ...thread, From: "Support <priya.staff@sankash.in>", Subject: "Automatic reply: away", "Auto-Submitted": "auto-replied", "Authentication-Results": "mx; dmarc=pass header.from=sankash.in" }))).reason).toBe("auto_response");
+    expect(s.cases[0].first_human_response_at).toBeNull();
+    // Trusted evidence and a thread link: a human reply by the team, not a resolution, and not pinned on a person.
+    expect((await put(msg("gggggg04", 90, { ...to, ...thread, From: "Priya <priya.staff@sankash.in>", "Authentication-Results": "mx.google.com; dkim=pass; dmarc=pass (p=REJECT) header.from=sankash.in" }, "We have reset your portal access"))).result).toBe("updated");
+    expect(s.cases).toHaveLength(1);
+    expect(s.cases[0]).toMatchObject({ state: "in_progress", owner_id: "owner-1" });
+    expect(s.cases[0].first_human_response_at).not.toBeNull();
+    const reply = s.events.find((e) => e.kind === "staff_message")!;
+    expect(reply.staff_id ?? null).toBeNull(); expect(JSON.stringify(reply)).not.toContain("priya");
+    // A group's own address in From (a rewritten customer message) is never treated as a member of staff.
+    expect(normalise(msg("gggggg05", 95, { ...to, ...thread, From: "'Asha' via Support <support@sankash.in>", "Authentication-Results": "mx; dmarc=pass header.from=sankash.in" }), "support@sankash.in", new Date(ACT)).event?.kind).toBe("message");
+  });
+  it("keeps a claims copy restricted when the group it was copied to is only in CC, in either arrival order", async () => {
+    for (const order of [[0, 1], [1, 0]]) {
+      const s = new MemoryStore();
+      const copies = [msg("hhhhhh01", 5, { To: "support@sankash.in", Cc: "insuranceclaims@sankash.in" }, "Please help with my trip"),
+        { ...msg("hhhhhh01", 5, { To: "support@sankash.in", Cc: "insuranceclaims@sankash.in", "List-Id": "<insuranceclaims.sankash.in>" }, "Please help with my trip"), id: "hhhhhh09" }];
+      const results = [];
+      for (const i of order) results.push((await ingest(s, H, normalise(copies[i], "support@sankash.in", new Date(ACT)).event!, now)).result);
+      expect(results).toEqual(["created", "duplicate"]); expect(s.cases).toHaveLength(1);
+      expect(s.cases[0]).toMatchObject({ classification: "claims", queue: "claims", owner_id: null, summary: null, display_name: "Restricted case" });
+      expect(s.events.every((e) => e.snippet === null)).toBe(true);
+    }
   });
   it("counts the same message sent to two groups once, and keeps thread replies on the case", async () => {
     const both = { To: "insurance@sankash.in, support@sankash.in" };
     const s = new MemoryStore();
     const a = await syncMailbox(gateway({ cccccc01: msg("cccccc01", 5, both) }).r, src("insurance@sankash.in"), now);
-    const b = await syncMailbox(gateway({ zzzzzz09: { ...msg("cccccc01", 5, both), id: "zzzzzz09" } }).r, src("support@sankash.in"), now);
+    const b = await syncMailbox(gateway({ zzzzzz09: { ...msg("cccccc01", 5, { ...both, "List-Id": "<support.sankash.in>" }), id: "zzzzzz09" } }).r, src("support@sankash.in"), now);
     const results = [];
     for (const ev of [...a.events, ...b.events]) results.push((await ingest(s, H, ev, now)).result);
     expect(results).toEqual(["created", "duplicate"]);

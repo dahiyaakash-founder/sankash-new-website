@@ -1,12 +1,12 @@
-// Read-only Gmail reader for the three shared mailboxes, through the Lovable connector gateway.
-// NOT CONNECTED: no approved "SanKash Ops – Email intake" connection exists. Nothing here runs until a source is connected and enabled.
+// Read-only reader for a company-controlled, group-only feed of the three Google Groups, through the Lovable connector gateway.
+// NOT CONNECTED: no separately authorised, verified group-only feed exists. It never queries an employee, shared staff, executive or personal mailbox. Nothing here runs until a source is connected and enabled.
 // It reads message headers and text parts for restrictive classification before any storage. It never downloads attachments, and cannot send, draft, label or change settings.
 import type { Incoming } from "./engine.ts";
-import { MAILBOXES } from "./classify.ts";
+import { groupKey, groupProof } from "./scope.ts";
 
 export const GATEWAY = "https://connector-gateway.lovable.dev/google_mail/gmail/v1";
 export const BATCH = "https://connector-gateway.lovable.dev/google_mail/batch/gmail/v1";
-const HEADERS = ["From", "To", "Cc", "Delivered-To", "X-Original-To", "List-Id", "Subject", "Date", "Message-ID", "In-Reply-To", "References", "Auto-Submitted", "Precedence"];
+const HEADERS = ["From", "To", "Cc", "Delivered-To", "X-Original-To", "List-Id", "Subject", "Date", "Message-ID", "In-Reply-To", "References", "Auto-Submitted", "Precedence", "Authentication-Results", "X-Original-Sender"];
 const FULL_FIELDS = "id,threadId,internalDate,snippet,payload(headers,mimeType,body(data),parts(mimeType,body(data),parts(mimeType,body(data))))";
 const PART = /^GET \/gmail\/v1\/users\/me\/messages\/[A-Za-z0-9_-]{6,64}\?format=metadata(&metadataHeaders=[A-Za-z-]+)+ HTTP\/1\.1$/;
 export type Http = (url: string, init: { method: string; headers: Record<string, string>; body?: string; redirect: "error" }) => Promise<Response>;
@@ -69,22 +69,30 @@ function textParts(p: any): string {
 
 export type Normalised = { event?: Incoming; excluded?: { id: string; reason: string }; at: string; id: string };
 // Turns one Gmail metadata record into an event, or says why it is left out. The sender address is never treated as permission for anything.
-export function normalise(m: any, mailbox: string, activation: Date): Normalised {
+export function normalise(m: any, _feed: string, activation: Date): Normalised {
   const at = new Date(Number(m.internalDate ?? 0)).toISOString();
   const mid = msgId(header(m, "Message-ID")), id = mid ? "mid:" + mid : "gid:" + m.id;
   const to = addresses(header(m, "To")), cc = addresses(header(m, "Cc"));
   const delivered = [...addresses(header(m, "Delivered-To")), ...addresses(header(m, "X-Original-To"))];
   const list = (header(m, "List-Id") ?? "").toLowerCase();
-  const tracked = Object.keys(MAILBOXES);
-  // Exact original recipient, or the verified list identity. A message that merely sits in the mailbox is not enough.
-  const hit = tracked.filter((a) => to.includes(a) || cc.includes(a) || delivered.includes(a) || list.includes(a.replace("@", ".")));
-  if (!hit.length) return { excluded: { id, reason: "unrelated" }, at, id };
+  // Only a provable delivery through one of the three exact groups is accepted. Being addressed or copied to a group, or
+  // sitting in any mailbox, is not proof; such a message is left out with nothing kept but its id.
+  const group = groupProof(header(m, "List-Id")), scope = groupKey(group);
+  if (!group || !scope) return { excluded: { id, reason: "no_group_proof" }, at, id };
   if (new Date(at) < activation) return { excluded: { id, reason: "before_activation" }, at, id };
   const from = header(m, "From") ?? "", refs = (header(m, "References") ?? "").match(/<[^>]+>/g);
   const root = msgId(refs?.[0]) ?? msgId(header(m, "In-Reply-To")) ?? mid ?? String(m.threadId ?? m.id);
+  // A reply to the customer counts only with trusted evidence (the company domain authenticated by the receiving server) and a
+  // link to an earlier message. It is recorded as a human reply by the team, never attributed to a person from the sender address.
+  // Groups can rewrite From to the group's own address; the original sender header then names who wrote. A group address is never a person.
+  const sender = addresses(header(m, "X-Original-Sender"))[0] ?? addresses(from)[0] ?? "";
+  const company = sender.endsWith("@sankash.in") && !groupKey(sender), threaded = !!(refs?.length || msgId(header(m, "In-Reply-To")));
+  const auth = header(m, "Authentication-Results") ?? "", trusted = /\bdmarc=pass\b/i.test(auth) && /\bheader\.from=sankash\.in\b/i.test(auth);
+  if (company && threaded && !trusted) return { excluded: { id, reason: "reply_unverified" }, at, id };
+  const reply = company && threaded && trusted;
   return { at, id, event: {
-    source: "gmail", id, at, kind: "message", thread: "gm:" + root, mailbox: hit.includes(mailbox) ? mailbox : hit[0], to: [...to, ...delivered], cc, list_id: list || undefined,
-    from, email: addresses(from)[0], name: from.replace(/<[^>]*>/, "").replace(/"/g, "").trim() || undefined,
+    source: "gmail", scope, id, at, kind: reply ? "staff_message" : "message", thread: "gm:" + root, mailbox: group, to: [...to, ...delivered], cc, list_id: list || undefined,
+    from, email: reply || groupKey(sender) ? undefined : sender || undefined, name: reply ? undefined : from.replace(/<[^>]*>/, "").replace(/"/g, "").trim() || undefined,
     subject: header(m, "Subject"), text: textParts(m.payload) || String(m.snippet ?? ""), auto_submitted: header(m, "Auto-Submitted"), precedence: header(m, "Precedence"),
   } };
 }

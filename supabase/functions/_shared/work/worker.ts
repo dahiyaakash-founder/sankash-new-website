@@ -4,7 +4,8 @@ import { ingest, tick, reconcile, replayMissing, type Incoming } from "./engine.
 import { DEFAULT_HOURS, type Hours } from "./sla.ts";
 import { DatabaseStore } from "./store.ts";
 import { reader, syncMailbox, type Http } from "./gmail.ts";
-import { websiteEvents, helloListUrl, helloEvents, type WebsiteRow } from "./feeds.ts";
+import { helloListUrl, helloEvents } from "./feeds.ts";
+import { WHATSAPP, fixedSource, whatsappBinding } from "./scope.ts";
 // Strict zoned ISO or epoch time only. Never guess a timezone for provider timestamps.
 function instant(value: unknown): number | null {
   if (typeof value === "number" || (typeof value === "string" && /^\d{10}(?:\d{3})?$/.test(value))) {
@@ -29,27 +30,33 @@ const safe = (error: unknown) => {
 async function check<T>(q: PromiseLike<{ data: T; error: unknown }>): Promise<T> { const { data, error } = await q; if (error) throw new Error("work_store_failed"); return data; }
 
 // Uses the project's documented ticket-list endpoint only. It requires full messages, not only last_message; if unavailable it fails closed and marks a gap.
-export async function readHello(http: Http, key: string, since: Date, ownerOf: (agent:number)=>Promise<string|null> = async()=>null): Promise<{ events: Incoming[]; seen: { id: string; at: string }[] }> {
-  const all: Incoming[] = [];
+export async function readHello(http: Http, key: string, since: Date, ownerOf: (agent:number)=>Promise<string|null> = async()=>null): Promise<{ events: Incoming[]; seen: { id: string; at: string }[]; excluded: { id: string; reason: string }[]; review: number }> {
+  const all: Incoming[] = [], excluded: { id: string; reason: string }[] = []; let review = 0;
   for (const type of ["open", "snooze", "close"]) {
     for (let page = 0; page < 5; page++) {
-      const url = helloListUrl("65514", page * 50).replace("type=open", "type=" + type); // 8102 is integration; 65514 is this project's CC WhatsApp inbox
+      const url = helloListUrl(String(WHATSAPP.inbox), page * 50).replace("type=open", "type=" + type); // only inbox 8102; the list filter is not trusted, every record is checked below
       const r = await http(url, { method: "GET", headers: { authkey: key, Accept: "application/json" }, redirect: "error" });
       if (!r.ok) throw new Error("hello_read_" + r.status);
       const body = await r.json();
       if (!Array.isArray(body.chat_channels) || body.success === false) throw new Error("hello_format_unverified");
       for (const c of body.chat_channels) {
-        if (c.origin !== "whatsapp" || c.is_deleted || c.is_blocked) continue;
-        if (![65514, 8102].includes(Number(c.inbox_id)) && !(c.inbox_ids ?? []).some((i: any) => [65514, 8102].includes(Number(i.inbox_id)) && i.origin === "whatsapp")) continue;
+        // Only inbox 8102 on the SanKash number. Another number, channel or inbox, or a binding that is missing or contradictory, is left out by ticket id alone.
+        const binding = whatsappBinding(c);
+        if (binding !== "ok") { excluded.push({ id: "wa-ticket:" + (Number.isSafeInteger(Number(c.id)) ? Number(c.id) : "unknown"), reason: binding }); if (binding.startsWith("binding_")) review++; continue; }
+        if (c.is_deleted || c.is_blocked) continue;
         if (!Array.isArray(c.messages)) throw new Error("hello_full_history_unavailable");
         const owner = c.assignee_type === "agent" && Number.isInteger(Number(c.assignee_id)) ? await ownerOf(Number(c.assignee_id)) : null;
         for (const m of c.messages) {
           const at = instant(m.created_at ?? m.timestamp), id = m.id ?? m.message_id;
           if (at == null || id == null || !["client", "agent", "system"].includes(m.by ?? m.sender_type)) throw new Error("hello_message_unverified");
           if (at < since.getTime()) continue;
+          // A campaign, an internal note or a delivery/read status is never a customer reply or a human response.
+          const sort = String(m.type ?? m.message_type ?? "").toLowerCase(), campaign = m.campaign_id != null || /campaign|broadcast|template/.test(sort);
+          const skip = m.is_note === true || /note/.test(sort) ? "internal_note" : /status|receipt|deliver/.test(sort) ? "delivery_status" : campaign && (m.by ?? m.sender_type) === "client" ? "campaign_not_reply" : null;
+          if (skip) { excluded.push({ id: "wa:" + id, reason: skip }); continue; }
           const text = typeof m.message?.text === "string" ? m.message.text : typeof m.text === "string" ? m.text : "";
           const ev = helloEvents({ id: String(id), ticket: Number(c.id), at: new Date(at).toISOString(), direction: (m.by ?? m.sender_type) === "client" ? "in" : "out",
-            automated: (m.by ?? m.sender_type) === "system" || m.automated === true, phone: c.customer_number, name: c.customer_name, text, agent_user: (m.by ?? m.sender_type)==="agent" && Number.isInteger(Number(m.agent_id)) ? await ownerOf(Number(m.agent_id)) ?? undefined : undefined });
+            automated: (m.by ?? m.sender_type) === "system" || m.automated === true || campaign, phone: c.customer_number, name: c.customer_name, text, agent_user: (m.by ?? m.sender_type)==="agent" && Number.isInteger(Number(m.agent_id)) ? await ownerOf(Number(m.agent_id)) ?? undefined : undefined });
           if(ev.kind==="message")ev.owner_id=owner;
           all.push(ev);
         }
@@ -59,7 +66,7 @@ export async function readHello(http: Http, key: string, since: Date, ownerOf: (
     }
   }
   all.sort((a, b) => a.at.localeCompare(b.at));
-  return { events: all, seen: all.map((e) => ({ id: e.id, at: e.at })) };
+  return { events: all, excluded, review, seen: [...all.map((e) => ({ id: e.id, at: e.at })), ...excluded.map((x) => ({ id: x.id, at: since.toISOString() }))] };
 }
 
 export async function runWork(db: any, dep: Dependencies): Promise<{ result: string; sources?: Record<string, { ok: boolean; new: number; duplicates: number; excluded: number; error?: string }>; alerts?: number }> {
@@ -74,27 +81,23 @@ export async function runWork(db: any, dep: Dependencies): Promise<{ result: str
   try {
     const sources = await check<any[]>(db.from("work_sources").select("*").eq("enabled", true));
     for (const src of sources) {
+      // Exactly the four fixed sources, with the identity the server expects. Anything else is never read, whatever the row says.
+      if (!fixedSource(src.key, src.kind, src.address)) { result[src.key] = { ok: false, new: 0, duplicates: 0, excluded: 0, error: "out_of_scope_source" }; continue; }
       if (!src.connected || !src.activation_at) { result[src.key] = { ok: false, new: 0, duplicates: 0, excluded: 0, error: "not_connected" }; continue; }
       const start = dep.now();
       await check(db.from("work_sources").update({ last_attempt_at: start.toISOString() }).eq("key", src.key));
       let events: Incoming[] = [], excluded: { id: string; reason: string }[] = [], cursor = src.sync_cursor, gap: string | null = null, seen: { id: string; at: string }[] = [];
-      let made = 0, duplicates = 0, excludedCount = 0;
+      let made = 0, duplicates = 0, excludedCount = 0, review = 0;
       try {
         if (src.kind === "gmail") {
           const keys = dep.emailCredentials(); if (!keys) throw new Error("not_connected");
           const out = await syncMailbox(reader(dep.http, keys.lovableKey, keys.connectionKey), { address: src.address, cursor: src.sync_cursor, activation_at: src.activation_at }, now);
           events = out.events; excluded = out.excluded; cursor = out.cursor; gap = out.gap_from; seen = out.seen;
           if (out.failed) throw new Error("gmail_partial_read");
-        } else if (src.kind === "website") {
-          // Recheck the overlap since the last good sync, including prior leads whose first contact or brief appeared later.
-          const since = new Date(Math.max(new Date(src.activation_at).getTime(), new Date(src.last_good_sync_at ?? src.activation_at).getTime() - 120000));
-          const rows = await check<WebsiteRow[]>(db.rpc("work_website_feed", { _since: since.toISOString(), _limit: 500 }));
-          if (rows.length >= 500) throw new Error("website_page_gap");
-          events = rows.flatMap(websiteEvents); seen = events.map((e) => ({ id: e.id, at: e.at })); cursor = now.toISOString();
         } else {
           const key = dep.helloKey(); if (!key) throw new Error("not_connected");
           const since = new Date(Math.max(new Date(src.activation_at).getTime(), new Date(src.last_good_sync_at ?? src.activation_at).getTime() - 120000));
-          const out = await readHello(dep.http, key, since, agent=>check<string|null>(db.rpc("work_hello_owner",{_agent:agent}))); events = out.events; seen = out.seen; cursor = now.toISOString();
+          const out = await readHello(dep.http, key, since, agent=>check<string|null>(db.rpc("work_hello_owner",{_agent:agent}))); events = out.events; seen = out.seen; excluded = out.excluded; review = out.review; cursor = now.toISOString();
         }
         // Incoming events are in time order, and sources are processed serially under one lease (no double queues).
         // Claims restriction happens inside ingest before any routing, summary or alert and propagates to linked cases.
@@ -123,7 +126,9 @@ export async function runWork(db: any, dep: Dependencies): Promise<{ result: str
         await check(db.from("work_sync_runs").insert({ source: src.key, started_at: start.toISOString(), finished_at: dep.now().toISOString(), ok: !gap,
           seen: recon.seen, new_events: made, duplicates, excluded: excludedCount, unexplained_missing: recon.missing.length, recovered, max_delay_seconds: recon.max_delay_seconds }));
         await check(db.from("work_sources").update({ sync_cursor: src.kind === "gmail" ? cursor : gap ? src.sync_cursor : cursor, last_good_sync_at: gap ? src.last_good_sync_at : now.toISOString(),
-          last_error: gap ? "gap_needs_review" : null, gap_from: gap }).eq("key", src.key));
+          last_error: gap ? "gap_needs_review" : review ? "binding_needs_review" : null, gap_from: gap,
+          // Coverage is per source. WhatsApp conversations carry their own replies; email reply coverage stays unknown until the group feed is separately verified to carry them.
+          inbound_coverage: gap || review ? "partial" : "verified", ...(src.kind === "whatsapp" ? { reply_coverage: gap || review ? "partial" : "verified" } : {}) }).eq("key", src.key));
         result[src.key] = { ok: !gap, new: made, duplicates, excluded: excludedCount };
       } catch (e) {
         const category = safe(e);

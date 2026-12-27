@@ -1,7 +1,7 @@
 import asyncio,re
 from pathlib import Path
 from playwright.async_api import async_playwright,expect
-ROOT=Path('/tmp/browser/work-final'); ROOT.mkdir(parents=True,exist_ok=True); SCREEN=ROOT/'screenshots'; SCREEN.mkdir(exist_ok=True)
+ROOT=Path('/tmp/browser/work-four-sources'); ROOT.mkdir(parents=True,exist_ok=True); SCREEN=ROOT/'screenshots'; SCREEN.mkdir(exist_ok=True)
 expect.set_options(timeout=15000)
 async def main():
  async with async_playwright() as p:
@@ -27,7 +27,11 @@ async def main():
     await expect(page.get_by_text('Meera Pillai · example',exact=True)).to_be_visible()
     assert await page.evaluate('document.documentElement.scrollWidth <= innerWidth'),'work overflow'
     await page.screenshot(path=str(SCREEN/f'{width}_work.png'),animations='disabled')
-    print(f'{width}: ordered inbox, counts and no horizontal overflow')
+    row=page.get_by_role('article').filter(has_text='Meera Pillai · example')
+    for text in ['WhatsApp inbox 8102','Critical','Owner: You','Waiting on: You','Next: Reply in chat','Last human reply: None verified yet']:
+     await expect(row.get_by_text(text,exact=False).first).to_be_visible()
+    assert await page.get_by_text(re.compile('Website (handoff|enquiry)')).count()==0
+    print(f'{width}: ordered inbox with source, priority, owner, waiting-on, next action and last human reply; no horizontal overflow')
     await page.get_by_role('button',name='Meera Pillai · example Paid but policy not issued',exact=True).click()
     dialog=page.get_by_role('dialog',name='Meera Pillai · example',exact=True)
     await expect(dialog.get_by_role('heading',name='Meera Pillai · example',exact=True)).to_be_in_viewport()
@@ -48,27 +52,44 @@ async def main():
     await expect(page.get_by_role('dialog')).to_have_count(0)
     # Show a contactable email-only case with no WhatsApp requirement.
     await page.get_by_role('button',name='All',exact=True).click()
-    await page.get_by_role('textbox',name='Search work',exact=True).fill('Farah')
-    await expect(page.get_by_text('Farah Khan · example',exact=True)).to_be_visible()
-    await page.get_by_role('button',name='Farah Khan · example Support request (email-only)',exact=True).click()
-    d=page.get_by_role('dialog',name='Farah Khan · example',exact=True)
+    # Older website records are stored but cannot be found here, by name or by reference.
+    for term in ['Farah','Rohan','WK-EX00000002']:
+     await page.get_by_role('textbox',name='Search work',exact=True).fill(term)
+     await expect(page.get_by_role('heading',name='You’re clear here',exact=True)).to_be_visible()
+    await page.get_by_role('textbox',name='Search work',exact=True).fill('Hilltop')
+    await expect(page.get_by_text('Hilltop Holidays · example',exact=True)).to_be_visible()
+    mail=page.get_by_role('article').filter(has_text='Hilltop Holidays · example')
+    await expect(mail.get_by_text('Support group',exact=True)).to_be_visible()
+    await expect(mail.get_by_text('None seen in the group feed — coverage unknown',exact=True)).to_be_visible()
+    await page.get_by_role('button',name='Hilltop Holidays · example Commission question',exact=True).click()
+    d=page.get_by_role('dialog',name='Hilltop Holidays · example',exact=True)
+    await expect(d.get_by_text('Treat this as unknown, not as a missed response',exact=False)).to_be_visible()
+    assert await d.evaluate('(e)=> e.scrollWidth <= e.clientWidth'),'email sheet overflow'
     await d.get_by_role('button',name='Show authorised contact',exact=True).click()
-    await expect(d.get_by_text('sample3@example.com',exact=True)).to_be_visible()
+    await expect(d.get_by_text('sample5@example.com',exact=True)).to_be_visible()
     assert await d.get_by_role('link',name=re.compile('^Call ')).count()==0
     await d.get_by_role('button',name='Close',exact=True).click()
-    print(f'{width}: email-only case works without WhatsApp reply, phone or opt-in')
+    print(f'{width}: website records not findable; group email case shows reply coverage unknown, never a missed response')
     await page.get_by_role('textbox',name='Search work',exact=True).fill('')
     async def view(label):
      if width<640:
       await page.get_by_role('combobox',name='Work view',exact=True).click()
       await page.get_by_role('option',name=label,exact=True).click()
      else: await page.get_by_role('button',name=label,exact=True).click()
-    await view('Sources')
-    await expect(page.get_by_role('heading',name='Sources & reconciliation',exact=True)).to_be_visible()
-    await expect(page.get_by_text('Not connected',exact=True)).to_have_count(5)
+    await view('Source status')
+    await expect(page.get_by_role('heading',name='Source status',exact=True)).to_be_visible()
+    status=page.get_by_role('region',name='Source status',exact=True)
+    await expect(status.get_by_role('listitem')).to_have_count(4)
+    for label in ['WhatsApp inbox 8102','+91 92893 06006','insurance@sankash.in','support@sankash.in','insuranceclaims@sankash.in']:
+     await expect(status.get_by_text(label,exact=True)).to_be_visible()
+    await expect(status.get_by_text('Not connected',exact=True)).to_have_count(4)
+    await expect(status.get_by_text('Never',exact=True)).to_have_count(4)
+    await expect(status.get_by_text('No checks have run. Counts are unknown, not zero.',exact=True)).to_have_count(4)
+    assert await status.get_by_role('textbox').count()==0 and await status.locator('input').count()==0
+    assert await page.get_by_text('Website enquiries',exact=False).count()==0
     await page.screenshot(path=str(SCREEN/f'{width}_sources.png'),animations='disabled')
     assert await page.evaluate('document.documentElement.scrollWidth<=innerWidth'),'sources overflow'
-    print(f'{width}: five sources not connected, no live sync assumed')
+    print(f'{width}: exactly four fixed sources, each not connected with unknown coverage; no input fields, no invented counts')
     await view('Team work')
     await expect(page.get_by_role('heading',name='Team work',exact=True)).to_be_visible()
     await expect(page.get_by_text('No claims staff authorised — details are protected.',exact=False)).to_be_visible()

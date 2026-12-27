@@ -1,5 +1,6 @@
 // In-memory Store for fixture tests. Invented data only; nothing here talks to a database or a provider.
 import type { Alert, Commitment, Store, WorkCase, WorkEvent } from "../../../supabase/functions/_shared/work/engine";
+import { caseInScope } from "../../../supabase/functions/_shared/work/scope";
 
 export class MemoryStore implements Store {
   cases: WorkCase[] = []; events: WorkEvent[] = []; commitments: Commitment[] = []; alerts: Alert[] = [];
@@ -12,7 +13,7 @@ export class MemoryStore implements Store {
   async getCase(id: string) { return this.cases.find((c) => c.id === id) ?? null; }
   async addEvent(e: WorkEvent) { if (await this.findEvent(e.source, e.source_event_id)) return false; this.events.push({ ...e }); return true; }
   async findCases(q: { thread?: string; ref?: string; lead?: string; contact?: string }) {
-    return this.cases.filter((c) => (q.thread && c.thread_keys.includes(q.thread)) || (q.ref && (c.evidence_refs.includes(q.ref) || (this.contacts.get(c.id)?.refs ?? []).includes(q.ref))) || (q.lead && c.lead_id === q.lead)
+    return this.cases.filter(caseInScope).filter((c) => (q.thread && c.thread_keys.includes(q.thread)) || (q.ref && (c.evidence_refs.includes(q.ref) || (this.contacts.get(c.id)?.refs ?? []).includes(q.ref))) || (q.lead && c.lead_id === q.lead)
       || (q.contact && (this.contacts.get(c.id)?.key === q.contact || this.contactAliases.get(c.id)?.has(q.contact))));
   }
   async createCase(c: Omit<WorkCase, "id" | "reference">, contact: { key: string | null; phone?: string; email?: string; refs?: string[] }) {
@@ -37,9 +38,9 @@ export class MemoryStore implements Store {
     this.alerts = this.alerts.filter((a) => a.case_id !== id);
     this.commitments.filter((m) => m.case_id === id).forEach((m) => { m.text = "Restricted commitment"; });
   }
-  async openCases() { return this.cases.filter((c) => !["resolved", "lost", "suppressed"].includes(c.state)); }
+  async openCases() { return this.cases.filter(caseInScope).filter((c) => !["resolved", "lost", "suppressed"].includes(c.state)); }
   async caseEvents(id: string) { return this.events.filter((e) => e.case_id === id).sort((a, b) => a.occurred_at.localeCompare(b.occurred_at)); }
-  async pendingCommitments() { return this.commitments.filter((m) => m.state === "open" || (m.state === "missed" && !m.escalated_at)); }
+  async pendingCommitments() { return this.commitments.filter((m) => this.cases.some((c) => c.id === m.case_id && caseInScope(c))).filter((m) => m.state === "open" || (m.state === "missed" && !m.escalated_at)); }
   async addCommitment(c: Pick<Commitment, "case_id" | "text" | "due_at" | "source"> & { created_at: string }) {
     this.commitments.push({ id: "commit-" + ++this.n, state: "open", reminded_at: null, verified_at: null, missed_at: null, escalated_at: null, ...c });
   }

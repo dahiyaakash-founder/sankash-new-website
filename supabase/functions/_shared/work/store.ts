@@ -39,7 +39,8 @@ export class DatabaseStore implements Store {
     if (!hashes.length) return [];
     const links = await this.checked<{ case_id: string }[]>(this.db.from("work_links").select("case_id").in("key_hash", hashes).limit(50));
     const ids = [...new Set(links.map((l) => l.case_id))];
-    return ids.length ? await this.checked<WorkCase[]>(this.db.from("work_cases").select("*").in("id", ids)) : [];
+    // Records outside the four sources are kept but can never be matched, merged into or reopened by new mail or chats.
+    return ids.length ? await this.checked<WorkCase[]>(this.db.from("work_cases").select("*").in("id", ids).eq("in_scope", true)) : [];
   }
   async createCase(c: Omit<WorkCase, "id" | "reference">, contact: { key: string | null; phone?: string; email?: string; refs?: string[]; event_key?: string }) {
     // Stable case ID for the first incoming event: after a crash between the case and event writes,
@@ -67,7 +68,7 @@ export class DatabaseStore implements Store {
     // Page through all open items rather than silently stopping at the API's row cap.
     const out: WorkCase[] = [];
     for (let offset = 0; ; offset += 500) {
-      const page = await this.checked<WorkCase[]>(this.db.from("work_cases").select("*").not("state", "in", "(resolved,lost,suppressed)").order("id").range(offset, offset + 499));
+      const page = await this.checked<WorkCase[]>(this.db.from("work_cases").select("*").eq("in_scope", true).not("state", "in", "(resolved,lost,suppressed)").order("id").range(offset, offset + 499));
       out.push(...page); if (page.length < 500) return out;
     }
   }
@@ -81,7 +82,7 @@ export class DatabaseStore implements Store {
   async pendingCommitments() {
     const out: Commitment[]=[];
     for(let offset=0;;offset+=500){
-      const page=await this.checked<Commitment[]>(this.db.from("work_commitments").select("*").or("state.eq.open,and(state.eq.missed,escalated_at.is.null)").order("due_at").order("id").range(offset,offset+499));
+      const page=(await this.checked<any[]>(this.db.from("work_commitments").select("*,work_cases!inner(in_scope)").eq("work_cases.in_scope",true).or("state.eq.open,and(state.eq.missed,escalated_at.is.null)").order("due_at").order("id").range(offset,offset+499))).map(({work_cases:_scope,...m})=>m as Commitment);
       out.push(...page);if(page.length<500)return out;
     }
   }

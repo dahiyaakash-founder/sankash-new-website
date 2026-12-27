@@ -1,25 +1,45 @@
 import WorkHours from "./WorkHours";
 import { useQuery } from "@tanstack/react-query";
-import { ShieldCheck, Radio } from "lucide-react";
-import { workRpc, workSources } from "@/lib/work-service";
+import { ShieldCheck } from "lucide-react";
+import { supabase } from "@/integrations/supabase/client";
+import { workSources } from "@/lib/work-service";
 import { feedHealth } from "../../../../supabase/functions/_shared/work/engine";
+import { SOURCES } from "../../../../supabase/functions/_shared/work/scope";
 import { formatIST } from "../../../../supabase/functions/_shared/work/sla";
 import { useAuth } from "@/hooks/use-auth";
-const labels = { not_connected: "Not connected", off: "Off", never_synced: "Not synced", gap: "Gap needs review", stale: "Stale", ok: "Up to date" };
+
+const state = { not_connected: "Not connected", off: "Off", never_synced: "Not synced yet", gap: "Partial — gap needs review", stale: "Stale", ok: "Up to date" };
+const inbound = { unverified: "Not verified", partial: "Partial", verified: "Verified" };
+const reply = { unknown: "Unknown", partial: "Partial", verified: "Verified" };
+// Admin only. Always the same four fixed sources, each with its own status. There is nothing to type here: no mailbox, number or password fields.
 export default function WorkFeeds() {
   const { role } = useAuth();
-  const manager = ["super_admin", "admin", "team_supervisor"].includes(role ?? "");
-  const q = useQuery({ queryKey: ["work", "sources"], queryFn: workSources, refetchInterval: 30000 });
-  const runs = useQuery({ queryKey: ["work", "sync"], queryFn: async () => {
-    const { supabase } = await import("@/integrations/supabase/client");
-    const { data, error } = await supabase.from("work_sync_runs").select("*").order("started_at", { ascending: false }).limit(5);
-    if (error) throw new Error("No sync history"); return data;
-  }, enabled: manager });
-  return <div className="space-y-4"><WorkHours/><section aria-label="Source health" className="rounded-xl border bg-card p-4 space-y-4">
-    <div className="flex justify-between gap-2"><h2 className="font-heading text-lg font-semibold">Sources & reconciliation</h2><ShieldCheck size={20} className="text-primary"/></div>
-    <p className="text-sm text-muted-foreground">All readers and background workers are off. Target after authorised connection: 30–60 seconds. No messages or alerts leave Ops.</p>
-    {q.isError ? <p role="alert">Source status unavailable — not assumed healthy.</p> : <div className="divide-y">{q.data?.map((s) => <div key={s.key} className="py-3 flex flex-wrap justify-between gap-2 text-sm"><div><strong>{s.address ?? s.label}</strong><p className="text-xs text-muted-foreground">{s.last_good_sync_at ? `Last good sync: ${formatIST(s.last_good_sync_at)}` : "Last good sync: unknown"}{s.gap_from ? ` · Gap from ${formatIST(s.gap_from)}` : ""}</p></div><span className="rounded-full bg-muted px-3 py-1 text-xs h-fit flex items-center gap-1"><Radio size={12}/>{labels[feedHealth(s, new Date())]}</span></div>)}</div>}
-    {manager && <div className="text-xs text-muted-foreground space-y-2"><p>Independent checks compare source IDs and times with captured events. Missing or unreadable feeds are unknown, never zero.</p>{runs.data?.length ? runs.data.map((r) => <p key={r.id}>{r.source} · {formatIST(r.started_at)} · {r.ok ? `${r.seen ?? "?"} seen, ${r.new_events ?? "?"} new, ${r.duplicates ?? "?"} duplicates, ${r.excluded ?? "?"} excluded, ${r.unexplained_missing ?? "?"} missing, ${r.recovered ?? "?"} recovered` : `Read failed: ${r.note ?? "unknown"}`}</p>) : <p>No sync runs yet.</p>}</div>}
-    <p className="text-xs text-muted-foreground">Gmail requires an approved read-only SanKash Ops – Email intake connection, verified delivery to each group address and authorised claims staff. A group address is not necessarily a login. MSG91 Hello 8102 needs its inbound format and mailbox access verified separately.</p>
-  </section></div>;
+  const admin = ["super_admin", "admin"].includes(role ?? "");
+  const q = useQuery({ queryKey: ["work", "sources"], queryFn: workSources, refetchInterval: 30000, enabled: admin });
+  const runs = useQuery({ queryKey: ["work", "sync"], enabled: admin, queryFn: async () => {
+    const { data, error } = await supabase.from("work_sync_runs").select("*").order("started_at", { ascending: false }).limit(40);
+    if (error) throw new Error("No sync history"); return data ?? [];
+  } });
+  if (!admin) return <p role="alert" className="rounded-xl border p-5 text-sm">Source status is available to admins only.</p>;
+  return <div className="space-y-4"><section aria-label="Source status" className="rounded-xl border bg-card p-4 space-y-4">
+    <div className="flex justify-between gap-2"><h2 className="font-heading text-lg font-semibold">Source status</h2><ShieldCheck size={20} className="text-primary"/></div>
+    <p className="text-sm text-muted-foreground">My work reads exactly these four sources and nothing else. Each is checked on its own, so WhatsApp keeps working when email is unavailable. All four are off.</p>
+    {q.isError ? <p role="alert">Source status unavailable — not assumed healthy.</p> : <ul className="divide-y">{SOURCES.map((f) => {
+      const s = q.data?.find((x) => x.key === f.key), last = runs.data?.find((r) => r.source === f.key);
+      return <li key={f.key} className="py-4 space-y-2 text-sm">
+        <div className="flex flex-wrap items-start justify-between gap-2"><div className="min-w-0"><strong className="block">{f.label}</strong><span className="text-xs text-muted-foreground break-all">{f.shown}</span></div>
+          <span className="rounded-full bg-muted px-3 py-1 text-xs">{q.isLoading ? "Checking…" : s ? state[feedHealth(s, new Date())] : "Status unknown"}</span></div>
+        <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-xs [&_dt]:text-muted-foreground">
+          <div><dt>Last successful sync</dt><dd>{s?.last_good_sync_at ? formatIST(s.last_good_sync_at) : "Never"}</dd></div>
+          <div><dt>Gaps</dt><dd>{!s?.connected ? "Unknown — not connected" : s.gap_from ? `Since ${formatIST(s.gap_from)}` : s.last_good_sync_at ? "None found" : "Unknown"}</dd></div>
+          <div><dt>Inbound coverage</dt><dd>{s?.connected ? inbound[s.inbound_coverage as keyof typeof inbound] ?? "Not verified" : "Not verified"}</dd></div>
+          <div><dt>Reply coverage</dt><dd>{s?.connected ? reply[s.reply_coverage as keyof typeof reply] ?? "Unknown" : "Unknown"}</dd></div>
+        </dl>
+        <p className="text-xs text-muted-foreground">{last ? `Last check ${formatIST(last.started_at)} · ${last.ok ? `${last.seen ?? "?"} seen, ${last.new_events ?? "?"} new, ${last.duplicates ?? "?"} duplicates, ${last.excluded ?? "?"} left out, ${last.unexplained_missing ?? "?"} unexplained` : `read failed (${last.note ?? "unknown"})`}` : "No checks have run. Counts are unknown, not zero."}</p>
+      </li>; })}</ul>}
+    <div className="text-xs text-muted-foreground space-y-2 border-t pt-3">
+      <p><strong className="text-foreground">WhatsApp:</strong> only inbox 8102 on +91 92893 06006. Any other number, channel or inbox, and any conversation whose number cannot be confirmed, is left out. Campaigns, notes and delivery ticks are never counted as a customer reply.</p>
+      <p><strong className="text-foreground">Email:</strong> only mail proven to have been delivered through the three groups, from a separately authorised, company-controlled, read-only group feed. A group address is not a login, and no staff, shared or personal mailbox is ever read. A reply sent outside the group is shown as coverage unknown, never as a missed response.</p>
+    </div>
+  </section><WorkHours/></div>;
 }

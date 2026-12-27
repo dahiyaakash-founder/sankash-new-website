@@ -1875,6 +1875,13 @@ export type Database = {
             referencedRelation: "work_queue"
             referencedColumns: ["id"]
           },
+          {
+            foreignKeyName: "work_alerts_case_id_fkey"
+            columns: ["case_id"]
+            isOneToOne: false
+            referencedRelation: "work_scoped_cases"
+            referencedColumns: ["id"]
+          },
         ]
       }
       work_cases: {
@@ -1896,6 +1903,7 @@ export type Database = {
           has_phone: boolean
           hello_channel_id: number | null
           id: string
+          in_scope: boolean | null
           intent: string
           last_inbound_at: string | null
           lead_id: string | null
@@ -1918,6 +1926,7 @@ export type Database = {
           resolution_ref: string | null
           resolved_at: string | null
           sales_suppressed: boolean
+          source_key: string | null
           state: string
           summary: string | null
           summary_event_count: number
@@ -1946,6 +1955,7 @@ export type Database = {
           has_phone?: boolean
           hello_channel_id?: number | null
           id?: string
+          in_scope?: boolean | null
           intent?: string
           last_inbound_at?: string | null
           lead_id?: string | null
@@ -1968,6 +1978,7 @@ export type Database = {
           resolution_ref?: string | null
           resolved_at?: string | null
           sales_suppressed?: boolean
+          source_key?: string | null
           state?: string
           summary?: string | null
           summary_event_count?: number
@@ -1996,6 +2007,7 @@ export type Database = {
           has_phone?: boolean
           hello_channel_id?: number | null
           id?: string
+          in_scope?: boolean | null
           intent?: string
           last_inbound_at?: string | null
           lead_id?: string | null
@@ -2018,6 +2030,7 @@ export type Database = {
           resolution_ref?: string | null
           resolved_at?: string | null
           sales_suppressed?: boolean
+          source_key?: string | null
           state?: string
           summary?: string | null
           summary_event_count?: number
@@ -2048,6 +2061,13 @@ export type Database = {
             columns: ["merged_into"]
             isOneToOne: false
             referencedRelation: "work_queue"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "work_cases_merged_into_fkey"
+            columns: ["merged_into"]
+            isOneToOne: false
+            referencedRelation: "work_scoped_cases"
             referencedColumns: ["id"]
           },
         ]
@@ -2128,6 +2148,13 @@ export type Database = {
             referencedRelation: "work_queue"
             referencedColumns: ["id"]
           },
+          {
+            foreignKeyName: "work_commitments_case_id_fkey"
+            columns: ["case_id"]
+            isOneToOne: false
+            referencedRelation: "work_scoped_cases"
+            referencedColumns: ["id"]
+          },
         ]
       }
       work_contacts: {
@@ -2162,6 +2189,13 @@ export type Database = {
             columns: ["case_id"]
             isOneToOne: true
             referencedRelation: "work_queue"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "work_contacts_case_id_fkey"
+            columns: ["case_id"]
+            isOneToOne: true
+            referencedRelation: "work_scoped_cases"
             referencedColumns: ["id"]
           },
         ]
@@ -2224,6 +2258,13 @@ export type Database = {
             referencedRelation: "work_queue"
             referencedColumns: ["id"]
           },
+          {
+            foreignKeyName: "work_events_case_id_fkey"
+            columns: ["case_id"]
+            isOneToOne: false
+            referencedRelation: "work_scoped_cases"
+            referencedColumns: ["id"]
+          },
         ]
       }
       work_lease: {
@@ -2275,6 +2316,13 @@ export type Database = {
             referencedRelation: "work_queue"
             referencedColumns: ["id"]
           },
+          {
+            foreignKeyName: "work_links_case_id_fkey"
+            columns: ["case_id"]
+            isOneToOne: false
+            referencedRelation: "work_scoped_cases"
+            referencedColumns: ["id"]
+          },
         ]
       }
       work_settings: {
@@ -2320,12 +2368,14 @@ export type Database = {
           connected: boolean
           enabled: boolean
           gap_from: string | null
+          inbound_coverage: string
           key: string
           kind: string
           label: string
           last_attempt_at: string | null
           last_error: string | null
           last_good_sync_at: string | null
+          reply_coverage: string
           sync_cursor: string | null
           updated_at: string
         }
@@ -2335,12 +2385,14 @@ export type Database = {
           connected?: boolean
           enabled?: boolean
           gap_from?: string | null
+          inbound_coverage?: string
           key: string
           kind: string
           label: string
           last_attempt_at?: string | null
           last_error?: string | null
           last_good_sync_at?: string | null
+          reply_coverage?: string
           sync_cursor?: string | null
           updated_at?: string
         }
@@ -2350,12 +2402,14 @@ export type Database = {
           connected?: boolean
           enabled?: boolean
           gap_from?: string | null
+          inbound_coverage?: string
           key?: string
           kind?: string
           label?: string
           last_attempt_at?: string | null
           last_error?: string | null
           last_good_sync_at?: string | null
+          reply_coverage?: string
           sync_cursor?: string | null
           updated_at?: string
         }
@@ -2482,6 +2536,7 @@ export type Database = {
           hello_channel_id: number | null
           id: string | null
           intent: string | null
+          last_human_response_at: string | null
           last_inbound_at: string | null
           lead_id: string | null
           management_due_at: string | null
@@ -2505,6 +2560,7 @@ export type Database = {
           resolved_at: string | null
           sales_suppressed: boolean | null
           sort_rank: number | null
+          source_key: string | null
           state: string | null
           summary: string | null
           summary_event_count: number | null
@@ -2535,6 +2591,201 @@ export type Database = {
             columns: ["merged_into"]
             isOneToOne: false
             referencedRelation: "work_queue"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "work_cases_merged_into_fkey"
+            columns: ["merged_into"]
+            isOneToOne: false
+            referencedRelation: "work_scoped_cases"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      work_scoped_cases: {
+        Row: {
+          ambiguity_note: string | null
+          ambiguous: boolean | null
+          attempts: number | null
+          channels: string[] | null
+          classification: string | null
+          coverage_gap: boolean | null
+          created_at: string | null
+          departure_at: string | null
+          display_name: string | null
+          escalation_level: number | null
+          evidence_refs: string[] | null
+          first_human_response_at: string | null
+          first_response_due_at: string | null
+          has_email: boolean | null
+          has_phone: boolean | null
+          hello_channel_id: number | null
+          id: string | null
+          in_scope: boolean | null
+          intent: string | null
+          last_inbound_at: string | null
+          lead_id: string | null
+          management_due_at: string | null
+          merged_into: string | null
+          milestones: string[] | null
+          next_action: string | null
+          next_action_due_at: string | null
+          origin: string | null
+          origin_hint: string | null
+          out_of_hours: boolean | null
+          owner_id: string | null
+          phone_tail: string | null
+          promised_at: string | null
+          queue: string | null
+          reason: string | null
+          received_at: string | null
+          reference: string | null
+          resolution_kind: string | null
+          resolution_ref: string | null
+          resolved_at: string | null
+          sales_suppressed: boolean | null
+          source_key: string | null
+          state: string | null
+          summary: string | null
+          summary_event_count: number | null
+          summary_source: string | null
+          supervisor_due_at: string | null
+          thread_keys: string[] | null
+          tier: string | null
+          updated_at: string | null
+          website_handoff: boolean | null
+        }
+        Insert: {
+          ambiguity_note?: string | null
+          ambiguous?: boolean | null
+          attempts?: number | null
+          channels?: string[] | null
+          classification?: string | null
+          coverage_gap?: boolean | null
+          created_at?: string | null
+          departure_at?: string | null
+          display_name?: string | null
+          escalation_level?: number | null
+          evidence_refs?: string[] | null
+          first_human_response_at?: string | null
+          first_response_due_at?: string | null
+          has_email?: boolean | null
+          has_phone?: boolean | null
+          hello_channel_id?: number | null
+          id?: string | null
+          in_scope?: boolean | null
+          intent?: string | null
+          last_inbound_at?: string | null
+          lead_id?: string | null
+          management_due_at?: string | null
+          merged_into?: string | null
+          milestones?: string[] | null
+          next_action?: string | null
+          next_action_due_at?: string | null
+          origin?: string | null
+          origin_hint?: string | null
+          out_of_hours?: boolean | null
+          owner_id?: string | null
+          phone_tail?: string | null
+          promised_at?: string | null
+          queue?: string | null
+          reason?: string | null
+          received_at?: string | null
+          reference?: string | null
+          resolution_kind?: string | null
+          resolution_ref?: string | null
+          resolved_at?: string | null
+          sales_suppressed?: boolean | null
+          source_key?: string | null
+          state?: string | null
+          summary?: string | null
+          summary_event_count?: number | null
+          summary_source?: string | null
+          supervisor_due_at?: string | null
+          thread_keys?: string[] | null
+          tier?: string | null
+          updated_at?: string | null
+          website_handoff?: boolean | null
+        }
+        Update: {
+          ambiguity_note?: string | null
+          ambiguous?: boolean | null
+          attempts?: number | null
+          channels?: string[] | null
+          classification?: string | null
+          coverage_gap?: boolean | null
+          created_at?: string | null
+          departure_at?: string | null
+          display_name?: string | null
+          escalation_level?: number | null
+          evidence_refs?: string[] | null
+          first_human_response_at?: string | null
+          first_response_due_at?: string | null
+          has_email?: boolean | null
+          has_phone?: boolean | null
+          hello_channel_id?: number | null
+          id?: string | null
+          in_scope?: boolean | null
+          intent?: string | null
+          last_inbound_at?: string | null
+          lead_id?: string | null
+          management_due_at?: string | null
+          merged_into?: string | null
+          milestones?: string[] | null
+          next_action?: string | null
+          next_action_due_at?: string | null
+          origin?: string | null
+          origin_hint?: string | null
+          out_of_hours?: boolean | null
+          owner_id?: string | null
+          phone_tail?: string | null
+          promised_at?: string | null
+          queue?: string | null
+          reason?: string | null
+          received_at?: string | null
+          reference?: string | null
+          resolution_kind?: string | null
+          resolution_ref?: string | null
+          resolved_at?: string | null
+          sales_suppressed?: boolean | null
+          source_key?: string | null
+          state?: string | null
+          summary?: string | null
+          summary_event_count?: number | null
+          summary_source?: string | null
+          supervisor_due_at?: string | null
+          thread_keys?: string[] | null
+          tier?: string | null
+          updated_at?: string | null
+          website_handoff?: boolean | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "work_cases_lead_id_fkey"
+            columns: ["lead_id"]
+            isOneToOne: false
+            referencedRelation: "leads"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "work_cases_merged_into_fkey"
+            columns: ["merged_into"]
+            isOneToOne: false
+            referencedRelation: "work_cases"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "work_cases_merged_into_fkey"
+            columns: ["merged_into"]
+            isOneToOne: false
+            referencedRelation: "work_queue"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "work_cases_merged_into_fkey"
+            columns: ["merged_into"]
+            isOneToOne: false
+            referencedRelation: "work_scoped_cases"
             referencedColumns: ["id"]
           },
         ]
@@ -2759,6 +3010,7 @@ export type Database = {
         Returns: boolean
       }
       work_alert_read: { Args: { _id: string }; Returns: boolean }
+      work_case_in_scope: { Args: { _case: string }; Returns: boolean }
       work_claim_worker: { Args: never; Returns: string }
       work_commitment_update: {
         Args: { _due?: string; _id: string; _state?: string }

@@ -1,5 +1,38 @@
 # Ops My work — isolated draft, sources OFF
 
+## Source scope (27 Dec 2026) — replaces the earlier scope
+
+My work and Team read and show **exactly four sources**. This section overrides anything below that mentions website enquiries, website handoffs, inbox 65514 or a shared mailbox.
+
+| Source | Accepted only when | Left out (id and reason only, no content kept) |
+| --- | --- | --- |
+| MSG91 Hello WhatsApp inbox 8102, +91 92893 06006 (919289306006) | The conversation record itself shows channel WhatsApp, inbox 8102 and that number, matching the constants in `_shared/work/scope.ts` and the database row. Genuine customer messages including "Hi". | Other numbers, inboxes or channels; a missing or contradictory binding (`binding_unidentified`, `binding_conflict`, coverage becomes partial); campaigns, internal notes, delivery/read statuses. |
+| insurance@sankash.in (issuance) | The copy carries that group's own list identity (`List-Id`). | Anything merely addressed or copied to the group, or found in any mailbox, without that proof (`no_group_proof`). |
+| support@sankash.in (support) | Same. | Same. |
+| insuranceclaims@sankash.in (restricted claims) | Same. Claims restriction also applies when the claims group is only in To/CC, on wording, on linked cases and on late copies, in either order. | Same. |
+
+- No website leads, employee, shared staff, CEO or personal mailbox, other channel or older multi-mailbox import. There is no setting, field or fallback for one. Existing records are **not deleted**: they stay stored with `in_scope = false` and are excluded from lists, search, direct lookup, counts, history, promises, alerts, reminders, escalations, matching and every checked action. Website features (`/ops/hello`, Leads, the live website desk) are untouched.
+- Enforcement: `gate()` in the engine (nothing stored for an out-of-scope event); readers set `scope` only after verification; `work_sources` constraint (only the four fixed rows, with their exact number/address, can be connected or enabled, even by the server role); generated `work_cases.in_scope`; restrictive row policies on cases, alerts, sources and sync runs; staff actions read through `work_scoped_cases`; the worker's reminder and matching queries filter `in_scope`.
+- Email replies: a captured reply counts as a human response only when it came through a group, the receiving server authenticated the company domain (`dmarc=pass`, `header.from=sankash.in`) and it links to an earlier message. It is recorded as a team reply, never attributed to a person from the sender address, and is not a resolution. A group address in From is never staff. A reply sent outside the group is invisible: the case and its escalation say **coverage unknown**, never "missed".
+- Source status (`/ops/work?view=sources`) is admin-only: the four fixed sources, each with its own last successful sync, gaps, inbound coverage and reply coverage. No input fields. Not connected shows as not connected with unknown counts.
+- WhatsApp and each group sync independently; one failing does not stop the others.
+
+### Checks actually executed for this change (invented data, this draft's local backend, no network)
+- `bun run test -- --maxWorkers=2` — **32 files / 251 tests passed**. Scope-specific: `work-scope.test.ts` (6), plus updated `work-engine`, `work-gmail`, `work-worker`, `work-store` (54 in those five files).
+- `python3 services/ops-work/tests/scope.py`, `access.py`, `rules.py` — passed: out-of-scope records preserved but hidden from admin, supervisor and member on every read path; six checked actions refuse them; counts and recovery exclude them; scoped alerts; four fixed sources for admins only; the database refuses enabling the website source, another number, a staff or CEO mailbox, an extra source, or forcing a record into scope; everything still off.
+- `services/ops-work/tests/browser.py` at 360, 390 and 1280 — passed: source, priority, owner, waiting-on, next action and last human reply on each row; website records not findable; group email shows coverage unknown; exactly four sources, no inputs; no horizontal overflow; Leads and Hello still reachable.
+- `deno check supabase/functions/ops-work-sync/index.ts` — exit 0. Function not deployed or invoked.
+- `outcomes.py` was **not** re-run to completion: it is single-use (its example case was already resolved by the earlier run). The no-answer save was re-checked through the browser instead.
+
+### Pending before anything can be switched on
+- A separately authorised, company-controlled, read-only feed that receives only the three groups; proof that each group delivers to it with the list identity intact; whether team replies reach it (until then reply coverage stays unknown).
+- MSG91: on a first authorised read, confirm the record fields that carry inbox 8102 and the number, and that full conversations are returned. The earlier build queried internal list id 65514; the reader now asks for 8102 and rejects any record that does not prove 8102 **and** the number, so a mismatch fails closed rather than widening.
+- Explicitly authorised claims staff; per-source activation times; approved deployment and invocation. No schedule is installed.
+
+---
+
+## Earlier build notes (historical; superseded where they conflict with the scope above)
+
 ## Status
 
 This is additive draft code and example data, not a production release. The draft's base is `a79b402a3ea7a7322af15dc1ee19036c44099ecf`. No main worker, MSG91 routing, provider, secret, role, published site or existing schedule was changed. The new data structure was applied **only to this draft's isolated backend** as migrations 0020–0027. There are no new cron jobs. All `work_sources.enabled`, `work_sources.connected`, `work_settings.workers_enabled` and `work_settings.ai_enabled` are false. The new `ops-work-sync` function is source only: **not deployed or invoked**.

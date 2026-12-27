@@ -1,6 +1,7 @@
 // Ops work engine: turns incoming events into cases, and time into reminders and escalations.
 // Pure over a Store, so the same code runs in the worker and in fixture tests. It never sends anything to a customer.
 import { deadlines, parseDueTime, tierRank, type Hours, type Tier } from "./sla.ts";
+import { gate } from "./scope.ts";
 import { classifyNeed, claimsSignal, contactKey, findRefs, isMedicalEmergency, isStop, isTest, mailNoise, redact, stripQuoted, type Queue } from "./classify.ts";
 
 export type Classification = "standard" | "claims" | "quarantine";
@@ -16,7 +17,7 @@ export interface WorkCase {
   next_action_due_at: string | null; promised_at: string | null; escalation_level: number; out_of_hours: boolean; coverage_gap: boolean;
   departure_at: string | null; milestones: string[]; evidence_refs: string[]; summary: string | null;
   summary_source: "ai" | "rules" | "staff" | null; summary_event_count: number; hello_channel_id: number | null; thread_keys: string[];
-  phone_tail: string | null; has_phone: boolean; has_email: boolean;
+  phone_tail: string | null; has_phone: boolean; has_email: boolean; source_key?: string | null;
 }
 export interface WorkEvent {
   case_id: string | null; source: string; source_event_id: string; kind: string;
@@ -30,6 +31,7 @@ export interface Commitment {
 export interface Alert { case_id: string | null; recipient_id: string; audience: "owner" | "supervisor" | "management"; kind: string; body: string; dedupe_key: string }
 export interface Incoming {
   source: "website" | "whatsapp" | "gmail"; id: string; at: string;
+  scope?: string; // set only by a reader that verified one of the four fixed sources
   kind: "enquiry" | "message" | "brief_verified" | "ack_accepted" | "ack_failed" | "delivered" | "read" | "staff_message" | "auto_message";
   name?: string; phone?: string; email?: string; text?: string; subject?: string; thread?: string;
   verified_refs?: string[]; lead_id?: string; source_type?: string; owner_id?: string | null; origin_hint?: string; staff_id?: string;
@@ -92,6 +94,8 @@ async function restrict(store: Store, c: Pick<WorkCase, "id" | "classification" 
 }
 
 export async function ingest(store: Store, hours: Hours, ev: Incoming, _now: Date): Promise<IngestResult> {
+  const blocked = gate(ev);
+  if (blocked) return { result: "excluded", reason: blocked }; // out of scope: nothing about it is stored, matched, summarised or alerted
   const at = new Date(ev.at), signal = claimsSignal(ev);
   const level: Classification = signal === "claims" ? "claims" : signal === "uncertain" ? "quarantine" : "standard";
   const seen = await store.findEvent(ev.source, ev.id);
@@ -211,7 +215,7 @@ export async function ingest(store: Store, hours: Hours, ev: Incoming, _now: Dat
     out_of_hours: d.outOfHours, coverage_gap: tier === "critical" && d.outOfHours, departure_at: !restricted && need.departureAt ? iso(need.departureAt) : null,
     milestones: [], evidence_refs: restricted ? [] : refs, summary: restricted ? null : ruleSummary(need.reason, channel, text), summary_source: restricted ? null : "rules",
     summary_event_count: 1, hello_channel_id: Number.isInteger(wa) && wa > 0 ? wa : null, thread_keys: ev.thread ? [ev.thread] : [],
-    phone_tail: phone.length >= 4 ? phone.slice(-4) : null, has_phone: phone.length >= 10, has_email: !!ev.email,
+    phone_tail: phone.length >= 4 ? phone.slice(-4) : null, has_phone: phone.length >= 10, has_email: !!ev.email, source_key: ev.scope ?? null,
   }, { key, phone: ev.phone, email: ev.email, refs, event_key: ev.source+":"+ev.id });
   if (restricted) await store.restrictLinked(c.id, inherited as "claims" | "quarantine");
   await store.addEvent(event(c.id, { actor, snippet: restricted ? null : redact(text), meta: { ...(ev.mailbox ? { mailbox: ev.mailbox } : {}), first: true } }));
@@ -244,7 +248,9 @@ export async function tick(store: Store, _hours: Hours, now: Date): Promise<{ al
     let level = c.escalation_level;
     if (!c.first_human_response_at && !c.promised_at) {
       const steps: [string | null, Alert["audience"], number, string][] = [[c.first_response_due_at, "owner", 1, "First response is due"],
-        [c.supervisor_due_at, "supervisor", 2, "No first response yet"], [c.management_due_at, "management", 3, "Still no first response"]];
+        // Email: a reply sent directly, outside the group, is invisible here. That is unknown coverage, never a confirmed missed response.
+        [c.supervisor_due_at, "supervisor", 2, c.origin === "email" ? "No reply seen in the group feed — coverage unknown, please check" : "No first response yet"],
+        [c.management_due_at, "management", 3, c.origin === "email" ? "Still no reply seen in the group feed — coverage unknown" : "Still no first response"]];
       for (const [due, audience, lvl, label] of steps) if (past(due)) { await send(c, audience, "first_response", label, `fr:${c.id}:${lvl}`); level = Math.max(level, lvl); }
     } else if (c.next_action_due_at && !c.promised_at) {
       if (past(c.next_action_due_at)) await send(c, "owner", "next_action", "Next action is overdue", `na:${c.id}:${c.next_action_due_at}:1`);

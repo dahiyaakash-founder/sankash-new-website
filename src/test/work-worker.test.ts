@@ -16,9 +16,9 @@ describe("disabled worker and read boundary", () => {
   it("reads only the existing WhatsApp ticket list and classifies full inbound conversations", async () => {
     const http = vi.fn(async (url: string, init: any) => {
       expect(init.method).toBe("GET"); expect(init.redirect).toBe("error");
-      expect(url).toMatch(/^https:\/\/control.msg91.com\/api\/v5\/hello\/tickets\/tickets\/\?type=(open|snooze|close)&cc_inboxes=65514&page_size=50&start_from=0$/);
+      expect(url).toMatch(/^https:\/\/control.msg91.com\/api\/v5\/hello\/tickets\/tickets\/\?type=(open|snooze|close)&cc_inboxes=8102&page_size=50&start_from=0$/);
       if (!url.includes("type=open")) return Response.json({ chat_channels: [], total_ticket_count: 0 });
-      return Response.json({ chat_channels: [{ id: 502, inbox_id: 8102, origin: "whatsapp", is_deleted: false, is_blocked: false, customer_number: "9000000009", customer_name: "Skyline Travels", messages: [
+      return Response.json({ chat_channels: [{ id: 502, inbox_id: 8102, integrated_number: "919289306006", origin: "whatsapp", is_deleted: false, is_blocked: false, customer_number: "9000000009", customer_name: "Skyline Travels", messages: [
         { id: "w1", created_at: "2026-12-23T04:31:00Z", by: "client", text: "Hi" }, { id: "w2", created_at: "2026-12-23T04:33:00Z", by: "client", text: "Please call me for a holiday EMI plan" },
         { id: "w3", created_at: "2026-12-23T04:35:00Z", by: "client", text: "My commission payout is also pending" }] }], total_ticket_count: 1 });
     });
@@ -29,7 +29,7 @@ describe("disabled worker and read boundary", () => {
     expect(s.cases.every(c => c.first_human_response_at === null)).toBe(true);
   });
   it("fails closed if the provider only returns a last-message preview, rather than full conversations", async () => {
-    const http = vi.fn(async () => Response.json({ chat_channels: [{ id: 502, inbox_id: 8102, origin: "whatsapp", last_message: { text: "Hi" } }] }));
+    const http = vi.fn(async () => Response.json({ chat_channels: [{ id: 502, inbox_id: 8102, integrated_number: "919289306006", origin: "whatsapp", last_message: { text: "Hi" } }] }));
     await expect(readHello(http, "fixture-not-a-key", now)).rejects.toThrow("hello_full_history_unavailable");
     expect(http).toHaveBeenCalledTimes(1);
   });
@@ -37,7 +37,7 @@ describe("disabled worker and read boundary", () => {
 
 describe("verified owner, never inferred sender identity",()=>{
   it("keeps a verified existing owner and never overwrites a staff handover on later sync",async()=>{
-    const body={chat_channels:[{id:502,inbox_id:8102,origin:"whatsapp",assignee_type:"agent",assignee_id:630633,messages:[{id:"w1",created_at:"2026-12-23T04:31:00Z",by:"client",text:"Need insurance"}]}]};
+    const body={chat_channels:[{id:502,inbox_id:8102,integrated_number:"919289306006",origin:"whatsapp",assignee_type:"agent",assignee_id:630633,messages:[{id:"w1",created_at:"2026-12-23T04:31:00Z",by:"client",text:"Need insurance"}]}]};
     const http=vi.fn(async(url:string)=>Response.json(url.includes("type=open")?body:{chat_channels:[]}));
     const ownerOf=vi.fn(async(agent:number)=>agent===630633?"owner-1":null);
     const out=await readHello(http,"fixture-not-a-key",now,ownerOf);

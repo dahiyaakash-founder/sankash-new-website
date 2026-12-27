@@ -5,13 +5,16 @@ import { ingest, tick, reconcile, replayMissing, feedHealth, isHumanResponse, ty
 import { DEFAULT_HOURS as H, addWorkingMinutes, deadlines, formatIST, isWorking, parseDueTime } from "../../supabase/functions/_shared/work/sla";
 import { classifyNeed, claimsSignal, mailNoise, redact } from "../../supabase/functions/_shared/work/classify";
 import { buildAiInput, refreshSummary } from "../../supabase/functions/_shared/work/ai";
-import { websiteEvents, helloEvents } from "../../supabase/functions/_shared/work/feeds";
+import { helloEvents } from "../../supabase/functions/_shared/work/feeds";
+import { groupKey } from "../../supabase/functions/_shared/work/scope";
 
 const T0 = Date.parse("2026-12-23T04:30:00Z"); // Wednesday 10:00 IST
 const at = (min: number) => new Date(T0 + min * 60000);
 const iso = (min: number) => at(min).toISOString();
 let s: MemoryStore;
-const put = (ev: Partial<Incoming> & { id: string }, min = 0) => ingest(s, H, { source: "whatsapp", kind: "message", at: iso(min), ...ev } as Incoming, at(min));
+// The scope is what a reader sets after verifying the source: inbox 8102 on the SanKash number, or a proven group delivery.
+const put = (ev: Partial<Incoming> & { id: string }, min = 0) => ingest(s, H, { source: "whatsapp", kind: "message", at: iso(min),
+  scope: ev.source === "gmail" ? groupKey(ev.mailbox) ?? undefined : ev.source ? undefined : "whatsapp_8102", ...ev } as Incoming, at(min));
 const wa = (id: string, text: string, min = 0, x: Partial<Incoming> = {}) => put({ id, text, thread: "wa:501", phone: "919812300011", name: "Meera Pillai", ...x }, min);
 beforeEach(() => { s = new MemoryStore(); s.supervisors.set("owner-1", "sup-1"); });
 
@@ -67,39 +70,24 @@ describe("one case per need", () => {
     expect(formatIST(s.cases[0].next_action_due_at!)).toBe("23 Dec, 5:00 pm IST");
     expect(s.cases[0].first_human_response_at).toBeNull();
   });
-  it("traces a website enquiry through the brief, acknowledgement and a late genuine reply as one case", async () => {
-    const rows = websiteEvents({ lead_id: "lead-1", created_at: iso(0), source_type: "contact_form", owner_id: "owner-1", name: "Rohan Bhatia", phone: "9812300022", email: null,
-      origin_hint: "agent_qr", reference: "SK-0123456789AB", opted_in: true, accepted_at: iso(2), brief_at: iso(1), reply_at: null, wa_ticket: 900, phase: "waiting" });
-    for (const ev of rows) await ingest(s, H, ev, at(2));
-    const c = s.cases[0];
-    expect(s.cases).toHaveLength(1);
-    expect(c).toMatchObject({ owner_id: "owner-1", website_handoff: true, origin: "website", origin_hint: "agent_qr", hello_channel_id: 900 });
-    expect(c.milestones).toEqual(["brief_verified", "ack_accepted"]);
-    // A verified brief and provider acceptance are staff-only work and a receipt: not delivery, not a reply, not human contact.
-    expect(c.first_human_response_at).toBeNull();
-    expect(c.milestones).not.toContain("delivered");
-    expect((await s.caseEvents(c.id)).some(isHumanResponse)).toBe(false);
-    await put({ source: "website", id: "lead:lead-1:delivered", kind: "delivered", lead_id: "lead-1" }, 3);
-    expect(s.cases[0].first_human_response_at).toBeNull();
-    // Genuine inbound reply on the same verified WhatsApp ticket, 75 minutes after acceptance, delivered twice by the provider.
-    const reply = helloEvents({ id: "r1", ticket: 900, at: iso(77), direction: "in", phone: "919812300022", text: "Yes please share options" });
+  it("keeps website enquiries, briefs, acknowledgements and delivery receipts out of My work entirely", async () => {
+    for (const kind of ["enquiry", "brief_verified", "ack_accepted", "delivered", "read"] as const)
+      expect(await put({ source: "website", id: "lead:lead-1:" + kind, kind, lead_id: "lead-1", name: "Rohan Bhatia", phone: "9812300022", text: "Please call me" }))
+        .toEqual({ result: "excluded", reason: "out_of_scope_source" });
+    expect(s.cases).toHaveLength(0); expect(s.events).toHaveLength(0); expect(s.alerts).toHaveLength(0); // nothing stored at all
+    // On WhatsApp, a delivery or read status is not a message and cannot open a case or count as a reply.
+    expect((await put({ id: "d1", kind: "delivered", thread: "wa:501" })).reason).toBe("not_a_message");
+    expect(s.events).toHaveLength(0);
+  });
+  it("measures a late genuine reply once, even when the provider delivers it twice", async () => {
+    await wa("m1", "Need a holiday EMI plan", 0, { owner_id: "owner-1" });
+    const reply = helloEvents({ id: "r1", ticket: 501, at: iso(77), direction: "in", phone: "919812300011", text: "Yes please share options" });
     expect((await ingest(s, H, reply, at(77))).result).toBe("appended");
     expect((await ingest(s, H, reply, at(78))).result).toBe("duplicate");
     expect(s.cases).toHaveLength(1);
-    expect(s.cases[0].channels).toEqual(["website", "whatsapp"]);
-    expect(s.cases[0].owner_id).toBe("owner-1");
-    const replies = s.events.filter((e) => e.actor === "customer" && e.source === "whatsapp");
-    expect(replies).toHaveLength(1);
-    expect(replies[0].meta.reply_after_minutes).toBe(75);
-    expect(s.cases[0].milestones.filter((m) => m === "customer_replied")).toHaveLength(1);
-    expect(s.cases[0].first_human_response_at).toBeNull();
-  });
-  it("needs no WhatsApp reply or opt-in for a website enquiry, including email-only", async () => {
-    const rows = websiteEvents({ lead_id: "lead-2", created_at: iso(0), source_type: "support_request", owner_id: "owner-1", name: "Farah Khan", phone: null, email: "farah@example.com",
-      origin_hint: null, reference: "SK-0123456789AC", opted_in: false, accepted_at: null, brief_at: iso(1), reply_at: null, wa_ticket: null, phase: "staff_only" });
-    expect(rows.map((r) => r.kind)).toEqual(["enquiry", "brief_verified"]); // failed or absent consent: no acknowledgement step at all
-    for (const ev of rows) await ingest(s, H, ev, at(1));
-    expect(s.cases[0]).toMatchObject({ next_action: "reply_email", has_phone: false, has_email: true, channels: ["website"], tier: "support" });
+    expect(s.cases[0]).toMatchObject({ owner_id: "owner-1", source_key: "whatsapp_8102", first_human_response_at: null });
+    expect(s.events.filter((e) => e.actor === "customer")).toHaveLength(2);
+    expect((await s.caseEvents(s.cases[0].id)).some(isHumanResponse)).toBe(false); // a customer message is not a human response from the team
   });
   it("links two channels only on verified evidence, flags same-contact guesses, and separates distinct needs", async () => {
     await put({ id: "w1", thread: "wa:777", phone: "919812300033", name: "Skyline Travels", text: "Please issue policy for two adults, REQ-445566", verified_refs: ["REQ-445566"] });
@@ -182,7 +170,7 @@ describe("reminders and escalation with a test clock", () => {
   });
   it("shows an out-of-hours critical item at once and flags that nobody is on duty", async () => {
     const night = "2026-12-23T16:30:00Z"; // 22:00 IST
-    await ingest(s, H, { source: "whatsapp", id: "n1", kind: "message", at: night, thread: "wa:600", phone: "919812300044", text: "Amount debited but policy not issued, flight in morning" }, new Date(night));
+    await ingest(s, H, { source: "whatsapp", scope: "whatsapp_8102", id: "n1", kind: "message", at: night, thread: "wa:600", phone: "919812300044", text: "Amount debited but policy not issued, flight in morning" }, new Date(night));
     expect(s.cases[0]).toMatchObject({ tier: "critical", out_of_hours: true, coverage_gap: true });
     expect(formatIST(s.cases[0].first_response_due_at!)).toBe("24 Dec, 9:35 am IST"); // no promise on behalf of staff who are not there
     expect(s.alerts).toHaveLength(1);
@@ -268,7 +256,7 @@ describe("source checks", () => {
     const provider = [{ id: "m1", at: iso(0) }, { id: "m1", at: iso(0) }, { id: "x9", at: iso(1) }, { id: "gap1", at: iso(2) }];
     const r = reconcile(provider, new Map([["m1", iso(1)]]), new Set(["x9"]));
     expect(r).toMatchObject({ known: true, seen: 3, captured: 1, duplicates: 1, excluded: 1, missing: ["gap1"], max_delay_seconds: 60 });
-    const missed: Incoming = { source: "whatsapp", id: "gap1", kind: "message", at: iso(2), thread: "wa:650", phone: "919812300055", text: "Need quote for Dubai" };
+    const missed: Incoming = { source: "whatsapp", scope: "whatsapp_8102", id: "gap1", kind: "message", at: iso(2), thread: "wa:650", phone: "919812300055", text: "Need quote for Dubai" };
     expect(await replayMissing(s, H, [missed], at(9))).toEqual({ attempted: 1, recovered: 1 });
     expect(await replayMissing(s, H, [missed], at(10))).toEqual({ attempted: 1, recovered: 0 });
     expect(s.cases).toHaveLength(2);

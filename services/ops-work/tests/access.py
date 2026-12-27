@@ -10,7 +10,7 @@ def login(email):
 def call(h,path,body=None):
  return requests.get(BASE+'/rest/v1/'+path,headers=h) if body is None else requests.post(BASE+'/rest/v1/'+path,headers=h,json=body)
 admin=login('work-demo@example.com'); member=login('work-member@example.com'); other=login('work-other@example.com'); supervisor=login('work-supervisor@example.com')
-for name,h,expect in [('admin',admin,11),('member',member,2),('other',other,1),('supervisor',supervisor,2)]:
+for name,h,expect in [('admin',admin,9),('member',member,2),('other',other,1),('supervisor',supervisor,2)]:
  r=call(h,'work_cases?select=id,classification'); assert r.status_code==200, r.status_code
  assert len(r.json())==expect, (name,len(r.json()))
  assert all(x['classification']=='standard' for x in r.json()), 'claims visible'
