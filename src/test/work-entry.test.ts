@@ -2,6 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { authenticateCronRequest } from "../../supabase/functions/_shared/cron-auth";
 import { workEntry } from "../../supabase/functions/_shared/work/entry";
 
+// The generated check runs on the server, so the app's type check has to be told about this one name.
+declare global { const Deno: { env: { get(name: string): string | undefined } }; }
+
 const JOB = { trigger: "schedule" };
 let secret: string | undefined;
 const owner = vi.fn(), run = vi.fn();
