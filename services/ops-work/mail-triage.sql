@@ -361,15 +361,8 @@ BEGIN
   RETURN 'started';
 EXCEPTION WHEN OTHERS THEN RAISE WARNING 'work sync wake skipped (sqlstate %)', SQLSTATE; RETURN 'failed';
 END $$;
--- Run by an operator at launch, never by this migration, a page or a test.
-CREATE FUNCTION private.start_work_schedule() RETURNS bigint LANGUAGE plpgsql SET search_path = '' AS $$
-BEGIN
-  IF public.work_private_owner() IS NULL OR EXISTS (SELECT 1 FROM public.work_demo_owner)
-    OR NOT EXISTS (SELECT 1 FROM public.work_settings WHERE id AND workers_enabled AND NOT ai_enabled)
-    OR NOT EXISTS (SELECT 1 FROM public.work_sources WHERE enabled AND connected AND activation_at IS NOT NULL) THEN
-    RAISE EXCEPTION 'work_schedule_prerequisites_missing' USING ERRCODE = '42501'; END IF;
-  RETURN cron.schedule('ops-work-sync', '4-59/5 * * * *', 'select private.work_tick()');
-END $$;
+-- No timer is created here. At launch an operator installs one 5-minute schedule named ops-work-sync that runs only
+-- "select private.work_tick()", after checking public.work_safety_status() (see services/ops-work/README.md).
 -- The off switch: stops the timer and the worker together. Safe to run at any time, more than once.
 CREATE FUNCTION private.stop_work_schedule() RETURNS boolean LANGUAGE plpgsql SET search_path = '' AS $$
 BEGIN
@@ -378,7 +371,7 @@ BEGIN
   DELETE FROM private.work_wakes;
   RETURN true;
 END $$;
-REVOKE ALL ON FUNCTION private.work_tick(), private.start_work_schedule(), private.stop_work_schedule() FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION private.work_tick(), private.stop_work_schedule() FROM PUBLIC, anon, authenticated, service_role;
 CREATE OR REPLACE FUNCTION public.work_safety_status()
  RETURNS jsonb
  LANGUAGE sql
