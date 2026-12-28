@@ -1,6 +1,6 @@
 // Gmail reader tests against an invented mailbox served by a fake gateway. No real mailbox, connection or network is used.
 import { describe, it, expect } from "vitest";
-import { allowed, reader, syncMailbox, normalise, GATEWAY, BATCH, type Http } from "../../supabase/functions/_shared/work/gmail";
+import { allowed, credentials, reader, syncMailbox, normalise, GATEWAY, BATCH, type Http } from "../../supabase/functions/_shared/work/gmail";
 import { ingest, tick } from "../../supabase/functions/_shared/work/engine";
 import { DEFAULT_HOURS as H } from "../../supabase/functions/_shared/work/sla";
 import { MemoryStore } from "./work/memory-store";
@@ -261,5 +261,14 @@ describe("a mailbox that also holds personal mail", () => {
     const s = new MemoryStore(), out = await syncMailbox(gateway({ group005: msg("group005", 5, { To: "support@sankash.in", From: "Akash <akash@sankash.in>" }, "Portal login is not working") }).r, src("support@sankash.in"), now);
     await ingest(s, H, out.events[0], now);
     expect(s.cases[0].display_name).toBe("Unknown"); expect(JSON.stringify([s.cases, s.events, [...s.contacts.values()]])).not.toMatch(/akash/i);
+  });
+});
+
+describe("the one approved connection", () => {
+  it("uses only the fixed connection and never falls back to another one", () => {
+    const env = (vars: Record<string, string>) => credentials((name) => vars[name]);
+    expect(env({ LOVABLE_API_KEY: "a", GOOGLE_MAIL_API_KEY: "b", GOOGLE_MAIL_API_KEY_1: "c", OPS_EMAIL_CONNECTION_KEY_NAME: "GOOGLE_MAIL_API_KEY_1" })).toEqual({ lovableKey: "a", connectionKey: "b" });
+    expect(env({ LOVABLE_API_KEY: "a", GOOGLE_MAIL_API_KEY_1: "c", OPS_EMAIL_CONNECTION_KEY_NAME: "GOOGLE_MAIL_API_KEY_1" })).toBeNull();
+    expect(env({ GOOGLE_MAIL_API_KEY: "b" })).toBeNull();
   });
 });

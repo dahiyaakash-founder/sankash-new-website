@@ -2,6 +2,7 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { corsHeaders } from "npm:@supabase/supabase-js@2/cors";
 import { runWork } from "../_shared/work/worker.ts";
+import { credentials } from "../_shared/work/gmail.ts";
 import { summarise } from "../_shared/work/model.ts";
 
 Deno.serve(async (req) => {
@@ -23,14 +24,7 @@ Deno.serve(async (req) => {
     const db = createClient(url, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
     return response(await runWork(db, {
       http: (url, init) => fetch(url, init), now: () => new Date(), summarise,
-      // The approved private connection is chosen by name, set separately by the operator. There is no default or fallback to another connection,
-      // and the reader still checks the connected account before every sync.
-      emailCredentials: () => {
-        const name = Deno.env.get("OPS_EMAIL_CONNECTION_KEY_NAME");
-        if (!name || !/^GOOGLE_MAIL_API_KEY(?:_\d+)?$/.test(name)) return null;
-        const lovableKey = Deno.env.get("LOVABLE_API_KEY"), connectionKey = Deno.env.get(name);
-        return lovableKey && connectionKey ? { lovableKey, connectionKey } : null;
-      },
+      emailCredentials: () => credentials((name) => Deno.env.get(name)),
       helloKey: () => Deno.env.get("MSG91_AUTHKEY") || null,
     }));
   } catch { return response({ error: "work_sync_unavailable" }, 503); } // no raw payloads, exceptions or credentials logged

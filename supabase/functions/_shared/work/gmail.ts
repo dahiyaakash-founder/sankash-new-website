@@ -1,6 +1,6 @@
 // Read-only reader for copies delivered through the three Google Groups, using the one owner-approved company account as transport.
 // The account is a transport, never a source: only mail a group stamped is ever kept, counted or logged, and the account is never named outside this file.
-// NOT CONNECTED: nothing here runs until the private connection is authorised, verified and each source is separately enabled.
+// The connection is linked and verified, but nothing here runs until each source and the worker are separately enabled.
 // Order for every sync: exact account check, group-only search, delivery-proof header alone, then the text of proven messages. No history feed,
 // mailbox scan, thread read, attachment, send, draft, label or settings call exists.
 import type { Incoming } from "./engine.ts";
@@ -18,6 +18,11 @@ const FULL = "?format=full&fields=" + encodeURIComponent(FULL_FIELDS);
 const QUERIES = SOURCES.filter((s) => s.kind === "gmail").map((s) => `list:${s.identity}`);
 export type Http = (url: string, init: { method: string; headers: Record<string, string>; body?: string; redirect: "error" }) => Promise<Response>;
 
+// The one owner-approved connection. The name is fixed: no setting picks another, and a second Gmail connection (…_1) is never used instead.
+export function credentials(env: (name: string) => string | undefined): { lovableKey: string; connectionKey: string } | null {
+  const lovableKey = env("LOVABLE_API_KEY"), connectionKey = env("GOOGLE_MAIL_API_KEY");
+  return lovableKey && connectionKey ? { lovableKey, connectionKey } : null;
+}
 // The only requests this reader can make. Anything else is refused before it leaves.
 export function allowed(method: string, url: string, body?: string): boolean {
   if (method === "GET") {

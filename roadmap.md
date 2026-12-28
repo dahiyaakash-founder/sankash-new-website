@@ -12,5 +12,5 @@
 - [x] Read group mail through the one approved company account as transport only: exact account check, group-only searches, proof before text, bounded windows (offline tests only).
 
 ## Deliberately blocked until separately authorised
-- [ ] Live intake: owner consent and private read-only connection for the approved email transport, chosen by name on the server, with a first authorised read confirming account, group stamps and reply coverage; MSG91 inbox 8102 record format, number binding fields and full-history contract verified on a first authorised read; explicitly authorised claims staff; per-source activation times and approved deployment/invocation method. All sources/workers/AI stay off.
+- [ ] Live intake: email connection is linked, pinned and checked live (counts only), but claims-search matches stamped by another group must be restricted before email is enabled; MSG91 inbox 8102 record format, number binding fields and full-history contract verified on a first authorised read; explicitly authorised claims staff; per-source activation times and approved deployment/invocation method. All sources/workers/AI stay off.
 - [ ] Inactive-purchaser recovery: a verified purchase/policy/payment evidence feed. Shown as unknown, not invented.

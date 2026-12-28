@@ -18,13 +18,27 @@ Known limits, to check on the first authorised read:
 - `List-Id` is the agreed proof, but it is a header a sender could forge; it is not a sender identity check and grants nothing.
 - The code only makes read calls, but it cannot see the connection's granted permissions; confirm `gmail.readonly` alone when connecting.
 
-Remaining before email can be switched on, in order:
-1. The owner's explicit consent and a private Lovable Gmail connection for that account with `gmail.readonly` only, linked to this project.
-2. Its variable name set as `OPS_EMAIL_CONNECTION_KEY_NAME`. There is no default or fallback.
-3. A separately approved live check: account match, one real `List-Id` per group, whether team replies that keep the group on copy arrive, and the limits above.
-4. Named claims staff, an activation time per group, approved deployment and invocation. Then enable each source, and only then the worker. AI is separate.
+### First authorised live check (28 Dec 2026, counts only, last 14 days)
 
-Offline checks for this change: `bun run test -- --maxWorkers=2` (**32 files / 261 tests passed**), `deno check supabase/functions/ops-work-sync/index.ts` (exit 0), `bun run build` (exit 0). All use an invented mailbox and a fake gateway. **Nothing was connected or read live**, and the database access scripts were not re-run because no data rule changed.
+The private connection is linked and the reader is pinned to `GOOGLE_MAIL_API_KEY`; no setting or fallback can pick another. The real reader code ran in the draft's server environment, not as a deployed function. Nothing was stored. Granted permission: `gmail.readonly` only. Account match: pass. Search and batch header reads through the gateway: pass, no failed parts.
+
+| Group | Found by search | Sample | Exact stamp for this group | Stamped by another approved group | Proven copies linked to an earlier message |
+| --- | --- | --- | --- | --- | --- |
+| insurance | 211 | 10 | 9 | 1 | 1 of 9 |
+| support | 42 | 10 | 10 | 0 | 3 of 10 |
+| insuranceclaims | 35 | 10 | 8 | 2 | 7 of 8 |
+
+- 12 messages appear in more than one group's search. Gmail keeps one copy with one stamp. Each sampled mismatch was also found by the stamping group's own search, so it is read there, once, and dropped here.
+- **Close before enabling:** a message the claims search finds but another group stamped is restricted only by To/CC or its wording. Matching the claims search itself does not yet restrict it.
+- Reply links show a message belongs to a conversation. They do not show that a team member replied. Reply coverage stays unknown.
+- Not live-checked: reading message text, full capture, resumed pages, Spam/sent copies, and the deployed function.
+
+Remaining before email can be switched on, in order:
+1. Close the claims gap above and test it offline.
+2. Named claims staff and an activation time per group.
+3. Approved deployment and invocation. Then enable each source, and only then the worker. AI is separate.
+
+Offline checks: `bun run test -- --maxWorkers=2` (**32 files / 262 tests passed**) and `deno check supabase/functions/ops-work-sync/index.ts` (exit 0), with an invented mailbox and a fake gateway. Database access scripts were not re-run because no data rule changed.
 
 ## Source scope (27 Dec 2026) — replaces the earlier scope
 
