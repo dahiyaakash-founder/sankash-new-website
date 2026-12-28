@@ -1,6 +1,6 @@
 // Read-only source synchronisation and in-app reminders. No send, assignment, template, forwarding or attachment API.
 // Off until work_settings.workers_enabled AND the individual work_source is connected/enabled with an activation time.
-import { ingest, mailEventId, tick, reconcile, replayMissing, type Incoming } from "./engine.ts";
+import { ingestBatch, mailEventId, tick, reconcile, replayMissing, type Incoming } from "./engine.ts";
 import { DEFAULT_HOURS, type Hours } from "./sla.ts";
 import { DatabaseStore } from "./store.ts";
 import { reader, syncMailbox, type Http } from "./gmail.ts";
@@ -55,8 +55,9 @@ export async function runWork(db: any, dep: Dependencies): Promise<{ result: str
         }
         // Incoming events are in time order, and sources are processed serially under one lease (no double queues).
         // Claims restriction happens inside ingest before any routing, summary or alert and propagates to linked cases.
-        for (const ev of events) {
-          const out = await ingest(store, hours, ev, now);
+        const filed = await ingestBatch(store, hours, events, now);
+        for (const [i, ev] of events.entries()) {
+          const out = filed[i];
           // Mail that is not business is counted and forgotten: no id, no reason, no row. Only stored messages are checked back below.
           if (src.kind === "gmail" && out.result !== "excluded" && out.case_id && !ev.historic) {
             const id = await mailEventId(ev.id); seen.push({ id, at: ev.at }); eventById.set(id, ev);

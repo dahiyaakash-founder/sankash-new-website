@@ -8,14 +8,16 @@ This section supersedes everything below where they differ. Nothing is live: sou
 - Enforced in the database: `work_cases` rows for claims are readable directly by the owner only; staff get an allow-listed copy (`work_claims_safe`) through `work_queue`. Thread links are readable by no signed-in user. Notes typed on a claim are not kept. Every check needs the list entry **and** a still-active Ops account.
 - **Sorting.** Cancellation, endorsement and name/date-of-birth/passport corrections are Support. Subscription bills and employee expense claims are left out; medical expense claims stay claims. A copied claims team, a confidentiality footer or an unclear follow-up no longer hides team work. A direct claim that may be about someone's own health, motor, life or home cover waits for the owner.
 - **Late replies.** All mail in a run is sorted by time. When older mail turns up a business request, only that conversation is read once more, in memory, so replies read earlier are matched. If it cannot be read the older position does not move.
+- **One pass is enough.** A reply that stands before the message that opened its case, or goes to an address that became known later in the batch, used to be added only by a second sync. It is now offered again from memory in the same sync. A message written before the request arrived is kept as history but does not count as an answer to it.
+- **Sync now** (Source status, verified owner only, checked on the server too): one empty request, one at a time, disabled until a source and the worker are switched on. It reports each feed in plain words.
 - **Partly refused batches** are asked for again (the first live rehearsal showed 115 refused parts of about 412; after the fix, none).
-- **WhatsApp reader** (`_shared/work/hello.ts`): list by `cc_inboxes=65514`, then the conversation record must show exactly one inbox, 8102, channel WhatsApp and number 919289306006, then history. Previews, notes, templates, echoes and receipts are never messages. A full history page newer than the last check is marked as a gap.
+- **WhatsApp reader** (`_shared/work/hello.ts`): list by `cc_inboxes=65514`, rows from any other or shared inbox are dropped unopened and unrecorded; the conversation record must then show exactly one inbox, 8102, channel WhatsApp and number 919289306006 before history is read. Each history row must match that channel and company 596212 and carry its own id and time. Text and attachments count (an attachment is only flagged, never fetched); no sender means the customer, a numeric sender means an agent. Notes, activity, deleted, automated, template, echo and receipt rows are never messages; an unknown type marks coverage partial. A full history page newer than the last check is marked as a gap.
 
 ## Evidence
 
-- Offline: `bun run test -- --maxWorkers=2` 32 files / 298 tests; `deno check supabase/functions/ops-work-sync/index.ts`; `bun run build`.
+- Offline: `bun run test -- --maxWorkers=2` 33 files / 303 tests; `deno check supabase/functions/ops-work-sync/index.ts`; `bun run build`.
 - This draft's own database, invented accounts: `tests/claims-access.py`, `tests/mail-privacy.py`. Phone and desktop (360, 390, 1280): `tests/claims-browser.py`.
-- **Live Gmail, in memory, counts only** (`rehearsal.ts`, 7 days plus one older page): account verified; 542 messages read, 0 failed; 154 requests found, 289 not business; 20 with a verified reply; filing everything a second time created 0. Clear claims 12, claims for the owner 6. No address or message text in what would be stored. Correctness of each individual sorting decision was **not** reviewed, because contents were not displayed.
+- **Live Gmail, in memory, counts only** (`rehearsal.ts`, 7 days plus one older page): account verified; 540 messages read, 0 failed; 154 requests found, 286 not business; 20 with a verified reply; filing everything a second time changed nothing (no new case, message or reply). Clear claims 12, claims for the owner 6. No address or message text in what would be stored. Correctness of each individual sorting decision was **not** reviewed, because contents were not displayed.
 - **Live WhatsApp:** the account key can list the inbox (five of five sampled rows showed inbox 8102, channel WhatsApp). The number is not in that list. The record and history service answered **401** to that key, so number, history and replies are **not verified**. The reader stops with `hello_permission_missing`.
 
 ## After accepting — operator steps, in order
@@ -31,20 +33,20 @@ Accepting applies migrations 0020–0032 and brings no example data, logins or g
    SELECT public.work_activate_claims(ARRAY['<id 1>', '<id 2>', '<id 3>', '<id 4>', '<id 5>', '<id 6>', '<id 7>', '<id 8>', '<id 9>']::uuid[]);
    ```
    It stops with nothing changed if the list is not nine different people, misses the verified owner, includes anyone inactive or outside Ops, or differs from the active Ops users at that moment. It works once. To remove one person: `DELETE FROM public.work_claims_staff WHERE user_id = '<id>';`
-3. Publish the app and deploy `ops-work-sync`.
+3. Accepting deploys the draft's server functions according to Lovable's documentation (https://docs.lovable.dev/features/drafts); confirm `ops-work-sync` is listed. Publish the app for the screens.
 4. Set go-live and switch on email only:
    ```sql
    UPDATE public.work_sources SET connected = true, enabled = true, activation_at = now() WHERE key = 'gmail_stream';
    UPDATE public.work_settings SET workers_enabled = true WHERE id;
    ```
-5. As the owner: My work → Source status → **Run one check**. Press again until it stops catching up.
+5. As the owner: My work → Source status → **Sync now**. Press again until it stops saying "still catching up".
 6. Proof. Expect a good email run, nothing unexplained, AI off, nine claims staff:
    ```sql
    SELECT source, ok, seen, new_events, duplicates, unexplained_missing, note FROM public.work_sync_runs ORDER BY started_at DESC LIMIT 5;
    SELECT public.work_safety_status();
    ```
    Then: one approved user sees a claim without contact, takes it, sees the contact; a second user cannot; a real new email appears after one more check.
-7. **Every 5 minutes (288 runs a day): blocked.** This session's database tool refuses a timer that calls the app, and the replacement it names is not available here. `ops-work-sync` therefore accepts only a signed-in owner-level admin. Lovable's documentation says older React + Vite apps like this one use a scheduled job, created by asking in the project chat, and that a job can call a server function (https://docs.lovable.dev/features/jobs). After accepting, ask there for one job named `ops-work-sync` every 5 minutes, together with a private caller check in that function, which is not built yet. Then watch two runs five minutes apart. Until then email is checked only when the owner presses the button. Do not put a key or login in a timer.
+7. **Every 5 minutes (288 runs a day): not built or scheduled.** Native Jobs exist for React + Vite apps like this one (https://docs.lovable.dev/features/jobs). They are created by asking in the project chat; the Jobs screen only reviews, enables and disables them. The documentation does not say whether a draft can create one, so do it in the main project after accepting. Ask for one job named `ops-work-sync` every 5 minutes, starting disabled, with Lovable's own job credential check (`authenticateCronRequest`, stored by Lovable as `LOVABLE_CRON_SECRET`) added to the function beside the owner check. Enable it only after step 6 passes, then confirm two runs five minutes apart. Until then email is read only when the owner presses Sync now.
 8. WhatsApp: MSG91 must issue a read identity for Hello records and history, limited to inbox 8102. Save it as `MSG91_OPS_READ_SESSION`. Do **not** use `MSG91_WEBSITE_SERVICE_AGENT` (filling it changes the live website desk), a staff login or browser session. Run `rehearsal.ts` again; only after it reports the binding verified, enable `whatsapp_8102` as in step 4.
 
 Switch off at any time: `UPDATE public.work_settings SET workers_enabled = false WHERE id;`

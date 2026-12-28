@@ -1,6 +1,6 @@
 import { supabase } from "@/integrations/supabase/client";
 import type { WorkCase } from "../../supabase/functions/_shared/work/engine";
-import { ORIGINS } from "../../supabase/functions/_shared/work/scope";
+import { ORIGINS, SOURCES } from "../../supabase/functions/_shared/work/scope";
 import { formatIST } from "../../supabase/functions/_shared/work/sla";
 export const sourceLabel = (key: string | null | undefined) => ORIGINS.find((s) => s.key === key)?.label ?? "Source not verified";
 const DONE = ["resolved", "lost", "suppressed"];
@@ -48,6 +48,15 @@ export async function workSources() {
   const { data, error } = await supabase.from("work_sources").select("*").order("key");
   if (error) throw new Error("Couldn’t load source status.");
   return data ?? [];
+}
+export type SyncResult = { result: string; sources?: Record<string, { ok: boolean; new: number; error?: string }> };
+const SYNC_PROBLEM: Record<string, string> = { hello_permission_missing: "MSG91 read permission is missing", connection_unverified: "the connected mailbox is not the approved one", owner_unverified: "the owner account is not verified", not_connected: "not connected", gmail_partial_read: "some messages could not be read yet" };
+// Plain words for each feed after a sync. A feed that did not finish is never described as up to date.
+export function syncLines(r: SyncResult): string[] {
+  if (r.result === "off") return ["Sync is switched off. Nothing was read."];
+  if (r.result !== "checked") return ["Another sync is already running."];
+  return SOURCES.map((s) => { const x = r.sources?.[s.key];
+    return `${s.label}: ` + (!x ? "off, not read" : x.ok ? `up to date, ${x.new} new` : x.error ? `needs attention, ${SYNC_PROBLEM[x.error] ?? "the last read failed"}` : `still catching up, ${x.new} new so far`); });
 }
 export const workOutcome = async (id: string, outcome: string, note: string, due: string | null, evidence_kind: string | null, evidence_ref: string | null) => { const r = await workRpc<any>("work_record_outcome", {
   _case: id, _outcome: outcome, _note: note || null, _due: due, _evidence_kind: evidence_kind, _evidence_ref: evidence_ref,

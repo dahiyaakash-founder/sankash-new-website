@@ -2,7 +2,7 @@
 import { describe, it, expect } from "vitest";
 import { allowed, credentials, reader, syncMailbox, normalise, GATEWAY, BATCH, type Http } from "../../supabase/functions/_shared/work/gmail";
 import { triage } from "../../supabase/functions/_shared/work/triage";
-import { ingest, tick } from "../../supabase/functions/_shared/work/engine";
+import { ingest, ingestBatch, tick } from "../../supabase/functions/_shared/work/engine";
 import { buildAiInput, refreshSummary } from "../../supabase/functions/_shared/work/ai";
 import { DEFAULT_HOURS as H } from "../../supabase/functions/_shared/work/sla";
 import { MemoryStore } from "./work/memory-store";
@@ -265,7 +265,16 @@ describe("a reply that was read before its older request",()=>{
  it("a late-found reply does not cancel the deadline of the customer's newer message",async()=>{
   const s=new MemoryStore();s.owner="owner-only";const b:any=box();
   await put(s,m("newer0001","Please issue travel insurance, still waiting",{References:"<parent001@synthetic.example>",Subject:"Re: Request"},40));const due=s.cases[0].first_response_due_at;
-  await put(s,b.reply0001);expect(s.cases[0].first_human_response_at).not.toBeNull();expect(s.cases[0].next_action_due_at).toBe(due);expect(s.cases[0].escalation_reason).toBe("chased");
+  await put(s,b.reply0001);expect(s.cases[0].first_human_response_at).toBeNull();expect(s.cases[0].first_response_due_at).toBe(due);expect(s.cases[0].escalation_reason).toBe("chased"); // written before this request arrived
+  await put(s,m("newer0002","Please issue travel insurance, any news",{References:"<parent001@synthetic.example>",Subject:"Re: Request"},60));await put(s,m("reply0003","Sent",reply,50,["SENT"]));
+  expect(s.cases[0].first_human_response_at).not.toBeNull();expect(s.cases[0].next_action_due_at).toBe(due);
+ });
+ it("files everything in one pass, including a reply that stands before the message that opened its case",async()=>{
+  const s=new MemoryStore();s.owner="owner-only";
+  const list=[m("chat00001","Hello there",{},5),m("reply0009","Tell us what you need",{...reply,References:"<chat00001@synthetic.example>"},10,["SENT"]),m("need00001","Please issue travel insurance",{References:"<chat00001@synthetic.example>",Subject:"Re: Request"},15)].map(x=>normalise(x,new Date(ACT))!);
+  expect((await ingestBatch(s,H,list,now)).map(r=>r.result)).toEqual(["excluded","updated","created"]);
+  expect(s.cases[0].first_human_response_at).toBeNull();expect(s.cases[0].first_response_due_at).not.toBeNull();const before=JSON.stringify([s.cases,s.events]);
+  await ingestBatch(s,H,list,now);expect(JSON.stringify([s.cases,s.events])).toBe(before);
  });
  it("asks again for the parts of a batch the provider turned away",async()=>{
   const g=gateway({page0001:m("page0001","Please issue policy"),page0002:m("page0002","Portal login not working")},{busy:true});const out=await syncMailbox(g.r,src(),now,1,0);expect(out.failed).toBe(0);expect(out.events).toHaveLength(2);

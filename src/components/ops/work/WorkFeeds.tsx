@@ -1,9 +1,10 @@
 import WorkHours from "./WorkHours";
+import { useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { ShieldCheck } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
-import { workRpc, workSources } from "@/lib/work-service";
+import { syncLines, workRpc, workSources, type SyncResult } from "@/lib/work-service";
 import { feedHealth } from "../../../../supabase/functions/_shared/work/engine";
 import { SOURCES } from "../../../../supabase/functions/_shared/work/scope";
 import { formatIST } from "../../../../supabase/functions/_shared/work/sla";
@@ -22,8 +23,13 @@ export default function WorkFeeds() {
     if (error) throw new Error("No sync history"); return data ?? [];
   } });
   const qc = useQueryClient(), owner = useQuery({ queryKey: ["work", "private-owner"], queryFn: () => workRpc<boolean>("work_is_private_owner") });
-  // One bounded read-only check by the owner. While checks are switched off the server answers "off" before it looks at any connection.
-  const check = useMutation({ mutationFn: async () => { const { data, error } = await supabase.functions.invoke("ops-work-sync", { body: {} }); if (error) throw new Error("The check could not run."); return data as { result: string; sources?: Record<string, { ok: boolean }> }; }, onSettled: () => qc.invalidateQueries({ queryKey: ["work"] }) });
+  const on = useQuery({ queryKey: ["work", "switch"], enabled: !!owner.data, queryFn: async () => { const { data, error } = await supabase.from("work_settings").select("workers_enabled").eq("id", true).single(); if (error) throw new Error("Unknown"); return data.workers_enabled; } });
+  const active = on.data === true && !!q.data?.some((s) => s.enabled && s.connected && s.activation_at);
+  // One bounded read-only sync by the owner, with nothing to choose. The server checks the owner and the off switch again before it looks at any connection.
+  const running = useRef(false);
+  const sync = useMutation({ mutationFn: async () => { const { data, error } = await supabase.functions.invoke("ops-work-sync", { body: {} }); if (error) throw new Error("Sync could not run. Nothing is assumed to be up to date."); return data as SyncResult; },
+    onSettled: () => { running.current = false; return qc.invalidateQueries({ queryKey: ["work"] }); } });
+  const start = () => { if (running.current || !active) return; running.current = true; sync.mutate(); };
   if (!admin) return <p role="alert" className="rounded-xl border p-5 text-sm">Source status is available to admins only.</p>;
   return <div className="space-y-4"><section aria-label="Source status" className="rounded-xl border bg-card p-4 space-y-4">
     <div className="flex justify-between gap-2"><h2 className="font-heading text-lg font-semibold">Source status</h2><ShieldCheck size={20} className="text-primary"/></div>
@@ -41,7 +47,8 @@ export default function WorkFeeds() {
         </dl>
         <p className="text-xs text-muted-foreground">{last ? `Last check ${formatIST(last.started_at)} · ${last.ok ? `${last.seen ?? "?"} seen, ${last.new_events ?? "?"} new, ${last.duplicates ?? "?"} duplicates, ${last.excluded ?? "?"} left out, ${last.unexplained_missing ?? "?"} unexplained` : ["more_pages_pending", "older_mail_paused"].includes(last.note ?? "") ? "still catching up, counts are not complete" : `read failed (${last.note ?? "unknown"})`}` : "No checks have run. Counts are unknown, not zero."}</p>
       </li>; })}</ul>}
-    {owner.data && <div className="flex flex-wrap items-center gap-3"><Button variant="outline" className="min-h-11" disabled={check.isPending} onClick={() => check.mutate()}>{check.isPending ? "Checking…" : "Run one check"}</Button><p role="status" className="text-xs text-muted-foreground">{check.isError ? (check.error as Error).message : check.data ? check.data.result === "off" ? "Checks are switched off. Nothing was read." : check.data.result === "checked" ? Object.values(check.data.sources ?? {}).every((x) => x.ok) ? "Check finished. See the result above." : "Check finished with a problem. See the source above." : "Another check is running." : "Read-only. Reads new messages once."}</p></div>}
+    {owner.data && <div className="space-y-2"><div className="flex flex-wrap items-center gap-3"><Button className="min-h-11" disabled={!active || sync.isPending} onClick={start}>{sync.isPending ? "Syncing…" : "Sync now"}</Button><p className="text-xs text-muted-foreground">{active ? "Read-only. Reads new messages once." : "Not switched on yet. Available after the operator activates a source."}</p></div>
+      <div role="status" className="text-sm">{sync.isError ? sync.error.message : sync.data ? syncLines(sync.data).map((line) => <p key={line}>{line}</p>) : null}</div></div>}
     <div className="text-xs text-muted-foreground space-y-2 border-t pt-3">
       <p><strong className="text-foreground">WhatsApp:</strong> only inbox 8102 on +91 92893 06006. Any other number, channel or inbox, and any conversation whose number cannot be confirmed, is left out. Campaigns, notes and delivery ticks are never counted as a customer reply.</p>
       <p><strong className="text-foreground">Email:</strong> one fixed read-only company mailbox, including direct, sent, archived and older mail. The three groups are provenance, not category gates. Unrelated private mail leaves no stored content or individual identifiers. Only new work has automatic deadlines; older mail is recovered quietly. Replies outside the connected mailbox remain unknown.</p>

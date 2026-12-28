@@ -1,4 +1,4 @@
-// Disabled protected sync. Active super admin session required; never called by page render.
+// Disabled protected sync. Only the verified owner's own signed-in session may start it; never called by page render.
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { corsHeaders } from "npm:@supabase/supabase-js@2/cors";
 import { runWork } from "../_shared/work/worker.ts";
@@ -18,10 +18,8 @@ Deno.serve(async (req) => {
     const client = createClient(url, anon, { global: { headers: { Authorization: token } }, auth: { persistSession: false } });
     const { data, error } = await client.auth.getUser();
     if (error || !data.user) return response({ error: "not_allowed" }, 401);
-    const uid = data.user.id;
-    const { data: isAdmin } = await client.rpc("has_role", { _user_id: uid, _role: "super_admin" });
-    const { data: profile } = await client.from("profiles").select("status").eq("user_id", uid).maybeSingle();
-    if (!isAdmin || profile?.status !== "active") return response({ error: "not_allowed" }, 403);
+    const { data: owner, error: denied } = await client.rpc("work_is_private_owner");
+    if (denied || owner !== true) return response({ error: "not_allowed" }, 403);
     const db = createClient(url, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
     return response(await runWork(db, {
       http: (url, init) => fetch(url, init), now: () => new Date(), summarise,

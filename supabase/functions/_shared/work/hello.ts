@@ -33,25 +33,29 @@ export function helloTime(v: unknown): number | null {
 }
 const object = (v: unknown): v is Record<string, any> => !!v && typeof v === "object" && !Array.isArray(v);
 const positive = (v: unknown) => Number.isSafeInteger(Number(v)) && Number(v) > 0;
-const SPOKEN = ["text", "button", "quick_reply", "interactive", "image", "document", "audio", "voice", "video", "location", "contacts", "sticker"];
-const digest = async (t: string) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(t)))].slice(0, 6).map((n) => n.toString(16).padStart(2, "0")).join("");
+const COMPANY = 596212, SPOKEN = ["text", "attachment", "button", "quick_reply"]; // our account at the provider, and what a person can send
+// The list can return other inboxes whatever it is asked for. Only a row whose single inbox is ours is opened; the others are dropped here, unread and unrecorded.
+const ours = (c: Record<string, any>) => c.origin === "whatsapp" && Array.isArray(c.inbox_ids) && c.inbox_ids.length === 1 && c.inbox_ids[0]?.origin === "whatsapp" && c.inbox_ids[0]?.inbox_id === WHATSAPP.inbox;
 
 // One history row: an event, or the reason it is not one. Notes, templates, receipts, echoes and system activity are never a reply from anybody.
 export async function helloMessage(row: Record<string, any>, ticket: number, who: { phone?: string; name?: string }, ownerOf: (agent: number) => Promise<string | null>): Promise<Incoming | { skip: string; id: string }> {
   const m = row.message, at = helloTime(row.timetoken);
-  if (!object(m) || at == null) throw new Error("hello_format_unverified");
-  const text = typeof m.content?.text === "string" ? m.content.text : "", inbound = m.sender_id === null && !m.status, kind = String(m.message_type ?? "").toLowerCase();
-  const id = `wa:${ticket}:${at}:${await digest(`${inbound ? "in" : "out"}|${kind}|${text}`)}`, skip = (reason: string) => ({ skip: reason, id });
+  if (!object(m) || at == null || Number(row.company_id) !== COMPANY || row.id == null || !/^[\w.:-]{1,80}$/.test(String(row.id))) throw new Error("hello_format_unverified");
+  const kind = String(m.message_type ?? "").toLowerCase(), words = typeof m.content?.text === "string" ? m.content.text : "";
+  // An attachment is only flagged. Its address, name and content are never read or fetched.
+  const text = kind === "attachment" ? `${words} [attachment]`.trim() : words, id = `wa:${ticket}:${row.id}`, skip = (reason: string) => ({ skip: reason, id });
   if (m.is_deleted) return skip("deleted");
   if (m.type === "note") return skip("internal_note");
-  if (m.type !== "whatsapp") return skip("system_activity");
+  if (m.type !== "whatsapp" || kind === "activity") return skip("system_activity");
   if (m.is_echo_message) return skip("echo");
   if (kind === "template" || m.campaign_id != null) return skip("campaign_not_reply");
-  if (!SPOKEN.includes(kind)) return skip("delivery_status");
+  if (/status|receipt|deliver/.test(kind)) return skip("delivery_status");
+  if (m.is_auto_response || m.automated === true) return skip("automated");
+  if (!SPOKEN.includes(kind)) return skip("unknown_type");
   const base = { source: "whatsapp" as const, scope: WHATSAPP.key, id, at: new Date(at).toISOString(), thread: "wa:" + ticket, text };
-  if (inbound) return { ...base, kind: "message", phone: who.phone, name: who.name };
-  // Outgoing without a named agent is automation. An agent we cannot match is still a person, but stays unnamed.
-  return positive(m.sender_id) ? { ...base, kind: "staff_message", staff_id: await ownerOf(Number(m.sender_id)) ?? undefined } : { ...base, kind: "auto_message" };
+  // The customer has no sender number, an agent has one. Anything in between is not guessed. An agent we cannot match is still a person, but stays unnamed.
+  if (m.sender_id == null) return m.status ? skip("direction_unclear") : { ...base, kind: "message", phone: who.phone, name: who.name };
+  return positive(m.sender_id) ? { ...base, kind: "staff_message", staff_id: await ownerOf(Number(m.sender_id)) ?? undefined } : skip("direction_unclear");
 }
 
 export type HelloRead = { events: Incoming[]; seen: { id: string; at: string }[]; excluded: { id: string; reason: string }[]; review: number };
@@ -71,14 +75,15 @@ export async function readHello(http: HelloHttp, session: string, since: Date, o
     const rows = (await call(listUrl(type, page * PAGE))).chat_channels;
     if (!Array.isArray(rows) || rows.some((c) => !object(c) || !positive(c.id))) throw new Error("hello_format_unverified");
     // The preview in the list only says when something last happened. It is never used as a message.
-    for (const c of rows) { const last = helloTime(c.last_message?.timetoken); if (last == null || last >= since.getTime()) tickets.set(Number(c.id), c); }
+    for (const c of rows) { if (!ours(c)) continue; const last = helloTime(c.last_message?.timetoken); if (last == null || last >= since.getTime()) tickets.set(Number(c.id), c); }
     if (rows.length < PAGE) break;
     if (page + 1 === PAGES) throw new Error("hello_page_gap");
   }
   if (tickets.size > MOST) throw new Error("hello_page_gap");
   for (const [id, row] of tickets) {
     const t = await call(`/v3/pubnub-channels/${id}`), binding = Number(t.id) !== id || typeof t.channel !== "string" || !t.channel || (row.channel != null && row.channel !== t.channel) ? "binding_conflict" : whatsappBinding(t);
-    if (binding !== "ok") { excluded.set("wa-ticket:" + id, binding); if (binding.startsWith("binding_")) review++; continue; }
+    // Ours in the list but not on its own record: nothing is read or kept, and coverage becomes partial.
+    if (binding !== "ok") { review++; continue; }
     if (t.is_deleted || t.is_blocked) continue;
     const history = (await call("/v3/get-history/", { channel: t.channel, origin: "whatsapp", start_from: 1, page_size: HISTORY })).data?.data;
     if (!Array.isArray(history) || history.some((h) => !object(h) || h.channel !== t.channel)) throw new Error("hello_format_unverified");
@@ -88,7 +93,7 @@ export async function readHello(http: HelloHttp, session: string, since: Date, o
       const ev = await helloMessage(h, id, { phone: String(t.customer_number ?? "") || undefined, name: t.customer_name || undefined }, ownerOf), at = helloTime(h.timetoken)!;
       oldest = Math.min(oldest, at);
       if (at < since.getTime()) continue;
-      if ("skip" in ev) excluded.set(ev.id, ev.skip);
+      if ("skip" in ev) { excluded.set(ev.id, ev.skip); if (["unknown_type", "direction_unclear"].includes(ev.skip)) review++; }
       else { if (ev.kind === "message") ev.owner_id = owner; events.set(ev.id, ev); }
     }
     // A full page that starts after the last good check may hide earlier messages: that is a gap to review, not a clean read.

@@ -202,7 +202,8 @@ export async function ingest(store: Store, hours: Hours, ev: Incoming, _now: Dat
       if (worst !== "standard") { await store.patchCase(linked.id, patch); await restrict(store, linked, worst); return { result: "appended", case_id: linked.id }; }
       patch.evidence_refs = union(linked.evidence_refs, refs);
       patch.milestones = union(linked.milestones, ["customer_replied"]);
-      const sharper = tierRank(need.tier) < tierRank(linked.tier);
+      // "Ok" or a photo after a clear request says nothing new about what is needed.
+      const sharper = tierRank(need.tier) < tierRank(linked.tier) && !(VAGUE.includes(need.intent) && !VAGUE.includes(linked.intent));
       const tier = sharper ? need.tier : linked.tier;
       if (sharper || (VAGUE.includes(linked.intent) && !VAGUE.includes(need.intent))) {
         Object.assign(patch, { tier, intent: need.intent, reason: need.reason, queue: VAGUE.includes(linked.intent) ? need.queue : linked.queue });
@@ -290,6 +291,8 @@ async function ingestMail(store: Store, hours: Hours, ev: Incoming, t: Triage): 
     const human = ev.kind === "staff_message";
     if (!(await store.addEvent(event(to.id, { kind: ev.kind, actor: human ? "staff" : "automation", snippet: human ? visible(to) : null })))) return { result: "duplicate", case_id: to.id };
     if (!human) return { result: "updated", case_id: to.id };
+    // Written before this request arrived, so it is part of the history but not an answer to it.
+    if (ev.at < to.received_at) return { result: "updated", case_id: to.id };
     const patch: Partial<WorkCase> = { first_human_response_at: minIso(to.first_human_response_at, ev.at), escalation_reason: ev.historic || ev.at < (to.last_inbound_at ?? "") ? to.escalation_reason : null };
     // A reply found late, from before the customer's newest message, is credited but does not answer that newer message: its deadline stays.
     if (ev.at < (to.last_inbound_at ?? "") && isOpen(to) && !to.next_action_due_at && !to.first_human_response_at && to.first_response_due_at) patch.next_action_due_at = to.first_response_due_at;
@@ -444,6 +447,19 @@ export async function tick(store: Store, _hours: Hours, now: Date): Promise<{ al
   return { alerts };
 }
 
+// One batch in time order. A reply can also stand before the first message that opened its case, or go to an address that only became known later in the
+// batch. Those few are offered once more after the rest, from memory, so nothing depends on a second sync. What still belongs to nobody leaves no trace.
+export async function ingestBatch(store: Store, hours: Hours, events: Incoming[], now: Date): Promise<IngestResult[]> {
+  const out: IngestResult[] = []; for (const ev of events) out.push(await ingest(store, hours, ev, now));
+  for (let turn = 0, moved = true; moved && turn < 3; turn++) {
+    moved = false;
+    for (let i = 0; i < events.length; i++) {
+      const ev = events[i]; if (ev.source !== "gmail" || out[i].result !== "excluded" || !(ev.kind === "staff_message" || ev.triage?.ack)) continue;
+      const again = await ingest(store, hours, ev, now); if (again.result !== "excluded") { out[i] = again; moved = true; }
+    }
+  }
+  return out;
+}
 // Compares what the source says it has with what was captured. Unknown stays unknown: a failed read is never reported as zero.
 export function reconcile(provider: { id: string; at: string }[] | null, captured: Map<string, string>, excluded: Set<string>) {
   if (!provider) return { known: false as const, seen: null, captured: null, duplicates: null, excluded: null, missing: [] as string[], max_delay_seconds: null };

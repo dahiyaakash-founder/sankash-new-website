@@ -68,30 +68,34 @@ describe("WhatsApp number binding", () => {
   it("reads genuine direct replies including Hi once, and leaves out other numbers, templates, notes, echoes and receipts", async () => {
     const t = now.getTime() + 60000, hi = said(t, "Hi");
     const p = provider([
-      { id: 601, rows: [hi, { ...said(t, "Hi"), timetoken: String(t) + "0000" }, said(iso(2), "My portal login is not working"), row(iso(3), { type: "note", sender_id: 7, content: { text: "Internal: checked with tech" } }),
-        row(iso(4), { message_type: "status", sender_id: null, content: {} }), row(iso(5), { message_type: "template", sender_id: 7, status: "read", content: [{ type: "BODY", text: "Festive offer" }] }),
+      { id: 601, rows: [hi, { ...hi }, said(iso(2), "My portal login is not working"), row(iso(3), { type: "note", sender_id: 7, content: { text: "Internal: checked with tech" } }),
+        row(iso(4), { message_type: "activity", content: {} }), row(iso(4), { message_type: "status", content: {} }), row(iso(4), { message_type: "attachment", content: { text: "Photo", attachment: [{ path: "https://files.example/SECRET.pdf" }] } }), row(iso(4), { is_deleted: true, content: { text: "gone" } }), row(iso(5), { message_type: "template", sender_id: 7, status: "read", content: [{ type: "BODY", text: "Festive offer" }] }),
         row(iso(6), { sender_id: null, is_echo_message: true, content: { text: "echo" } }), said(iso(-90), "Before the last check")] },
-      { id: 602, detail: { whatsapp_number: "919999999999" } }, { id: 603, detail: { inbox_ids: [{ inbox_id: 65737, origin: "whatsapp" }], whatsapp_number: "918888888888" } },
-      { id: 604, detail: { whatsapp_number: null } }, { id: 605, detail: { origin: "chat" } }, { id: 606, list: { last_message: { timetoken: now.getTime() - 9e6 } } }]);
+      { id: 602, detail: { whatsapp_number: "919999999999" } }, { id: 603, list: { inbox_ids: [{ inbox_id: 65737, origin: "whatsapp" }] } }, { id: 607, list: { inbox_ids: [{ inbox_id: 8102, origin: "whatsapp" }, { inbox_id: 65737, origin: "whatsapp" }] } },
+      { id: 604, detail: { whatsapp_number: null } }, { id: 605, list: { origin: "chat" } }, { id: 606, list: { last_message: { timetoken: now.getTime() - 9e6 } } }]);
     const out = await readHello(p.http, "fixture-not-a-key", now);
-    expect(out.events.map((e) => [e.text, e.kind])).toEqual([["Hi", "message"], ["My portal login is not working", "message"]]);
+    expect(out.events.map((e) => [e.text, e.kind])).toEqual([["Hi", "message"], ["My portal login is not working", "message"], ["Photo [attachment]", "message"]]);
     expect(out.events.every((e) => e.scope === "whatsapp_8102")).toBe(true);
-    expect(out.excluded.map((x) => x.reason)).toEqual(["internal_note", "delivery_status", "campaign_not_reply", "echo", "other_number", "other_inbox", "binding_unidentified", "other_channel"]);
+    expect(out.excluded.map((x) => x.reason)).toEqual(["internal_note", "system_activity", "delivery_status", "deleted", "campaign_not_reply", "echo"]);
     expect(p.calls.filter((c) => c.startsWith("POST"))).toHaveLength(1); // history only after the conversation proved inbox and number
-    expect(p.calls.some((c) => c.endsWith("/606"))).toBe(false); // nothing new there
-    expect(out.review).toBe(1); // the unidentified binding makes coverage partial, never silently complete
+    for (const id of [603, 605, 606, 607]) expect(p.calls.some((c) => c.endsWith("/" + id))).toBe(false); // another inbox, or nothing new: never opened
+    expect(JSON.stringify(out)).not.toMatch(/SECRET|files\.example|60[2-7]/);
+    expect(out.review).toBe(2); // ours in the list but not proven on the record: partial coverage, never silently complete
     expect(JSON.stringify(out)).not.toMatch(/PREVIEW ONLY/); expect(JSON.stringify(out.excluded)).not.toMatch(/9000000001|Skyline|Festive|Internal/);
     const s = new MemoryStore();
     for (const e of [...out.events, ...out.events]) await ingest(s, H, e, now);
     expect(s.cases).toHaveLength(1);
     expect(s.cases[0]).toMatchObject({ source_key: "whatsapp_8102", intent: "support", first_human_response_at: null });
-    expect(s.events.filter((e) => e.actor === "customer")).toHaveLength(2);
+    expect(s.events.filter((e) => e.actor === "customer")).toHaveLength(3);
   });
   it("fails closed on a missing permission, and marks a gap when a full history page may hide earlier messages", async () => {
     for (const status of [401, 403]) { const p = provider([{ id: 601 }], { status }); await expect(readHello(p.http, "fixture-not-a-key", now)).rejects.toThrow("hello_permission_missing"); expect(p.calls).toHaveLength(1); }
     expect(helloSession((n) => ({ MSG91_AUTHKEY: "a", MSG91_WEBSITE_SERVICE_AGENT: "b", MSG91_WEBSITE_WIDGET_TOKEN: "c" } as Record<string, string>)[n])).toBeNull(); // no other credential is ever used instead
     const out = await readHello(provider([{ id: 601, rows: Array.from({ length: 30 }, (_, i) => said(iso(i + 1), "Line " + i)) }]).http, "fixture-not-a-key", now);
     expect(out.events).toHaveLength(30); expect(out.review).toBe(1);
+  });
+  it("stops when a history row belongs to another company or channel", async () => {
+    for (const x of [{ company_id: 1 }, { channel: "ch-9" }, { id: null }]) await expect(readHello(provider([{ id: 601, rows: [{ ...said(iso(1), "Hi"), ...x }] }]).http, "fixture-not-a-key", now)).rejects.toThrow("hello_format_unverified");
   });
 });
 
