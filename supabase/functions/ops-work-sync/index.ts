@@ -1,6 +1,8 @@
-// Disabled protected sync. Only the verified owner's own signed-in session may start it; never called by page render.
+// Protected sync. Started only by the verified owner's own signed-in session or by the Lovable job; never by page render.
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { corsHeaders } from "npm:@supabase/supabase-js@2/cors";
+import { authenticateCronRequest } from "../_shared/cron-auth.ts";
+import { workEntry } from "../_shared/work/entry.ts";
 import { runWork } from "../_shared/work/worker.ts";
 import { credentials } from "../_shared/work/gmail.ts";
 import { helloSession } from "../_shared/work/hello.ts";
@@ -8,24 +10,21 @@ import { reportKey } from "../_shared/work/report.ts";
 import { summarise } from "../_shared/work/model.ts";
 
 Deno.serve(async (req) => {
-  const response = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
-  if (req.method !== "POST" || new URL(req.url).search) return response({ error: "invalid_request" }, 405);
-  const token = req.headers.get("Authorization");
-  if (!token?.startsWith("Bearer ")) return response({ error: "not_allowed" }, 401);
-  try {
-    const text = await req.text(); if (text.length > 16 || text.trim() !== "{}") return response({ error: "invalid_request" }, 400);
-    const url = Deno.env.get("SUPABASE_URL")!, anon = Deno.env.get("SUPABASE_ANON_KEY")!;
-    const client = createClient(url, anon, { global: { headers: { Authorization: token } }, auth: { persistSession: false } });
-    const { data, error } = await client.auth.getUser();
-    if (error || !data.user) return response({ error: "not_allowed" }, 401);
-    const { data: owner, error: denied } = await client.rpc("work_is_private_owner");
-    if (denied || owner !== true) return response({ error: "not_allowed" }, 403);
-    const db = createClient(url, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
-    return response(await runWork(db, {
+  const { status, body } = await workEntry(req, {
+    scheduler: authenticateCronRequest,
+    owner: async (authorization) => {
+      const client = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_ANON_KEY")!, { global: { headers: { Authorization: authorization } }, auth: { persistSession: false } });
+      const { data, error } = await client.auth.getUser();
+      if (error || !data.user) return 401;
+      const { data: owner, error: denied } = await client.rpc("work_is_private_owner");
+      return denied || owner !== true ? 403 : 200;
+    },
+    run: () => runWork(createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } }), {
       http: (url, init) => fetch(url, init), now: () => new Date(), summarise,
       emailCredentials: () => credentials((name) => Deno.env.get(name)),
       helloKey: () => helloSession((name) => Deno.env.get(name)), reportKey: () => reportKey((name) => Deno.env.get(name)),
-    }));
-  } catch { return response({ error: "work_sync_unavailable" }, 503); }
+    }),
+  });
+  return new Response(JSON.stringify(body), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
 });
