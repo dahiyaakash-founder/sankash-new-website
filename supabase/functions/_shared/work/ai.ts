@@ -27,7 +27,7 @@ export async function refreshSummary(store: Store, c: WorkCase, summarise: Summa
   if (c.classification !== "standard" || c.origin === "email" || c.summary_source === "staff") return "skipped";
   const events = (await store.caseEvents(c.id)).filter((e) => e.actor === "customer" || e.actor === "staff");
   if (events.length === c.summary_event_count && c.summary) return "skipped";
-  const input = buildAiInput(c, events);
+  const input = c.historic ? null : buildAiInput(c, events);
   let out: AiOutput | null = null;
   if (summarise && input) { try { out = validateAi(await summarise(input)); } catch { out = null; } }
   if (!out) {

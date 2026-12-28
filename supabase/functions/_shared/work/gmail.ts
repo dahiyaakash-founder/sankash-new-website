@@ -1,7 +1,7 @@
 // Read-only reader for the one owner-approved company mailbox: one stream for direct, sent, archived and group mail. The account address is used
 // only for the check below and is never put in a result, error, log or stored row. Drafts, spam, trash and chats are left out.
 // Order for every sync: exact account check, one fixed search per time window, then headers and text of those messages, in memory only.
-// One conversation is read whole only when older mail turns up a business request, to find replies that were read before it. Nothing else reads threads.
+// One conversation is looked up (message ids and times only) when older mail turns up a business request, to find replies that were read before it.
 // No history feed, attachment, send, draft, label, read-state or settings call exists.
 import type { Incoming } from "./engine.ts";
 import { DIRECT, GROUPS, groupKey, groupProof } from "./scope.ts";
@@ -15,7 +15,8 @@ const PROFILE = `${GATEWAY}/users/me/profile?fields=emailAddress`;
 const LIST_FIELDS = "messages(id),nextPageToken", ID = /^[A-Za-z0-9_-]{6,64}$/;
 const TEXT = "mimeType,filename,body(data)";
 const FULL_FIELDS = `id,threadId,labelIds,internalDate,payload(headers,${TEXT},parts(${TEXT},parts(${TEXT},parts(${TEXT},parts(${TEXT})))))`;
-const FULL = "?format=full&fields=" + encodeURIComponent(FULL_FIELDS), THREAD = "?format=full&fields=" + encodeURIComponent(`id,messages(${FULL_FIELDS})`);
+const FULL = "?format=full&fields=" + encodeURIComponent(FULL_FIELDS), THREAD = "?format=minimal&fields=" + encodeURIComponent("id,messages(id,internalDate)");
+const LIST_PAGE = 100, OLDER_PAGE = 12; // ids per search page: new mail, and older mail
 const QUERY = "-in:drafts -in:chats"; // fixed; spam and trash are left out by the provider unless asked for, and asking for them is refused below
 export type Http = (url: string, init: { method: string; headers: Record<string, string>; body?: string; redirect: "error" }) => Promise<Response>;
 
@@ -31,7 +32,7 @@ export function allowed(method: string, url: string, body?: string): boolean {
     if (url === PROFILE) return true;
     if (!url.startsWith(`${GATEWAY}/users/me/messages?`) || url.includes("#")) return false;
     const p = new URL(url).searchParams, keys = [...p.keys()], q = /^(.*) after:\d{9,11} before:\d{9,11}$/.exec(p.get("q") ?? "");
-    return !!q && q[1] === QUERY && p.get("fields") === LIST_FIELDS && p.get("maxResults") === "100"
+    return !!q && q[1] === QUERY && p.get("fields") === LIST_FIELDS && [LIST_PAGE, OLDER_PAGE].some((size) => p.get("maxResults") === String(size))
       && new Set(keys).size === keys.length && keys.every((k) => ["q", "fields", "maxResults", "pageToken"].includes(k));
   }
   if (method !== "POST" || url !== BATCH || !body) return false;
@@ -60,16 +61,16 @@ export function reader(http: Http, lovableKey: string, connectionKey: string, pa
     if ((await json(PROFILE))?.emailAddress !== TRANSPORT) throw new Error("connection_unverified");
     verified = true;
   }
-  async function list(from: number, to: number, page: string): Promise<{ ids: string[]; next: string }> {
-    const q = new URLSearchParams({ q: `${QUERY} after:${from} before:${to}`, fields: LIST_FIELDS, maxResults: "100", ...(page ? { pageToken: page } : {}) });
+  async function list(from: number, to: number, page: string, size = LIST_PAGE): Promise<{ ids: string[]; next: string }> {
+    const q = new URLSearchParams({ q: `${QUERY} after:${from} before:${to}`, fields: LIST_FIELDS, maxResults: String(size), ...(page ? { pageToken: page } : {}) });
     const res = await json(`${GATEWAY}/users/me/messages?${q}`), ids = (res.messages ?? []).map((m: any) => m?.id);
-    if (ids.length > 100 || !ids.every((id: unknown) => typeof id === "string" && ID.test(id))) throw new Error("gmail_format_unverified");
+    if (ids.length > size || !ids.every((id: unknown) => typeof id === "string" && ID.test(id))) throw new Error("gmail_format_unverified");
     return { ids, next: String(res.nextPageToken ?? "") };
   }
   // Every requested id must come back exactly once. An id that was not asked for is dropped; one that did not come back is a failure to retry.
   async function get(ids: string[], kind: "messages" | "threads" = "messages"): Promise<{ ok: any[]; failed: number; gone: number }> {
     if (kind === "threads" && !ids.every((id) => known.has(id))) throw new Error("blocked_request");
-    const step = kind === "threads" ? 10 : 50, mask = kind === "threads" ? THREAD : FULL;
+    const step = kind === "threads" ? 10 : 25, mask = kind === "threads" ? THREAD : FULL;
     const out: any[] = []; let gone = 0, unnamed = 0; const waiting = new Set(ids);
     // Gmail turns some parts of a batch away when they arrive together. Those are asked for again, in smaller batches after a short pause, three times at most.
     for (let turn = 0; waiting.size && turn < 4; turn++) {
@@ -104,9 +105,11 @@ const listIds = (m: any): string[] => (m?.payload?.headers ?? []).filter((h: any
 const msgId = (v: string | undefined) => /<([^>]+)>/.exec(v ?? "")?.[1]?.toLowerCase();
 
 // Text only, no attachment downloads or HTML execution. Prefer plain text; quoted text stays available to the claims classifier.
+const MOST_ENCODED = 400000; // base64 characters, a multiple of four
 function textParts(p: any): string {
   if (!p || p.filename || String(p.mimeType).startsWith("message/")) return ""; // photos, files and attached emails are never read
-  const decode = (v: string) => { try { return new TextDecoder().decode(Uint8Array.from(atob(v.replace(/-/g,"+").replace(/_/g,"/")), c => c.charCodeAt(0))); } catch { return ""; } };
+  // Very long mail is cut: sorting looks at no more than the first 100,000 characters, and the rest only costs processing time.
+  const decode = (v: string) => { try { const raw = atob(v.slice(0, MOST_ENCODED).replace(/-/g,"+").replace(/_/g,"/")), bytes = new Uint8Array(raw.length); for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i); return new TextDecoder().decode(bytes); } catch { return ""; } };
   if (p.mimeType === "text/plain" && p.body?.data) return decode(p.body.data);
   const parts = (p.parts ?? []).map(textParts).filter(Boolean);
   if (parts.length) return parts.join("\n");
@@ -146,13 +149,15 @@ export function normalise(m: any, activation: Date): Incoming | null {
     triage: triage({ subject: header(m, "Subject"), text, from, groups, bulk, auto_submitted: auto, precedence: groups.length ? undefined : precedence, staff: company && !sent }, new Date(at)) };
 }
 
-export type MailSync = { events: Incoming[]; cursor: string | null; complete: boolean; failed: number; gone: number; older: "reading" | "done" | "paused" };
-const OVERLAP = 6 * 3600, SPAN = 7 * 86400; // seconds: re-read for late mail, and the longest single search window for new mail
+export type MailSync = { events: Incoming[]; cursor: string | null; complete: boolean; failed: number; gone: number };
+export type OlderSync = { events: Incoming[]; cursor: string | null; older: "reading" | "done" | "paused" };
+const OVERLAP = 6 * 3600, RECHECK = 3600, SPAN = 7 * 86400; // seconds: late mail is looked for one hour back every run and six hours back once an hour
 const OLDER_SPAN = 30 * 86400, FLOOR = 1080777600; // older mail is read back in 30-day windows to April 2004, before any mailbox of this kind existed
-type Window = { from: number; to: number; page: string };
+const FRESH = 40, NEWEST = 12, REPLIES = 40; // most messages opened in one run: new mail, the newest of them during a backlog, and later messages of older requests
+type Window = { from: number; to: number; page: string; part?: number }; // part: conversations of this older page already done
 export type Position = { v: 2; through: number | null; open?: Window; back: number | null; backOpen?: Window };
 const n = (x: unknown) => Number.isSafeInteger(x) && (x as number) > 0;
-const windowOk = (w: any) => w === undefined || (n(w?.from) && n(w?.to) && w.from < w.to && typeof w.page === "string");
+const windowOk = (w: any) => w === undefined || (n(w?.from) && n(w?.to) && w.from < w.to && typeof w.page === "string" && (w.part === undefined || n(w.part)));
 export function position(cursor: string | null): Position {
   try {
     const p = JSON.parse(cursor ?? "");
@@ -160,57 +165,78 @@ export function position(cursor: string | null): Position {
   } catch { /* no usable position */ }
   return { v: 2, through: null, back: null }; // start again from go-live; already captured messages are recognised by id
 }
-// One bounded read. New mail first, every time; older mail afterwards, one page per run, from its own separate position.
-// A position only moves when everything read for it was read in full; a failed part is repeated from the same place.
-export async function syncMailbox(r: ReturnType<typeof reader>, src: { cursor: string | null; activation_at: string }, now: Date, maxPages = 5, olderPages = 1): Promise<MailSync> {
-  await r.verifyAccount();
-  const activation = new Date(src.activation_at), first = Math.floor(activation.getTime() / 1000) - 1, end = Math.floor(now.getTime() / 1000);
+const starts = (src: { activation_at: string }) => {
+  const activation = new Date(src.activation_at), first = Math.floor(activation.getTime() / 1000) - 1;
   if (!Number.isFinite(first)) throw new Error("not_connected");
-  const old = position(src.cursor);
-  // Reads one page of a window. A page position the provider no longer accepts restarts that same window, never skips it.
-  const page = async (w: Window) => {
-    try { const res = await r.list(w.from, w.to, w.page); if (res.next && res.next === w.page) throw new Error("gmail_page_gap"); return res; }
-    catch (e) { if ((e as { status?: number }).status !== 400 || !w.page) throw e; w.page = ""; return await r.list(w.from, w.to, ""); }
-  };
-  const ids = new Set<string>(); let through = old.through, open = old.open ? { ...old.open } : undefined, complete = false;
-  // A saved older catch-up window must never bury today's mail. Look at the newest six hours first, within the same bounded stream.
-  // Any extra pages are still covered by the durable catch-up window; no third mailbox scan or user query exists.
-  if (open && open.to < end - OVERLAP) {
-    const recent = await r.list(Math.max(first, end - OVERLAP), end, ""); recent.ids.forEach(id => ids.add(id));
-    maxPages = Math.max(1, maxPages - 1);
+  return { activation, first };
+};
+const inOrder = (list: (Incoming | null)[]) => list.filter((e): e is Incoming => !!e).sort((a, b) => a.at.localeCompare(b.at)); // a request always comes before its reply
+// New mail, one bounded read. Ids are cheap, so the whole waiting window is listed; only a fixed number of messages is opened, oldest first, so a request is
+// filed before its reply. During a backlog the newest few are opened as well, so today's mail never waits behind it.
+// The position moves only past messages that were read in full. A failed part is repeated from the same place.
+export async function syncMailbox(r: ReturnType<typeof reader>, src: { cursor: string | null; activation_at: string }, now: Date): Promise<MailSync> {
+  await r.verifyAccount();
+  const { activation, first } = starts(src), end = Math.floor(now.getTime() / 1000), old = position(src.cursor);
+  const back = old.through && Math.floor(old.through / 3600) === Math.floor(end / 3600) ? RECHECK : OVERLAP;
+  const from = old.open?.from ?? Math.max(first, (old.through ?? first) - back);
+  if (from >= end) return { events: [], cursor: JSON.stringify(old), complete: true, failed: 0, gone: 0 };
+  let to = Math.min(end, from + SPAN), ids: string[] = [];
+  for (let tries = 0; ; tries++) { // a window with more ids than five pages is halved until it fits; nothing in it is passed over
+    ids = []; let page = "", more = false;
+    for (let i = 0; i < 5; i++) { const res = await r.list(from, to, page); ids.push(...res.ids); more = !!res.next; if (!more) break; if (res.next === page) throw new Error("gmail_page_gap"); page = res.next; }
+    if (!more) break;
+    if (tries === 8 || to - from < 2) throw new Error("gmail_page_gap");
+    to = from + Math.ceil((to - from) / 2);
   }
-  for (let i = 0; i < maxPages && !complete; i++) {
-    if (!open) {
-      const from = Math.max(first, (through ?? first) - OVERLAP);
-      if (from >= end) { complete = true; break; }
-      open = { from, to: Math.min(end, from + SPAN), page: "" };
+  ids = [...new Set(ids)];
+  const behind = to < end || ids.length > FRESH;
+  const newest = !behind ? [] : (to < end ? (await r.list(Math.max(first, end - OVERLAP), end, "")).ids : ids).slice(0, NEWEST);
+  const take = new Set([...ids].reverse().slice(0, behind ? FRESH - NEWEST : FRESH)); // the provider lists newest first
+  const got = await r.get([...new Set([...take, ...newest])]);
+  let pos: Position = { ...old }; const complete = !got.failed && !behind;
+  if (!got.failed) {
+    delete pos.open;
+    if (complete) pos.through = end;
+    else {
+      const next = ids.length <= take.size ? to - 1 : Math.max(0, ...got.ok.filter((m) => take.has(m.id)).map((m) => Math.floor(Number(m.internalDate) / 1000))) - 1;
+      if (next <= from) throw new Error("gmail_page_gap");
+      pos = { ...pos, open: { from: next, to: Math.max(end, next + 1), page: "" } };
     }
-    const res = await page(open); res.ids.forEach((id) => ids.add(id));
-    if (res.next) open.page = res.next; else { complete = open.to >= end; through = open.to; open = undefined; }
   }
-  const fresh = await r.get([...ids]);
-  let pos: Position = fresh.failed ? { ...old } : { v: 2, through, ...(open ? { open } : {}), back: old.back, ...(old.backOpen ? { backOpen: old.backOpen } : {}) };
-  let older: MailSync["older"] = (old.back ?? first) <= FLOOR ? "done" : "reading", past: any[] = [];
-  // Older mail waits until new mail is fully caught up, and a problem there never holds up new mail.
-  if (complete && !fresh.failed && older === "reading") {
-    try {
-      let back = old.back ?? first + 2, w = old.backOpen ? { ...old.backOpen } : undefined; const found = new Set<string>();
-      for (let i = 0; i < olderPages && back > FLOOR; i++) {
-        w ??= { from: Math.max(FLOOR, back - OLDER_SPAN), to: back, page: "" };
-        const res = await page(w); res.ids.forEach((id) => { if (!ids.has(id)) found.add(id); });
-        if (res.next) w.page = res.next; else { back = w.from <= FLOOR ? FLOOR : w.from + 1; w = undefined; }
-      }
-      const got = await r.get([...found]);
-      // Older mail is read newest first, so a reply can be read before the request it answers and is then dropped as nobody's. Once the request itself turns
-      // up, its conversation is read once more, in memory, and goes through the normal path: known messages are recognised, unrelated ones leave no trace.
-      const parents = got.ok.map((m) => ({ m, ev: normalise(m, activation) })).filter((x) => x.ev?.triage?.keep && x.ev.kind === "message" && ID.test(String(x.m.threadId)));
-      const again = got.failed ? { ok: [], failed: 0 } : await r.threads([...new Set(parents.map((x) => String(x.m.threadId)))]);
-      const roots = new Set(parents.map((x) => x.ev!.thread)), have = new Set([...ids, ...found]);
-      const later = again.ok.flatMap((t: any) => t.messages ?? []).filter((m: any) => !have.has(m?.id) && roots.has(normalise(m, activation)?.thread));
-      if (got.failed || again.failed) older = "paused"; else { past = [...got.ok, ...later]; const { backOpen: _done, ...rest } = pos; pos = { ...rest, back, ...(w ? { backOpen: w } : {}) }; if (back <= FLOOR) older = "done"; }
-    } catch { older = "paused"; }
-  }
-  // One time order over everything read, so a request always comes before its reply.
-  const events = [...fresh.ok, ...past].map((m) => normalise(m, activation)).filter((e): e is Incoming => !!e).sort((a, b) => a.at.localeCompare(b.at));
-  return { events, cursor: JSON.stringify(pos), complete, failed: fresh.failed, gone: fresh.gone, older };
+  return { events: inOrder(got.ok.map((m) => normalise(m, activation))), cursor: JSON.stringify(pos), complete, failed: got.failed, gone: got.gone };
+}
+// Older mail, one small page, only after the new mail of the same run is filed and saved. It uses the already verified reader and its own position, so
+// it can neither delay new mail nor move past anything unread. A problem only pauses it.
+export async function syncOlder(r: ReturnType<typeof reader>, src: { cursor: string | null; activation_at: string }): Promise<OlderSync> {
+  const { activation, first } = starts(src), old = position(src.cursor), paused: OlderSync = { events: [], cursor: src.cursor, older: "paused" };
+  if ((old.back ?? first) <= FLOOR) return { events: [], cursor: src.cursor, older: "done" };
+  try {
+    let back = old.back ?? first + 2; const w: Window = old.backOpen ? { ...old.backOpen } : { from: Math.max(FLOOR, back - OLDER_SPAN), to: back, page: "" };
+    let res: { ids: string[]; next: string };
+    // A page position the provider no longer accepts restarts that same window, never skips it.
+    try { res = await r.list(w.from, w.to, w.page, OLDER_PAGE); if (res.next && res.next === w.page) throw new Error("gmail_page_gap"); }
+    catch (e) { if ((e as { status?: number }).status !== 400 || !w.page) throw e; w.page = ""; delete w.part; res = await r.list(w.from, w.to, "", OLDER_PAGE); }
+    const got = await r.get(res.ids); if (got.failed) return paused;
+    const byId = new Map(got.ok.map((m) => [String(m.id), m])), page = res.ids.flatMap((id) => byId.has(id) ? [{ m: byId.get(id), ev: normalise(byId.get(id), activation) }] : []);
+    // Older mail is read newest first, so a reply can be read before the request it answers and is then dropped as nobody's. Once the request itself turns up,
+    // the later messages of its conversation are read again, in memory, and go through the normal path: known ones are recognised, unrelated ones leave no trace.
+    const parents = page.filter((x) => x.ev?.triage?.keep && x.ev.kind === "message" && typeof x.m.threadId === "string" && ID.test(x.m.threadId));
+    const talks = [...new Set(parents.map((x) => String(x.m.threadId)))], part = w.part ?? 0, again = await r.threads(talks.slice(part));
+    if (again.failed) return paused;
+    const later: string[] = []; let done = part;
+    for (; done < talks.length; done++) {
+      const since = Math.min(...parents.filter((x) => String(x.m.threadId) === talks[done]).map((x) => Number(x.m.internalDate)));
+      const more = (again.ok.find((t) => t.id === talks[done])?.messages ?? []).filter((m: any) => ID.test(String(m?.id)) && !byId.has(m.id) && Number(m.internalDate) >= since).map((m: any) => String(m.id));
+      if (later.length && later.length + more.length > REPLIES) break; // the rest of this page waits for the next run
+      later.push(...more);
+    }
+    const replies = await r.get(later); if (replies.failed) return paused;
+    const waiting = new Set(talks.slice(done)), roots = new Set(parents.map((x) => x.ev!.thread));
+    const events = inOrder([...page.filter((x) => !(parents.includes(x) && waiting.has(String(x.m.threadId)))).map((x) => x.ev), ...replies.ok.map((m) => normalise(m, activation)).filter((e) => roots.has(e?.thread))]);
+    const { backOpen: _read, ...pos } = old; let open: Window | undefined;
+    if (waiting.size) open = { ...w, part: done };
+    else if (res.next) open = { from: w.from, to: w.to, page: res.next };
+    else back = w.from <= FLOOR ? FLOOR : w.from + 1;
+    return { events, cursor: JSON.stringify({ ...pos, back, ...(open ? { backOpen: open } : {}) }), older: back <= FLOOR ? "done" : "reading" };
+  } catch { return paused; }
 }

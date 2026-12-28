@@ -5,7 +5,7 @@ import type { Incoming } from "./engine.ts";
 import { WHATSAPP } from "./scope.ts";
 import { helloTime, oursInList, type HelloHttp } from "./hello.ts";
 
-const BASE = "https://control.msg91.com/api/v5/", LIMIT = 1000, PEOPLE = 40, DAY = 86400000, TYPES = ["open", "snooze", "close"] as const;
+const BASE = "https://control.msg91.com/api/v5/", LIMIT = 1000, PEOPLE = 12, DAY = 86400000, TYPES = ["open", "snooze", "close"] as const;
 const FIELDS = "requestedAt,uuid,integratedNumber,customerNumber,messageType,direction,content,status";
 export const reportKey = (env: (name: string) => string | undefined): string | null => env("MSG91_AUTHKEY") || null; // the existing server connection, nothing else
 const reportUrl = (from: string, to: string) => `${BASE}report/logs/wa?` + new URLSearchParams({ startDate: from, endDate: to, limit: String(LIMIT), fields: FIELDS });
@@ -18,6 +18,7 @@ export function reportAllowed(method: string, url: string, body?: string): boole
   return TYPES.some((t) => url === ticketUrl(t, person)) && (person === "" || /^\d{10,15}$/.test(person));
 }
 const object = (v: unknown): v is Record<string, any> => !!v && typeof v === "object" && !Array.isArray(v), digits = (v: unknown) => String(v ?? "").replace(/\D/g, "");
+const istMidnight = (t: number) => Date.parse(istDay(t) + "T00:00:00+05:30");
 const istDay = (t: number) => new Date(t + 19800000).toISOString().slice(0, 10);
 // The report gives Indian wall time without a zone; checked against Hello's own message times.
 export function reportTime(v: unknown): number | null { const s = String(v ?? ""); if (!/^20\d\d-\d\d-\d\d \d\d:\d\d:\d\d$/.test(s)) return null; const t = Date.parse(s.replace(" ", "T") + "+05:30"); return Number.isFinite(t) ? t : null; }
@@ -36,7 +37,9 @@ export async function readReport(http: HelloHttp, key: string, o: { activation: 
     return d;
   };
   const now = o.now.getTime(), today = istDay(now), oldest = istDay(now - 2 * DAY), wanted = istDay(Math.min(now - DAY, o.since.getTime() - 6 * 3600000)); // yesterday is always read again
-  const from = wanted < oldest ? oldest : wanted, start = Date.parse(from + "T00:00:00+05:30"), floor = Math.max(start, o.activation.getTime());
+  const from = wanted < oldest ? oldest : wanted, start = Date.parse(from + "T00:00:00+05:30"), golive = o.activation.getTime();
+  // Go-live day is read from its own midnight in India, never earlier. What came before go-live is filed as quiet history, so the route can be seen working.
+  const floor = Math.max(start, istMidnight(golive));
   const body = await get(reportUrl(from, today)), rows = body.data;
   if (!Array.isArray(rows)) throw new Error("whatsapp_report_format");
   // The report was cut short, or the last good sync is further back than the report reaches.
@@ -68,17 +71,23 @@ export async function readReport(http: HelloHttp, key: string, o: { activation: 
     else if (f[1].type === "unsupported") { excluded.push({ id: f[0], reason: "unknown_type" }); unmatched++; }
     else people.set(f[1].person, [...(people.get(f[1].person) ?? []), f]);
   }
-  for (const [person, messages] of [...people].slice(0, PEOPLE)) {
+  // A few people per run: the newest live messages first. The remaining places take turns, so somebody without a clear ticket can never block the others.
+  const queue = [...people].sort((a, b) => Math.max(...b[1].map(([, x]) => x.at)) - Math.max(...a[1].map(([, x]) => x.at))), first = queue.splice(0, queue.length > PEOPLE ? PEOPLE / 2 : PEOPLE);
+  const turn = queue.length ? Math.floor(now / 300000) * (PEOPLE / 2) % queue.length : 0, chosen = [...first, ...queue.slice(turn), ...queue.slice(0, turn)].slice(0, PEOPLE);
+  const owners = new Map<number, string | null>();
+  for (const [person, messages] of chosen) {
     const found = new Map<number, Record<string, any>>();
-    for (const type of TYPES) for (const c of await list(ticketUrl(type, person)))
+    for (const rows of await Promise.all(TYPES.map((type) => list(ticketUrl(type, person))))) for (const c of rows)
       if (digits(c.customer_number).slice(-10) === person.slice(-10) && (c.whatsapp_number == null || digits(c.whatsapp_number) === WHATSAPP.number)) found.set(Number(c.id), c);
     const [id, c] = [...found][0] ?? [];
     // No ticket, or more than one: nobody guesses which. It is tried again on the next sync and shown as a gap until then.
     if (found.size !== 1 || !Number.isSafeInteger(id) || !c || c.is_deleted) { unmatched += messages.length; continue; }
     if (c.is_blocked) { for (const [k] of messages) excluded.push({ id: k, reason: "blocked" }); continue; }
     checkLast(c);
-    const agent = Number(c.assignee_id), owner = c.assignee_type === "agent" && Number.isSafeInteger(agent) && agent > 0 ? await ownerOf(agent) : null;
-    for (const [k, x] of messages) events.push({ source: "whatsapp", scope: WHATSAPP.key, kind: "message", id: k, at: new Date(x.at).toISOString(), thread: "wa:" + id, text: x.text, phone: person, name: c.customer_name || undefined, owner_id: owner });
+    const agent = Number(c.assignee_id), assigned = c.assignee_type === "agent" && Number.isSafeInteger(agent) && agent > 0;
+    if (assigned && !owners.has(agent)) owners.set(agent, await ownerOf(agent));
+    const owner = assigned ? owners.get(agent) ?? null : null;
+    for (const [k, x] of messages) events.push({ source: "whatsapp", scope: WHATSAPP.key, kind: "message", id: k, at: new Date(x.at).toISOString(), thread: "wa:" + id, text: x.text, phone: person, name: c.customer_name || undefined, owner_id: owner, ...(x.at < golive ? { historic: true } : {}) });
   }
   if (people.size > PEOPLE) waiting = true;
   for (const c of await list(ticketUrl("open"))) checkLast(c);

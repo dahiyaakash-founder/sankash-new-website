@@ -65,6 +65,8 @@ export interface Store {
   privateOwner(): Promise<string | null>; // the one verified owner account, or null: then private work is shown to nobody
   isStopped(key: string): Promise<boolean>;
   addStop(key: string, source: string): Promise<void>;
+  // Look a whole batch up in a few reads instead of several per message. Answers only what is already stored; every write still checks again.
+  prepare?(source: string, ids: string[], links: { threads: string[]; contacts: string[] }): Promise<Map<string, { case_id: string | null; classification: Classification | null }>>;
 }
 export type IngestResult = { result: "created" | "appended" | "updated" | "duplicate" | "excluded" | "suppressed"; case_id?: string; reason?: string };
 
@@ -101,12 +103,13 @@ async function restrict(store: Store, c: Pick<WorkCase, "id" | "classification" 
   await store.restrictLinked(c.id, level as "claims" | "quarantine");
 }
 
-export const mailEventId = async (id: string) => "mail:" + [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(id)))].map(n => n.toString(16).padStart(2,"0")).join("");
+const hash = async (v: string) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(v)))].map(n => n.toString(16).padStart(2,"0")).join("");
+export const mailEventId = async (id: string) => "mail:" + await hash(id);
+const mailThread = async (thread: string) => "mail-thread:" + await hash(thread);
 export async function ingest(store: Store, hours: Hours, ev: Incoming, _now: Date): Promise<IngestResult> {
   // Provider IDs and thread references stay opaque, including on the staff history/read API. Only business events ever reach storage.
   if (ev.source === "gmail" && ev.triage) {
-    const hash = async (v: string) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(v)))].map(n => n.toString(16).padStart(2,"0")).join("");
-    ev = { ...ev, id: await mailEventId(ev.id), thread: ev.thread ? "mail-thread:" + await hash(ev.thread) : undefined };
+    ev = { ...ev, id: await mailEventId(ev.id), thread: ev.thread ? await mailThread(ev.thread) : undefined };
   }
   const blocked = gate(ev);
   if (blocked) return { result: "excluded", reason: blocked }; // out of scope: nothing about it is stored, matched, summarised or alerted
@@ -175,9 +178,12 @@ export async function ingest(store: Store, hours: Hours, ev: Incoming, _now: Dat
   const channel = ev.source === "gmail" ? "email" : ev.source;
   const linked = await locate(store, ev, refs, need.queue);
 
+  const old = !!ev.historic;
   if (isStop(text)) {
     if (key) {
       await store.addStop(key, ev.source);
+      // An opt-out from before go-live is remembered, but it never closes work that is already open.
+      if (!old)
       for (const c of await store.findCases({ contact: key }))
         if (isOpen(c) && c.classification === "standard" && c.queue === "sales") await store.patchCase(c.id, { sales_suppressed: true, state: "suppressed", next_action_due_at: null });
     }
@@ -186,6 +192,13 @@ export async function ingest(store: Store, hours: Hours, ev: Incoming, _now: Dat
   }
 
   const actor = ev.source === "gmail" && /no-?reply|donotreply|system@|notifications?@/i.test(ev.from ?? ev.email ?? "") ? "partner_system" : "customer";
+  // From before go-live, on work that is already live or closed: it joins the history and changes nothing else. Only privacy can still tighten.
+  if (old && linked && (!linked.historic || !isOpen(linked))) {
+    const plain = level === "standard" && linked.classification === "standard";
+    if (!(await store.addEvent(event(linked.id, { actor, snippet: plain ? redact(text) : null })))) return { result: "duplicate", case_id: linked.id };
+    if (level !== "standard") await restrict(store, linked, level);
+    return { result: "appended", case_id: linked.id };
+  }
   if (linked) {
     await store.bindContact(linked.id, { key, phone: ev.phone, email: ev.email, refs });
     const worst: Classification = linked.classification === "claims" || level === "claims" ? "claims" : linked.classification === "quarantine" || level === "quarantine" ? "quarantine" : "standard";
@@ -199,6 +212,13 @@ export async function ingest(store: Store, hours: Hours, ev: Incoming, _now: Dat
       if (!(await store.addEvent(event(linked.id, { actor, meta, snippet: worst === "standard" ? redact(text) : null })))) return { result: "duplicate", case_id: linked.id };
       const patch: Partial<WorkCase> = { last_inbound_at: ev.at > (linked.last_inbound_at ?? "") ? ev.at : linked.last_inbound_at,
         channels: union(linked.channels, [channel]), thread_keys: union(linked.thread_keys, [ev.thread]) };
+      if (old) patch.received_at = minIso(linked.received_at, ev.at);
+      // The first message after go-live turns quiet history into current work, timed from now.
+      const wakes = !old && !!linked.historic;
+      if (wakes) {
+        const d = deadlines(hours, linked.tier, at); patch.historic = false;
+        if (!linked.first_human_response_at) Object.assign(patch, { first_response_due_at: iso(d.first), supervisor_due_at: iso(d.supervisor), management_due_at: iso(d.management) });
+      }
       if (worst !== "standard") { await store.patchCase(linked.id, patch); await restrict(store, linked, worst); return { result: "appended", case_id: linked.id }; }
       patch.evidence_refs = union(linked.evidence_refs, refs);
       patch.milestones = union(linked.milestones, ["customer_replied"]);
@@ -207,13 +227,14 @@ export async function ingest(store: Store, hours: Hours, ev: Incoming, _now: Dat
       const tier = sharper ? need.tier : linked.tier;
       if (sharper || (VAGUE.includes(linked.intent) && !VAGUE.includes(need.intent))) {
         Object.assign(patch, { tier, intent: need.intent, reason: need.reason, queue: VAGUE.includes(linked.intent) ? need.queue : linked.queue });
-        if (!linked.first_human_response_at) {
-          const d = deadlines(hours, tier, at);
-          Object.assign(patch, { first_response_due_at: minIso(linked.first_response_due_at, iso(d.first)), supervisor_due_at: minIso(linked.supervisor_due_at, iso(d.supervisor)), management_due_at: minIso(linked.management_due_at, iso(d.management)) });
-        }
+      }
+      if (!old && !linked.first_human_response_at && patch.tier) {
+        const d = deadlines(hours, tier, at);
+        Object.assign(patch, { first_response_due_at: minIso(linked.first_response_due_at, iso(d.first)), supervisor_due_at: minIso(linked.supervisor_due_at, iso(d.supervisor)), management_due_at: minIso(linked.management_due_at, iso(d.management)) });
       }
       if (need.departureAt) patch.departure_at = iso(need.departureAt);
-      if (need.callbackAt) patch.next_action_due_at = iso(need.callbackAt);
+      if (old) { /* no timers for history */ }
+      else if (need.callbackAt) patch.next_action_due_at = iso(need.callbackAt);
       else if (linked.first_human_response_at) patch.next_action_due_at = minIso(linked.next_action_due_at, iso(deadlines(hours, tier, at).first));
       if (linked.state === "waiting_customer") patch.state = "in_progress";
       await store.patchCase(linked.id, patch);
@@ -237,13 +258,13 @@ export async function ingest(store: Store, hours: Hours, ev: Incoming, _now: Dat
     display_name: inherited === "claims" ? CLAIM_NAME : restricted ? RESTRICTED_NAME : redact(ev.name || "Unknown", 60) || "Unknown", reason: inherited === "claims" ? CLAIM_REASON : restricted ? RESTRICTED_REASON : need.reason,
     intent: inherited === "claims" ? "claim" : restricted ? "restricted" : need.intent, tier, state: "new", sales_suppressed: key ? await store.isStopped(key) : false,
     ambiguous: !restricted && !!similar, ambiguity_note: !restricted && similar ? `Possible duplicate of ${similar.reference} — same contact, not verified` : null,
-    received_at: ev.at, last_inbound_at: ev.at, first_response_due_at: iso(d.first), supervisor_due_at: iso(d.supervisor), management_due_at: iso(d.management),
+    received_at: ev.at, last_inbound_at: ev.at, first_response_due_at: old ? null : iso(d.first), supervisor_due_at: old ? null : iso(d.supervisor), management_due_at: old ? null : iso(d.management),
     first_human_response_at: null, next_action: restricted ? "review" : channel === "whatsapp" ? "open_chat" : phone ? "call" : "reply_email",
-    next_action_due_at: !restricted && need.callbackAt ? iso(need.callbackAt) : null, promised_at: null, escalation_level: 0,
-    out_of_hours: d.outOfHours, coverage_gap: tier === "critical" && d.outOfHours, departure_at: !restricted && need.departureAt ? iso(need.departureAt) : null,
+    next_action_due_at: !old && !restricted && need.callbackAt ? iso(need.callbackAt) : null, promised_at: null, escalation_level: 0,
+    out_of_hours: !old && d.outOfHours, coverage_gap: !old && tier === "critical" && d.outOfHours, departure_at: !restricted && need.departureAt ? iso(need.departureAt) : null,
     milestones: [], evidence_refs: restricted ? [] : refs, summary: restricted ? null : ruleSummary(need.reason, channel, text), summary_source: restricted ? null : "rules",
     summary_event_count: 1, hello_channel_id: Number.isInteger(wa) && wa > 0 ? wa : null, thread_keys: ev.thread ? [ev.thread] : [],
-    phone_tail: phone.length >= 4 ? phone.slice(-4) : null, has_phone: phone.length >= 10, has_email: !!ev.email, source_key: ev.scope ?? null,
+    phone_tail: phone.length >= 4 ? phone.slice(-4) : null, has_phone: phone.length >= 10, has_email: !!ev.email, source_key: ev.scope ?? null, historic: old,
   }, { key, phone: ev.phone, email: ev.email, refs, event_key: ev.source+":"+ev.id });
   if (restricted) await store.restrictLinked(c.id, inherited as "claims" | "quarantine");
   await store.addEvent(event(c.id, { actor, snippet: restricted ? null : redact(text), meta: { ...(ev.mailbox ? { mailbox: ev.mailbox } : {}), first: true } }));
@@ -449,23 +470,36 @@ export async function tick(store: Store, _hours: Hours, now: Date): Promise<{ al
 
 // One batch in time order. A reply can also stand before the first message that opened its case, or go to an address that only became known later in the
 // batch. Those few are offered once more after the rest, from memory, so nothing depends on a second sync. What still belongs to nobody leaves no trace.
-export async function ingestBatch(store: Store, hours: Hours, events: Incoming[], now: Date): Promise<IngestResult[]> {
-  const out: IngestResult[] = []; for (const ev of events) out.push(await ingest(store, hours, ev, now));
+// When time runs out it stops between two messages: the caller sees fewer results than events and must not move its position.
+export async function ingestBatch(store: Store, hours: Hours, events: Incoming[], now: Date, late: () => boolean = () => false): Promise<IngestResult[]> {
+  const out: IngestResult[] = [], ids = await Promise.all(events.map((ev) => ev.source === "gmail" && ev.triage ? mailEventId(ev.id) : ev.id)), source = events[0]?.source;
+  const useful = events.filter((ev) => !ev.triage?.hard), known = source && events.every((ev) => ev.source === source) ? await store.prepare?.(source, ids, {
+    threads: (await Promise.all(useful.map(async (ev) => ev.thread && (ev.source === "gmail" && ev.triage ? mailThread(ev.thread) : ev.thread)))).filter((t): t is string => !!t),
+    contacts: useful.flatMap((ev) => [contactKey(ev.phone, ev.email), ...(ev.kind === "message" ? [] : [...(ev.to ?? []), ...(ev.cc ?? [])].map((a) => "e:" + a.toLowerCase()))]).filter((k): k is string => !!k),
+  }) : undefined;
+  for (const [i, ev] of events.entries()) {
+    if (late()) return out;
+    // Already filed. Only a copy that must tighten privacy still goes through the full path.
+    const have = known?.get(ids[i]), tighten = ev.triage ? ev.triage.keep && ev.triage.guard && have?.classification === "standard" : !!claimsSignal(ev) && have?.classification !== "claims";
+    out.push(have && !(have.case_id && tighten) ? { result: "duplicate", case_id: have.case_id ?? undefined } : await ingest(store, hours, ev, now));
+  }
   for (let turn = 0, moved = true; moved && turn < 3; turn++) {
     moved = false;
     for (let i = 0; i < events.length; i++) {
+      if (late()) return out.slice(0, -1); // the rest is offered again next time
       const ev = events[i]; if (ev.source !== "gmail" || out[i].result !== "excluded" || !(ev.kind === "staff_message" || ev.triage?.ack)) continue;
       const again = await ingest(store, hours, ev, now); if (again.result !== "excluded") { out[i] = again; moved = true; }
     }
   }
   return out;
 }
+// Delays are measured only for messages after `since` (go-live); history is late by nature.
 // Compares what the source says it has with what was captured. Unknown stays unknown: a failed read is never reported as zero.
-export function reconcile(provider: { id: string; at: string }[] | null, captured: Map<string, string>, excluded: Set<string>) {
+export function reconcile(provider: { id: string; at: string }[] | null, captured: Map<string, string>, excluded: Set<string>, since = "") {
   if (!provider) return { known: false as const, seen: null, captured: null, duplicates: null, excluded: null, missing: [] as string[], max_delay_seconds: null };
   const ids = provider.map((p) => p.id), unique = new Set(ids);
   const missing = [...unique].filter((id) => !captured.has(id) && !excluded.has(id));
-  const delays = provider.filter((p) => captured.has(p.id)).map((p) => (new Date(captured.get(p.id)!).getTime() - new Date(p.at).getTime()) / 1000);
+  const delays = provider.filter((p) => captured.has(p.id) && p.at >= since).map((p) => (new Date(captured.get(p.id)!).getTime() - new Date(p.at).getTime()) / 1000);
   return { known: true as const, seen: unique.size, captured: [...unique].filter((id) => captured.has(id)).length, duplicates: ids.length - unique.size,
     excluded: [...unique].filter((id) => excluded.has(id)).length, missing, max_delay_seconds: delays.length ? Math.max(0, Math.round(Math.max(...delays))) : null };
 }

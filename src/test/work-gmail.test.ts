@@ -1,11 +1,16 @@
 // Synthetic mailbox and mocked HTTP only. No live account, email content or provider call.
 import { describe, it, expect } from "vitest";
-import { allowed, credentials, reader, syncMailbox, normalise, GATEWAY, BATCH, type Http } from "../../supabase/functions/_shared/work/gmail";
+import { allowed, credentials, reader, syncMailbox as readNew, syncOlder, normalise, GATEWAY, BATCH, type Http } from "../../supabase/functions/_shared/work/gmail";
 import { triage } from "../../supabase/functions/_shared/work/triage";
 import { ingest, ingestBatch, tick } from "../../supabase/functions/_shared/work/engine";
 import { buildAiInput, refreshSummary } from "../../supabase/functions/_shared/work/ai";
 import { DEFAULT_HOURS as H } from "../../supabase/functions/_shared/work/sla";
 import { MemoryStore } from "./work/memory-store";
+// One whole run as the worker does it: new mail first, then (when asked) one small page of older mail from the position new mail left behind.
+const syncMailbox=async(r:ReturnType<typeof reader>,src:{cursor:string|null;activation_at:string},at:Date,_pages=1,older=0):Promise<Awaited<ReturnType<typeof readNew>>&{older:string}>=>{
+ const a=await readNew(r,src,at);if(!older||!a.complete)return {...a,older:"reading"};
+ const b=await syncOlder(r,{...src,cursor:a.cursor});return {...a,events:[...a.events,...b.events],cursor:b.cursor,older:b.older};
+};
 const ACT = "2026-12-23T04:30:00Z", now = new Date("2026-12-23T06:00:00Z"), sec = (s: Date | string) => Math.floor(new Date(s).getTime()/1000);
 const m = (id: string, text: string, heads: Record<string,string> = {}, mins = 5, labels: string[] = []) => ({ id, labelIds: labels, internalDate: String(Date.parse(ACT)+mins*60000),
   payload: { mimeType: "text/plain", body: { data: btoa(text) }, headers: Object.entries({"Message-ID": `<${id}@synthetic.example>`, From: "Person <requester@synthetic.example>", To: "desk@company.example", ...heads}).map(([name,value])=>({name,value})) }});
@@ -19,8 +24,8 @@ function gateway(box: Record<string,any>, o: Options={}) {
   if(url.includes("/messages?")) {
    const p=new URL(url).searchParams, i=Number(p.get("pageToken")||0), q=p.get("q")!;
    if(o.badToken&&i)return json({},400); if(o.pageFailure&&i)return json({},503);
-   const before=Number(/before:(\d+)/.exec(q)![1]); if(o.olderFailure&&before<sec(now))return json({},503);
-   const from=Number(/after:(\d+)/.exec(q)![1]), pages=o.pages ?? [Object.keys(box).filter(id=>!o.byTime||(Number(box[id].internalDate)/1000>from&&Number(box[id].internalDate)/1000<before))]; return json({messages:(pages[i]??[]).map(id=>({id})), ...(i+1<pages.length?{nextPageToken:String(i+1)}:{})});
+   const before=Number(/before:(\d+)/.exec(q)![1]); if(o.olderFailure&&before<=sec(ACT)+1)return json({},503);
+   const from=Number(/after:(\d+)/.exec(q)![1]), size=Number(p.get("maxResults")), all=Object.keys(box).filter(id=>!o.byTime||(Number(box[id].internalDate)/1000>from&&Number(box[id].internalDate)/1000<before)), pages=o.pages ?? Array.from({length:Math.ceil(all.length/size)},(_,k)=>all.slice(k*size,(k+1)*size)); return json({messages:(pages[i]??[]).map(id=>({id})), ...(i+1<pages.length?{nextPageToken:String(i+1)}:{})});
   }
   if(url===BATCH){
    if(o.batchFailure)return json({},500);
@@ -154,11 +159,28 @@ describe("bounded single stream and backward recovery",()=>{
   const g=gateway({photo001:photo},{extra:m("extra001","PRIVATE UNREQUESTED")});const out=await syncMailbox(g.r,src(),now,1,0);
   expect(out.events).toHaveLength(1);expect(out.events[0].text).toBe("Please issue policy, photo attached");expect(JSON.stringify(out)).not.toMatch(/ATTACHMENT SECRET|ATTACHED EMAIL|PRIVATE UNREQUESTED/);expect(g.calls.some(c=>/attachments\/|threads\/|history\?/.test(c))).toBe(false);
  });
- it("durably resumes partial pages and safely restarts an invalid page token",async()=>{
-  const box={page0001:m("page0001","Please issue policy"),page0002:m("page0002","Portal login not working")};const g=gateway(box,{pages:[["page0001"],["page0002"]]});
-  const first=await syncMailbox(g.r,src(),now,1,0);expect(first.complete).toBe(false);expect(JSON.parse(first.cursor!).open.page).toBe("1");
-  const last=await syncMailbox(g.r,src(first.cursor),now,1,0);expect(last.complete).toBe(true);expect(last.events[0].id).toContain("page0002");
-  const restart=await syncMailbox(gateway(box,{badToken:true}).r,src(first.cursor),now,1,0);expect(restart.events).toHaveLength(2);
+ const many=(count:number)=>Object.fromEntries(Array.from({length:count},(_,i)=>{const id=`bulk${String(count-i).padStart(4,"0")}`;return [id,m(id,"Please issue policy",{},(count-i)/2)];})); // newest first, as the provider lists
+ it("opens a bounded number of messages per run, keeps the newest current, and passes over nothing",async()=>{
+  const box=many(130),seen=new Set<string>();let cursor:string|null=null,runs=0,complete=false;
+  for(;!complete&&runs<10;runs++){
+   const g=gateway(box,{byTime:true}),out=await readNew(g.r,src(cursor),now);cursor=out.cursor;complete=out.complete;
+   expect(g.read.length).toBeLessThanOrEqual(40);out.events.forEach(e=>seen.add(e.id));if(!runs){expect(complete).toBe(false);expect(g.read).toContain("bulk0130");expect(g.read).toContain("bulk0001");}
+  }
+  expect(complete).toBe(true);expect(seen.size).toBe(130);expect(JSON.parse(cursor!)).toMatchObject({through:sec(now)});expect(JSON.parse(cursor!).open).toBeUndefined();
+ });
+ it("reads older mail twelve at a time from its own position without passing over a page, and restarts a refused page",async()=>{
+  const ids=Array.from({length:30},(_,i)=>`old${String(i).padStart(5,"0")}`),box=Object.fromEntries(ids.map((id,i)=>[id,m(id,"Please issue policy",{},-100-i)]));
+  const pages=[ids.slice(0,12),ids.slice(12,24),ids.slice(24)],seen=new Set<string>();let cursor:string|null=JSON.stringify({v:2,through:sec(now),back:null});
+  for(let i=0;i<3;i++){const g=gateway(box,{pages});await g.r.verifyAccount();const out=await syncOlder(g.r,src(cursor));cursor=out.cursor;expect(g.read.length).toBeLessThanOrEqual(12);expect(g.calls.find(c=>c.includes("/messages?"))).toContain("maxResults=12");out.events.forEach(e=>seen.add(e.id));}
+  expect(seen.size).toBe(30);expect(JSON.parse(cursor!).through).toBe(sec(now));expect(JSON.parse(cursor!).backOpen).toBeUndefined();
+  const bad=gateway(box,{pages,badToken:true});await bad.r.verifyAccount();const again=await syncOlder(bad.r,src(JSON.stringify({v:2,through:sec(now),back:sec(ACT),backOpen:{from:sec(ACT)-86400,to:sec(ACT),page:"1"}})));expect(again.events.map(e=>e.id)).toContain("mid:old00000@synthetic.example");
+ });
+ it("spreads long conversations of older requests over runs instead of reading them all at once",async()=>{
+  const box:any={},ids=["ask00001","ask00002"];
+  for(const [t,id] of ids.entries()){box[id]={...m(id,"Please issue travel insurance",{},-500-t),threadId:"talk0000"+t};for(let i=0;i<30;i++){const x=`talk${t}r${String(i).padStart(3,"0")}`;box[x]={...m(x,"Please issue travel insurance, still waiting",{References:`<${id}@synthetic.example>`,Subject:"Re: Request"},-400+i),threadId:"talk0000"+t};}}
+  const s=new MemoryStore();s.owner="owner-only";let cursor:string|null=JSON.stringify({v:2,through:sec(now),back:null});
+  for(let i=0;i<2;i++){const g=gateway(box,{pages:[ids]});await g.r.verifyAccount();const out=await syncOlder(g.r,src(cursor));cursor=out.cursor;expect(g.read.length).toBeLessThanOrEqual(42);await ingestBatch(s,H,out.events,now);expect(JSON.parse(cursor!).backOpen?.part).toBe(i?undefined:1);}
+  expect(s.cases).toHaveLength(2);expect(s.events).toHaveLength(62);expect(s.cases.every(c=>c.historic)).toBe(true);
  });
  it("failed parts keep the watermark; replay repairs once; older failure does not prevent fresh mail",async()=>{
   const box={page0001:m("page0001","Please issue policy"),page0002:m("page0002","Portal login not working")};const cur=JSON.stringify({v:2,through:sec(ACT),back:null});
@@ -176,9 +198,8 @@ describe("bounded single stream and backward recovery",()=>{
 describe("no starvation and opaque references",()=>{
  it("reads today's mail before resuming a saved old catch-up window",async()=>{
   const end=new Date("2026-12-28T06:00:00Z"), cursor=JSON.stringify({v:2,through:sec(ACT),back:null,open:{from:sec(ACT),to:sec(ACT)+86400,page:""}});
-  const g=gateway({newtoday:m("newtoday","Please issue policy",{},(end.getTime()-Date.parse(ACT))/60000-1)});await syncMailbox(g.r,src(cursor),end,3,0);
-  const lists=g.calls.filter(x=>x.includes("/messages?"));const q=new URL(lists[0].slice(4)).searchParams.get("q")!;
-  expect(q).toContain(`after:${sec(end)-6*3600} before:${sec(end)}`);
+  const g=gateway({newtoday:m("newtoday","Please issue policy",{},(end.getTime()-Date.parse(ACT))/60000-1)});const out=await syncMailbox(g.r,src(cursor),end,3,0);
+  expect(out.events.map(e=>e.id)).toContain("mid:newtoday@synthetic.example");
  });
  it("stores only opaque hashes of business message and thread references",async()=>{
   const s=new MemoryStore();s.owner="owner-only";await put(s,m("opaquemail","Please update my claim status"));

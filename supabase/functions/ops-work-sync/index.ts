@@ -21,7 +21,8 @@ Deno.serve(async (req) => {
       return denied || owner !== true ? 403 : 200;
     },
     run: () => runWork(createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } }), {
-      http: (url, init) => fetch(url, init), now: () => new Date(), summarise,
+      http: (url, init) => fetch(url, { ...init, signal: AbortSignal.timeout(20000) }), // a stuck provider must never use up the run
+      now: () => new Date(), summarise,
       emailCredentials: () => credentials((name) => Deno.env.get(name)),
       helloKey: () => helloSession((name) => Deno.env.get(name)), reportKey: () => reportKey((name) => Deno.env.get(name)),
     }),

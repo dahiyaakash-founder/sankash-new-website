@@ -2,7 +2,7 @@
 import { describe, it, expect } from "vitest";
 import { readReport, reportAllowed, reportKey, reportTime } from "../../supabase/functions/_shared/work/report";
 import { whatsappReader } from "../../supabase/functions/_shared/work/worker";
-import { ingestBatch } from "../../supabase/functions/_shared/work/engine";
+import { ingestBatch, tick } from "../../supabase/functions/_shared/work/engine";
 import { DEFAULT_HOURS as H } from "../../supabase/functions/_shared/work/sla";
 import { MemoryStore } from "./work/memory-store";
 
@@ -52,7 +52,24 @@ describe("WhatsApp message report", () => {
     expect(await run(one, [ticket(1, A, "2026-12-28 00:15:00"), ticket(2, B, "2026-12-28 00:10:00")]).out).toMatchObject({ missed: 2 }); // Hello has newer words the report does not
     expect((await run(one, [ticket(1, A)], { total: 5 }).out).capped).toBe(true); expect((await run(one, [ticket(1, A)], { since: "2026-12-20T00:00:00Z" }).out).capped).toBe(true);
     expect((await run([log("wamid.2", "2026-12-28 00:05:00", A, null, { messageType: "unsupported" })], []).out)).toMatchObject({ unmatched: 1, excluded: [{ reason: "unknown_type" }] });
-    expect((await run(one, [ticket(1, A)], { activation: "2026-12-27T18:50:00Z" }).out).events).toHaveLength(0); // before go-live
+    // Go-live day is read from its own midnight in India; the day before is never read.
+    const day = (await run([...one, log("wamid.0", "2026-12-27 23:59:00", A)], [ticket(1, A)], { activation: "2026-12-27T18:50:00Z" }).out).events; expect(day.map((e) => [e.at, e.historic])).toEqual([["2026-12-27T18:35:00.000Z", true]]);
+  });
+  it("looks up at most twelve people a run, newest live messages first, and flags the rest as not yet read", async () => {
+    const people = Array.from({ length: 30 }, (_, i) => "9190000001" + String(i).padStart(2, "0")), rows = people.map((p, i) => log("wamid.p" + i, `2026-12-28 00:${String(i).padStart(2, "0")}:00`, p));
+    const r = run(rows, people.map((p, i) => ticket(700 + i, p)), { activation: "2026-12-27T18:55:00Z" }), out = await r.out;
+    expect(out.events).toHaveLength(12); expect(out.capped).toBe(true); expect(out.events.some((e) => e.thread === "wa:729")).toBe(true); expect(out.events.filter((e) => !e.historic)).not.toHaveLength(0);
+  });
+  it("files messages from before go-live quietly, and the first new message makes that case current", async () => {
+    const s = new MemoryStore(), ev = (id: string, at: string, text: string, x = {}) => ({ source: "whatsapp" as const, scope: "whatsapp_8102", kind: "message" as const, id, at, thread: "wa:1", phone: A, text, ...x }), old = { historic: true };
+    const history = [ev("h1", "2026-12-28T03:00:00.000Z", "Hi", old), ev("h2", "2026-12-28T03:05:00.000Z", "Paid but policy not issued, please call me at 10 am", old)];
+    await ingestBatch(s, H, history, now); await ingestBatch(s, H, history, now); await tick(s, H, new Date("2026-12-29T09:00:00Z"));
+    expect(s.cases).toHaveLength(1); expect(s.events).toHaveLength(2); expect(s.alerts).toHaveLength(0); expect(s.commitments).toHaveLength(0);
+    expect(s.cases[0]).toMatchObject({ historic: true, first_response_due_at: null, supervisor_due_at: null, management_due_at: null, next_action_due_at: null, coverage_gap: false, first_human_response_at: null });
+    await ingestBatch(s, H, [ev("n1", "2026-12-28T08:00:00.000Z", "Any update?")], now); expect(s.cases).toHaveLength(1); expect(s.cases[0].historic).toBe(false); expect(s.cases[0].first_response_due_at! > "2026-12-28T08:00").toBe(true);
+    // Found late: it joins the history of the live case and changes nothing on it, and an old opt-out closes nothing.
+    s.cases[0].first_human_response_at = "2026-12-28T08:10:00.000Z"; const before = JSON.stringify(s.cases);
+    await ingestBatch(s, H, [ev("h0", "2026-12-28T02:00:00.000Z", "My portal login is not working", old), ev("h3", "2026-12-28T04:00:00.000Z", "STOP", old)], now); expect(JSON.stringify(s.cases)).toBe(before); expect(s.events).toHaveLength(5);
   });
   it("stops after one refusal or an unknown format", async () => {
     const no = run([], [], { status: 401 }); await expect(no.out).rejects.toThrow("whatsapp_report_refused"); expect(no.calls).toHaveLength(1);
