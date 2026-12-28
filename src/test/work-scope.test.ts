@@ -1,14 +1,14 @@
 // The four-source rule. Invented data only; no network, database or provider.
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect } from "vitest";
 import { MemoryStore } from "./work/memory-store";
 import { ingest, tick, type Incoming } from "../../supabase/functions/_shared/work/engine";
 import { DEFAULT_HOURS as H } from "../../supabase/functions/_shared/work/sla";
 import { SOURCES, WHATSAPP, caseInScope, fixedSource, gate, groupKey, whatsappBinding } from "../../supabase/functions/_shared/work/scope";
-import { readHello } from "../../supabase/functions/_shared/work/worker";
+import { helloAllowed, helloSession, helloTime, readHello } from "../../supabase/functions/_shared/work/hello";
+import { provider, row, said } from "./work/hello-fixture";
 
 const now = new Date("2026-12-23T04:30:00Z"), iso = (min: number) => new Date(now.getTime() + min * 60000).toISOString();
-const ticket = (x: Record<string, unknown> = {}) => ({ id: 601, inbox_id: 8102, integrated_number: "919289306006", origin: "whatsapp", customer_number: "9000000001", customer_name: "Skyline Travels",
-  messages: [{ id: "k1", created_at: iso(1), by: "client", text: "Hi" }], ...x });
+const ticket = (x: Record<string, unknown> = {}) => ({ id: 601, origin: "whatsapp", whatsapp_number: "919289306006", inbox_ids: [{ inbox_id: 8102, origin: "whatsapp" }], ...x });
 
 describe("two fixed readers", () => {
   it("lists only WhatsApp inbox 8102 on the SanKash number and the three groups", () => {
@@ -39,40 +39,59 @@ describe("two fixed readers", () => {
 
 describe("WhatsApp number binding", () => {
   it("accepts only inbox 8102 on 919289306006 and rejects other, missing or contradictory bindings", () => {
+    const inbox = (inbox_id: unknown, origin = "whatsapp") => ({ inbox_id, origin });
     expect(whatsappBinding(ticket())).toBe("ok");
-    expect(whatsappBinding(ticket({ integrated_number: "+91 92893 06006" }))).toBe("ok");
-    expect(whatsappBinding(ticket({ integrated_number: "919999999999" }))).toBe("other_number");
-    expect(whatsappBinding(ticket({ inbox_id: 65737 }))).toBe("binding_conflict"); // our number claimed by another inbox
-    expect(whatsappBinding(ticket({ inbox_id: 65737, integrated_number: "919999999999" }))).toBe("other_inbox");
+    expect(whatsappBinding(ticket({ whatsapp_number: "+91 92893 06006" }))).toBe("ok");
+    expect(whatsappBinding(ticket({ whatsapp_number: "919999999999" }))).toBe("other_number");
+    expect(whatsappBinding(ticket({ inbox_ids: [inbox(65737)] }))).toBe("binding_conflict"); // our number claimed by another inbox
+    expect(whatsappBinding(ticket({ inbox_ids: [inbox(65737)], whatsapp_number: "919999999999" }))).toBe("other_inbox");
     expect(whatsappBinding(ticket({ origin: "chat" }))).toBe("other_channel");
-    expect(whatsappBinding(ticket({ origin: "email" }))).toBe("other_channel");
-    expect(whatsappBinding(ticket({ integrated_number: undefined }))).toBe("binding_unidentified");
-    expect(whatsappBinding(ticket({ inbox_id: undefined }))).toBe("binding_unidentified");
-    expect(whatsappBinding(ticket({ inbox_ids: [{ inbox_id: 8102, origin: "whatsapp", integrated_number: "919999999999" }] }))).toBe("binding_conflict");
-    expect(whatsappBinding(ticket({ inbox_ids: [{ inbox_id: 9000, origin: "whatsapp" }] }))).toBe("binding_conflict");
+    expect(whatsappBinding(ticket({ inbox_ids: [inbox(8102, "email")] }))).toBe("other_channel");
+    expect(whatsappBinding(ticket({ whatsapp_number: undefined }))).toBe("binding_unidentified");
+    expect(whatsappBinding(ticket({ inbox_ids: [], inbox_id: 8102 }))).toBe("binding_unidentified");
+    expect(whatsappBinding(ticket({ inbox_ids: [inbox(8102), inbox(9000)] }))).toBe("binding_conflict");
+    expect(whatsappBinding(ticket({ integrated_number: "919999999999" }))).toBe("binding_conflict");
     expect(whatsappBinding({})).toBe("other_channel");
   });
-  it("reads genuine direct replies including Hi, and leaves out other numbers, campaigns, notes and delivery statuses", async () => {
-    const channels = [
-      ticket({ messages: [{ id: "k1", created_at: iso(1), by: "client", text: "Hi" }, { id: "k2", created_at: iso(2), by: "client", text: "My portal login is not working" },
-        { id: "k3", created_at: iso(3), by: "agent", is_note: true, text: "Internal: checked with tech" }, { id: "k4", created_at: iso(4), by: "system", type: "delivery_status", text: "" },
-        { id: "k5", created_at: iso(5), by: "agent", campaign_id: 77, text: "Festive offer for agents" }, { id: "k6", created_at: iso(6), by: "client", type: "campaign", text: "Offer sent" }] }),
-      ticket({ id: 602, integrated_number: "919999999999" }), ticket({ id: 603, inbox_id: 65737, integrated_number: "918888888888" }),
-      ticket({ id: 604, integrated_number: undefined }), ticket({ id: 605, origin: "chat" })];
-    const http = vi.fn(async (url: string, init: any) => { expect(init.method).toBe("GET"); expect(url).toContain("cc_inboxes=8102");
-      return Response.json(url.includes("type=open") ? { chat_channels: channels } : { chat_channels: [] }); });
-    const out = await readHello(http, "fixture-not-a-key", now);
-    expect(out.events.map((e) => [e.id, e.kind])).toEqual([["wa:k1", "message"], ["wa:k2", "message"], ["wa:k5", "auto_message"]]);
+  it("can only make the three fixed read requests, with no saved filter, inbox, date, send or assignment", () => {
+    const list = "https://api.phone91.com/v3/pubnub-channels/?type=open&cc_inboxes=65514&page_size=50&start_from=0", history = "https://api.phone91.com/v3/get-history/";
+    expect(helloAllowed("GET", list)).toBe(true); expect(helloAllowed("GET", "https://api.phone91.com/v3/pubnub-channels/601")).toBe(true);
+    expect(helloAllowed("POST", history, JSON.stringify({ channel: "ch", origin: "whatsapp", start_from: 1, page_size: 30 }))).toBe(true);
+    for (const x of ["&filter_id=1", "&inbox_id=8102", "&from=2026-01-01", "&queue=919000000001"]) expect(helloAllowed("GET", list + x)).toBe(false);
+    expect(helloAllowed("GET", list.replace("65514", "65737"))).toBe(false); expect(helloAllowed("PUT", "https://api.phone91.com/v3/pubnub-channels/601", "{}")).toBe(false);
+    expect(helloAllowed("POST", "https://api.phone91.com/v2/send/", "{}")).toBe(false); expect(helloAllowed("POST", history, JSON.stringify({ channel: "ch", origin: "chat", start_from: 1, page_size: 30 }))).toBe(false);
+  });
+  it("reads 13- and 17-digit times and refuses anything else", () => {
+    expect(helloTime(1766464200000)).toBe(1766464200000); expect(helloTime("17664642000001234")).toBe(1766464200000);
+    for (const v of [1766464200, "2026-12-23 04:30", null, "", "abc"]) expect(helloTime(v)).toBeNull();
+  });
+  it("reads genuine direct replies including Hi once, and leaves out other numbers, templates, notes, echoes and receipts", async () => {
+    const t = now.getTime() + 60000, hi = said(t, "Hi");
+    const p = provider([
+      { id: 601, rows: [hi, { ...said(t, "Hi"), timetoken: String(t) + "0000" }, said(iso(2), "My portal login is not working"), row(iso(3), { type: "note", sender_id: 7, content: { text: "Internal: checked with tech" } }),
+        row(iso(4), { message_type: "status", sender_id: null, content: {} }), row(iso(5), { message_type: "template", sender_id: 7, status: "read", content: [{ type: "BODY", text: "Festive offer" }] }),
+        row(iso(6), { sender_id: null, is_echo_message: true, content: { text: "echo" } }), said(iso(-90), "Before the last check")] },
+      { id: 602, detail: { whatsapp_number: "919999999999" } }, { id: 603, detail: { inbox_ids: [{ inbox_id: 65737, origin: "whatsapp" }], whatsapp_number: "918888888888" } },
+      { id: 604, detail: { whatsapp_number: null } }, { id: 605, detail: { origin: "chat" } }, { id: 606, list: { last_message: { timetoken: now.getTime() - 9e6 } } }]);
+    const out = await readHello(p.http, "fixture-not-a-key", now);
+    expect(out.events.map((e) => [e.text, e.kind])).toEqual([["Hi", "message"], ["My portal login is not working", "message"]]);
     expect(out.events.every((e) => e.scope === "whatsapp_8102")).toBe(true);
-    expect(out.excluded).toEqual([{ id: "wa:k3", reason: "internal_note" }, { id: "wa:k4", reason: "delivery_status" }, { id: "wa:k6", reason: "campaign_not_reply" },
-      { id: "wa-ticket:602", reason: "other_number" }, { id: "wa-ticket:603", reason: "other_inbox" }, { id: "wa-ticket:604", reason: "binding_unidentified" }, { id: "wa-ticket:605", reason: "other_channel" }]);
+    expect(out.excluded.map((x) => x.reason)).toEqual(["internal_note", "delivery_status", "campaign_not_reply", "echo", "other_number", "other_inbox", "binding_unidentified", "other_channel"]);
+    expect(p.calls.filter((c) => c.startsWith("POST"))).toHaveLength(1); // history only after the conversation proved inbox and number
+    expect(p.calls.some((c) => c.endsWith("/606"))).toBe(false); // nothing new there
     expect(out.review).toBe(1); // the unidentified binding makes coverage partial, never silently complete
-    expect(JSON.stringify(out.excluded)).not.toMatch(/9000000001|Skyline|Festive/); // left-out records keep an id and a reason only
+    expect(JSON.stringify(out)).not.toMatch(/PREVIEW ONLY/); expect(JSON.stringify(out.excluded)).not.toMatch(/9000000001|Skyline|Festive|Internal/);
     const s = new MemoryStore();
-    for (const e of out.events) await ingest(s, H, e, now);
+    for (const e of [...out.events, ...out.events]) await ingest(s, H, e, now);
     expect(s.cases).toHaveLength(1);
-    expect(s.cases[0]).toMatchObject({ source_key: "whatsapp_8102", intent: "support", first_human_response_at: null }); // a campaign is not a human response
+    expect(s.cases[0]).toMatchObject({ source_key: "whatsapp_8102", intent: "support", first_human_response_at: null });
     expect(s.events.filter((e) => e.actor === "customer")).toHaveLength(2);
+  });
+  it("fails closed on a missing permission, and marks a gap when a full history page may hide earlier messages", async () => {
+    for (const status of [401, 403]) { const p = provider([{ id: 601 }], { status }); await expect(readHello(p.http, "fixture-not-a-key", now)).rejects.toThrow("hello_permission_missing"); expect(p.calls).toHaveLength(1); }
+    expect(helloSession((n) => ({ MSG91_AUTHKEY: "a", MSG91_WEBSITE_SERVICE_AGENT: "b", MSG91_WEBSITE_WIDGET_TOKEN: "c" } as Record<string, string>)[n])).toBeNull(); // no other credential is ever used instead
+    const out = await readHello(provider([{ id: 601, rows: Array.from({ length: 30 }, (_, i) => said(iso(i + 1), "Line " + i)) }]).http, "fixture-not-a-key", now);
+    expect(out.events).toHaveLength(30); expect(out.review).toBe(1);
   });
 });
 

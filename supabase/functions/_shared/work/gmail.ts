@@ -1,7 +1,8 @@
 // Read-only reader for the one owner-approved company mailbox: one stream for direct, sent, archived and group mail. The account address is used
 // only for the check below and is never put in a result, error, log or stored row. Drafts, spam, trash and chats are left out.
 // Order for every sync: exact account check, one fixed search per time window, then headers and text of those messages, in memory only.
-// No history feed, thread read, attachment, send, draft, label, read-state or settings call exists.
+// One conversation is read whole only when older mail turns up a business request, to find replies that were read before it. Nothing else reads threads.
+// No history feed, attachment, send, draft, label, read-state or settings call exists.
 import type { Incoming } from "./engine.ts";
 import { DIRECT, GROUPS, groupKey, groupProof } from "./scope.ts";
 import { stripQuoted } from "./classify.ts";
@@ -13,8 +14,8 @@ const TRANSPORT = "akash@sankash.in"; // server-only; never put in a result, err
 const PROFILE = `${GATEWAY}/users/me/profile?fields=emailAddress`;
 const LIST_FIELDS = "messages(id),nextPageToken", ID = /^[A-Za-z0-9_-]{6,64}$/;
 const TEXT = "mimeType,filename,body(data)";
-const FULL_FIELDS = `id,labelIds,internalDate,payload(headers,${TEXT},parts(${TEXT},parts(${TEXT},parts(${TEXT},parts(${TEXT})))))`;
-const FULL = "?format=full&fields=" + encodeURIComponent(FULL_FIELDS);
+const FULL_FIELDS = `id,threadId,labelIds,internalDate,payload(headers,${TEXT},parts(${TEXT},parts(${TEXT},parts(${TEXT},parts(${TEXT})))))`;
+const FULL = "?format=full&fields=" + encodeURIComponent(FULL_FIELDS), THREAD = "?format=full&fields=" + encodeURIComponent(`id,messages(${FULL_FIELDS})`);
 const QUERY = "-in:drafts -in:chats"; // fixed; spam and trash are left out by the provider unless asked for, and asking for them is refused below
 export type Http = (url: string, init: { method: string; headers: Record<string, string>; body?: string; redirect: "error" }) => Promise<Response>;
 
@@ -36,13 +37,14 @@ export function allowed(method: string, url: string, body?: string): boolean {
   if (method !== "POST" || url !== BATCH || !body) return false;
   const lines = body.split("\r\n").filter((l) => /\sHTTP\/\d/.test(l));
   return lines.length > 0 && lines.length <= 50 && lines.every((l) => {
-    const m = /^GET \/gmail\/v1\/users\/me\/messages\/([^/?\s]+)(\?\S+) HTTP\/1\.1$/.exec(l);
-    return !!m && ID.test(m[1]) && m[2] === FULL;
+    const m = /^GET \/gmail\/v1\/users\/me\/(messages|threads)\/([^/?\s]+)(\?\S+) HTTP\/1\.1$/.exec(l);
+    return !!m && ID.test(m[2]) && m[3] === (m[1] === "threads" ? THREAD : FULL);
   });
 }
-export function reader(http: Http, lovableKey: string, connectionKey: string) {
+const rest = (turn: number) => new Promise<void>((done) => setTimeout(done, turn * 1500));
+export function reader(http: Http, lovableKey: string, connectionKey: string, pause: (turn: number) => Promise<void> = rest) {
   const auth = { Authorization: `Bearer ${lovableKey}`, "X-Connection-Api-Key": connectionKey };
-  let verified = false;
+  let verified = false; const known = new Set<string>(); // conversations of messages this run has read; no other can be asked for
   const call = async (method: string, url: string, headers: Record<string, string> = {}, body?: string) => {
     if (!allowed(method, url, body) || (!verified && url !== PROFILE)) throw new Error("blocked_request");
     return await http(url, { method, headers: { ...auth, ...headers }, body, redirect: "error" });
@@ -65,26 +67,35 @@ export function reader(http: Http, lovableKey: string, connectionKey: string) {
     return { ids, next: String(res.nextPageToken ?? "") };
   }
   // Every requested id must come back exactly once. An id that was not asked for is dropped; one that did not come back is a failure to retry.
-  async function get(ids: string[]): Promise<{ ok: any[]; failed: number; gone: number }> {
-    const out: any[] = []; let failed = 0, gone = 0;
-    for (let i = 0; i < ids.length; i += 50) {
-      const chunk = ids.slice(i, i + 50), waiting = new Set(chunk), boundary = "batch_" + crypto.randomUUID(); let missing = 0;
-      const body = chunk.map((id) => `--${boundary}\r\nContent-Type: application/http\r\n\r\nGET /gmail/v1/users/me/messages/${id}${FULL} HTTP/1.1\r\n\r\n`).join("") + `--${boundary}--`;
-      const r = await call("POST", BATCH, { "Content-Type": `multipart/mixed; boundary=${boundary}` }, body);
-      const type = r.headers.get("content-type") ?? "", b = /boundary="?([^";]+)"?/.exec(type)?.[1];
-      if (!r.ok) throw new Error("gmail_batch_" + r.status);
-      if (!type.startsWith("multipart/mixed") || !b) throw new Error("gmail_format_unverified");
-      for (const part of (await r.text()).split("--" + b).slice(1)) {
-        const status = Number(/HTTP\/[\d.]+ (\d{3})/.exec(part)?.[1]), at = part.indexOf("{");
-        if (status === 404) { missing++; continue; } // deleted since the search
-        if (!(status >= 200 && status < 300) || at < 0) continue;
-        try { const m = JSON.parse(part.slice(at, part.lastIndexOf("}") + 1)); if (waiting.delete(m?.id)) out.push(m); } catch { /* counted as failed below */ }
+  async function get(ids: string[], kind: "messages" | "threads" = "messages"): Promise<{ ok: any[]; failed: number; gone: number }> {
+    if (kind === "threads" && !ids.every((id) => known.has(id))) throw new Error("blocked_request");
+    const step = kind === "threads" ? 10 : 50, mask = kind === "threads" ? THREAD : FULL;
+    const out: any[] = []; let gone = 0, unnamed = 0; const waiting = new Set(ids);
+    // Gmail turns some parts of a batch away when they arrive together. Those are asked for again, in smaller batches after a short pause, three times at most.
+    for (let turn = 0; waiting.size && turn < 4; turn++) {
+      if (turn) await pause(turn);
+      unnamed = 0;
+      const list = [...waiting], size = turn ? Math.min(step, 10) : step;
+      for (let i = 0; i < list.length; i += size) {
+        const chunk = list.slice(i, i + size), boundary = "batch_" + crypto.randomUUID();
+        const body = chunk.map((id) => `--${boundary}\r\nContent-Type: application/http\r\nContent-ID: <${id}>\r\n\r\nGET /gmail/v1/users/me/${kind}/${id}${mask} HTTP/1.1\r\n\r\n`).join("") + `--${boundary}--`;
+        const r = await call("POST", BATCH, { "Content-Type": `multipart/mixed; boundary=${boundary}` }, body);
+        const type = r.headers.get("content-type") ?? "", b = /boundary="?([^";]+)"?/.exec(type)?.[1];
+        if (!r.ok) throw new Error("gmail_batch_" + r.status);
+        if (!type.startsWith("multipart/mixed") || !b) throw new Error("gmail_format_unverified");
+        for (const part of (await r.text()).split("--" + b).slice(1)) {
+          const status = Number(/HTTP\/[\d.]+ (\d{3})/.exec(part)?.[1]), at = part.indexOf("{");
+          if (status === 404) { const id = /content-id:\s*<response-([^>]+)>/i.exec(part)?.[1]; if (id && waiting.delete(id)) gone++; else if (!id) unnamed++; continue; } // deleted since the search
+          if (!(status >= 200 && status < 300) || at < 0) continue;
+          try { const m = JSON.parse(part.slice(at, part.lastIndexOf("}") + 1)); if (waiting.delete(m?.id)) { out.push(m); if (kind === "messages" && typeof m.threadId === "string" && ID.test(m.threadId)) known.add(m.threadId); } } catch { /* asked for again, then counted as failed */ }
+        }
       }
-      missing = Math.min(missing, waiting.size); gone += missing; failed += waiting.size - missing;
     }
+    unnamed = Math.min(unnamed, waiting.size); gone += unnamed;
+    const failed = waiting.size - unnamed;
     return { ok: out, failed, gone };
   }
-  return { verifyAccount, list, get };
+  return { verifyAccount, list, get, threads: (ids: string[]) => get(ids, "threads") };
 }
 
 const addresses = (v: string | undefined): string[] => (v ?? "").toLowerCase().match(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g) ?? [];
@@ -190,9 +201,16 @@ export async function syncMailbox(r: ReturnType<typeof reader>, src: { cursor: s
         if (res.next) w.page = res.next; else { back = w.from <= FLOOR ? FLOOR : w.from + 1; w = undefined; }
       }
       const got = await r.get([...found]);
-      if (got.failed) older = "paused"; else { past = got.ok; const { backOpen: _done, ...rest } = pos; pos = { ...rest, back, ...(w ? { backOpen: w } : {}) }; if (back <= FLOOR) older = "done"; }
+      // Older mail is read newest first, so a reply can be read before the request it answers and is then dropped as nobody's. Once the request itself turns
+      // up, its conversation is read once more, in memory, and goes through the normal path: known messages are recognised, unrelated ones leave no trace.
+      const parents = got.ok.map((m) => ({ m, ev: normalise(m, activation) })).filter((x) => x.ev?.triage?.keep && x.ev.kind === "message" && ID.test(String(x.m.threadId)));
+      const again = got.failed ? { ok: [], failed: 0 } : await r.threads([...new Set(parents.map((x) => String(x.m.threadId)))]);
+      const roots = new Set(parents.map((x) => x.ev!.thread)), have = new Set([...ids, ...found]);
+      const later = again.ok.flatMap((t: any) => t.messages ?? []).filter((m: any) => !have.has(m?.id) && roots.has(normalise(m, activation)?.thread));
+      if (got.failed || again.failed) older = "paused"; else { past = [...got.ok, ...later]; const { backOpen: _done, ...rest } = pos; pos = { ...rest, back, ...(w ? { backOpen: w } : {}) }; if (back <= FLOOR) older = "done"; }
     } catch { older = "paused"; }
   }
-  const events = (list: any[]) => list.map((m) => normalise(m, activation)).filter((e): e is Incoming => !!e).sort((a, b) => a.at.localeCompare(b.at));
-  return { events: [...events(fresh.ok), ...events(past)], cursor: JSON.stringify(pos), complete, failed: fresh.failed, gone: fresh.gone, older };
+  // One time order over everything read, so a request always comes before its reply.
+  const events = [...fresh.ok, ...past].map((m) => normalise(m, activation)).filter((e): e is Incoming => !!e).sort((a, b) => a.at.localeCompare(b.at));
+  return { events, cursor: JSON.stringify(pos), complete, failed: fresh.failed, gone: fresh.gone, older };
 }

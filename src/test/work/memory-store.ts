@@ -27,8 +27,9 @@ export class MemoryStore implements Store {
     const all = this.cases.filter((x) => x.id === id || x.thread_keys.some((t) => c.thread_keys.includes(t)) || (this.contacts.get(x.id)?.refs ?? []).some((r) => refs.includes(r)));
     for (const x of all) {
       const classification = level === "claims" || x.classification === "claims" ? "claims" : "quarantine";
-      Object.assign(x, { classification, queue: "claims", display_name: "Restricted case", reason: "Restricted — authorised claims staff only", intent: "restricted", summary: null,
-        summary_source: null, evidence_refs: [], ambiguity_note: null, owner_id: x.owner_id && this.claims.includes(x.owner_id) ? x.owner_id : null });
+      const claim = classification === "claims";
+      Object.assign(x, { classification, queue: "claims", display_name: claim ? "Claim" : "Restricted case", reason: claim ? "Claim — needs review" : "Restricted — owner review", intent: claim ? "claim" : "restricted", summary: null,
+        summary_source: null, evidence_refs: [], ambiguity_note: null, owner_id: claim ? (x.owner_id && this.claims.includes(x.owner_id) ? x.owner_id : null) : this.owner });
       await this.scrubCase(x.id);
     }
   }
@@ -52,6 +53,7 @@ export class MemoryStore implements Store {
   async privatiseLinked(id: string) {
     const c = this.cases.find(c => c.id === id)!;
     for (const x of this.cases.filter(x => x.id === id || x.thread_keys.some(t => c.thread_keys.includes(t)) || (this.contacts.get(x.id)?.refs ?? []).some(r => (this.contacts.get(id)?.refs ?? []).includes(r)))) {
+      if (x.id !== id && x.classification === "claims") continue;
       x.classification = "private"; x.owner_id = this.owner; x.summary = null; await this.scrubCase(x.id);
     }
   }

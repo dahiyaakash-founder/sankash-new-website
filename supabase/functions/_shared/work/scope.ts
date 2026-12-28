@@ -29,10 +29,11 @@ export type Binding = "ok" | "other_channel" | "other_inbox" | "other_number" | 
 // Provider evidence on one conversation record, checked against the trusted server constants above. Fails closed.
 export function whatsappBinding(c: any): Binding {
   const nested = Array.isArray(c?.inbox_ids) ? c.inbox_ids : [];
-  if (c?.origin !== "whatsapp" || nested.some((i: any) => i?.origin != null && i.origin !== "whatsapp")) return "other_channel";
+  if (c?.origin !== "whatsapp" || nested.some((i: any) => i?.origin !== "whatsapp")) return "other_channel";
+  if (nested.length > 1) return "binding_conflict"; // one conversation, one inbox: anything shared is not proof
   const inboxes = new Set([c.inbox_id, ...nested.map((i: any) => i?.inbox_id)].filter((v) => v != null).map(Number));
-  const numbers = new Set([c.integrated_number, c.company_number, ...nested.map((i: any) => i?.integrated_number)].filter((v) => v != null && v !== "").map(digits));
-  if (!inboxes.size || !numbers.size) return "binding_unidentified";
+  const numbers = new Set([c.whatsapp_number, c.integrated_number, c.company_number, ...nested.map((i: any) => i?.integrated_number)].filter((v) => v != null && v !== "").map(digits));
+  if (nested.length !== 1 || nested[0].inbox_id == null || !numbers.size) return "binding_unidentified";
   if (inboxes.size > 1 || numbers.size > 1) return "binding_conflict";
   const inbox = inboxes.has(WHATSAPP.inbox), number = numbers.has(WHATSAPP.number);
   if (inbox && number) return "ok";

@@ -12,3 +12,9 @@
 - [ ] Native secure recurring sync: platform refuses HTTP cron authoring in drafts and its replacement schedule tool is unavailable. No job installed; scheduler authentication and pre-handler failure monitoring await supported native scheduling.
 - [ ] Live release: approval to deploy and activate, exact go-live time, live owner verification and separately authorised whole-mailbox validation. No live reads in this change. WhatsApp full-history/number contract needs its existing separate live verification.
 - [ ] Inactive-purchaser recovery still requires a verified purchase/policy/payment evidence feed.
+
+## Release candidate (28 Dec 2026)
+- [x] Claims access for the approved nine, one-time activation, sorting corrections, late replies, WhatsApp reader, live Gmail rehearsal.
+- [ ] Waiting: MSG91 read permission for Hello records and history (401 today).
+- [ ] Waiting: the 5-minute scheduled job and its private caller check, to be created in the main project chat after accepting.
+- [ ] Waiting: approval to accept, then the operator steps in services/ops-work/README.md.

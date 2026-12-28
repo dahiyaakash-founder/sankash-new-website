@@ -5,21 +5,35 @@
 import { classifyNeed, findRefs, isMedicalEmergency, isStop, isTest, mailNoise, partnerRequest, stripQuoted, type Queue } from "./classify.ts";
 import type { Tier } from "./sla.ts";
 
-export type Privacy = "standard" | "private" | "claims"; // team by role · owner only · owner and authorised claims staff
+export type Privacy = "standard" | "private" | "claims"; // team by role · owner only · owner and approved claims staff, safe facts only
 export type Triage = {
   hard: boolean; // never business: bounces, automatic replies, one-time codes, promotions
   keep: boolean; queue: Queue | null; privacy: Privacy; reason: string; intent: string; tier: Tier; facts: string[]; unclear: boolean;
+  guard: boolean; // holds confidential details, so linked team work is protected too. Doubt about the route alone never takes a case away from the team.
   ack: boolean; escalate: "asked" | "chased" | null; callbackAt?: Date; departureAt?: Date;
 };
 export type Mail = { subject?: string; text?: string; from?: string; groups: string[]; bulk: boolean; auto_submitted?: string; precedence?: string; staff: boolean };
 
 // Phrases that use the word "claim" for something else, removed before looking for a claim.
-const NOT_CLAIM = /\bclaim(?:s|ed|ing)?\s+(?:(?:your|a|an|this|the|my|up to|now)\s+)*(?:free|prize|reward|offer|gift|voucher|coupon|cashback|discount|spot|seat|bonus|credits?|trial|listing|profile|domain|gst|itc|tax|input)\b|\bno[- ]claims?\s+(?:bonus|discount)\b|\b(?:expense|expenses|conveyance|gst|tax|itc|warranty|travel expense)\s+(?:claims?|reimbursements?)\b|\b(?:input|itc)\s+(?:tax\s+)?credit\s+claims?\b|\bclaims?\s+(?:to be|to have|that)\b|insuranceclaims@\S+|\bclaims?\s+(?:team|desk|department|group|id|mailbox)\s+(?:in|on|is|has been)\s+(?:cc|copy|copied)\b|\b(?:cc|copying|copied)[^.\n]{0,20}\bclaims?(?:\s+team)?\b/gi;
+const NOT_CLAIM = /\bclaim(?:s|ed|ing)?\s+(?:(?:your|a|an|this|the|my|up to|now)\s+)*(?:free|prize|reward|offer|gift|voucher|coupon|cashback|discount|spot|seat|bonus|credits?|trial|listing|profile|domain|gst|itc|tax|input)\b|\bno[- ]claims?\s+(?:bonus|discount)\b|(?<!medical |hospital |treatment )\b(?:expense|expenses|conveyance|gst|tax|itc|warranty)\s+(?:claims?|reimbursements?)\b|\b(?:input|itc)\s+(?:tax\s+)?credit\s+claims?\b|\bclaims?\s+(?:to be|to have|that)\b|insuranceclaims@\S+|\bclaims?\s+(?:team|desk|department|group|id|mailbox)\s*(?:<[^>\n]*>|\b(?:(?:is|are|also|has|have|been|kept|already|in|on)\s+){0,4}(?:the\s+)?(?:cc|copy|copied|loop)\b)|\b(?:cc|copying|copied)[^.\n]{0,20}\bclaims?(?:\s+team)?\b/gi;
 const CLAIM = /\bclaims?\b[^.\n]{0,60}\b(?:status|settle\w*|reject\w*|den(?:y|ied)|form|number|no\b|id\b|reference|document\w*|register\w*|intimat\w*|pending|process\w*|approv\w*|reimburs\w*|amount|update|against|submitted|filed|help|assist\w*)|\b(?:status|settle\w*|settlement|reject\w*|denied|file|filing|lodge|register|raise|submit\w*|intimat\w*|process|regarding|about|update on|my|our|his|her|their|client'?s|customer'?s|passenger'?s)\b[^.\n]{0,40}\bclaims?\b|\bCLM[-\s]?\d{4,}/i;
 const INCIDENT = /\b(?:was|is|been|got|currently|now)\s+(?:admitted|hospitali[sz]ed)|\bhospitali[sz]ation\b|\bmet with an? accident|medical\s+(?:emergency|assistance|bills?|reports?|records?)|discharge\s+summary|cashless\s+(?:approval|request|treatment|facility)|reimbursement\s+(?:of|for|request)|\b(?:lost|delayed|damaged|missing)\s+(?:my\s+|our\s+)?(?:check(?:ed)?[- ]in\s+)?(?:baggage|luggage)|\b(?:baggage|luggage)\s+(?:was\s+|is\s+|got\s+)?(?:lost|delayed|damaged|missing)|\bdeceased\b|\bpassed away\b/i;
 const HEALTH = /\bclaims?\b|\bmedical\b|\binjur|\bhospital|\bdoctor\b|\billness\b|\bsurgery\b|\bdiagnos|\bpre-?existing\b|\bpregnan|\bdisease\b|\baccident\b|\bdeceased\b/i;
 const COVER = /\b(?:does|do|will|would|is|are|whether|if)\b[^.\n?]{0,60}\bcover(?:ed|s|age)?\b/i;
-const ISSUE = /\b(?:issue|issuance|re-?issue|generate|endorse\w*)\b[^.\n]{0,50}\b(?:polic(?:y|ies)|insurance|certificate|cover)\b|\b(?:polic(?:y|ies)|insurance|certificate)\b[^.\n]{0,50}\b(?:issue|issued|issuance|not received|not yet received|correction|endorse\w*|cancel\w*|copy|extend|extension|renew)|\bcancel\w*\b[^.\n]{0,40}\b(?:polic(?:y|ies)|insurance|booking)\b|\b(?:need|want|require|send|share|provide|quote|quotation|premium|buy|purchase)\b[^.\n]{0,50}\b(?:travel insurance|insurance|policy)\b|\binsurance\b[^.\n]{0,40}\b(?:quote|quotation|premium|for \d+ (?:pax|adults?|people|travell?ers?))|\b(?:name|dob|passport|date)\b[^.\n]{0,20}\b(?:correction|wrong|incorrect|mistake)\b/i;
+const ISSUE = /\b(?:issue|issuance|re-?issue|generate|endorse\w*)\b[^.\n]{0,50}\b(?:polic(?:y|ies)|insurance|certificate|cover)\b|\b(?:polic(?:y|ies)|insurance|certificate)\b[^.\n]{0,50}\b(?:issue|issued|issuance|not received|not yet received|copy|extend|extension|renew)|\b(?:need|want|require|send|share|provide|quote|quotation|premium|buy|purchase)\b[^.\n]{0,50}\b(?:travel insurance|insurance|policy)\b|\binsurance\b[^.\n]{0,40}\b(?:quote|quotation|premium|for \d+ (?:pax|adults?|people|travell?ers?))/i;
+// Changing something that already exists is Support work: cancellations, endorsements, and a wrong name, date of birth, passport or travel date.
+const DETAIL = "(?:name|dob|date of birth|birth ?date|passport|travel dates?|nominee)";
+const CHANGE = new RegExp(`\\b(?:cancel\\w*|endorse\\w*)\\b[^.\\n]{0,60}\\b(?:polic(?:y|ies)|insurance|certificate|booking|${DETAIL})\\b|\\b(?:polic(?:y|ies)|insurance|certificate|booking)\\b[^.\\n]{0,60}\\b(?:cancel\\w*|endorse\\w*|corrections?|corrected)\\b`
+  + `|\\b(?:corrections?|corrected|correct (?:the|my|his|her|their|our|a)|rectif\\w*|amend\\w*|modif\\w*|change|update|wrong|incorrect|mistake|misspel\\w*)\\b[^.\\n]{0,40}\\b${DETAIL}\\b|\\b${DETAIL}\\b[^.\\n]{0,40}\\b(?:corrections?|corrected|wrong|incorrect|mistake|misspel\\w*|to be changed|change)\\b`, "i");
+// A colleague's own expense claim, or a bill for a software or media subscription, is not customer work whichever address it reached.
+const EXPENSE = /\b(?:expenses?|conveyance)\s+(?:claims?|reports?|reimbursements?|sheets?|vouchers?)\b|\breimburse\w*\b[^.\n]{0,40}\b(?:cab|taxi|fuel|petrol|meals?|food|hotel|travel|conveyance|office|business|expenses?)\b/i;
+const EXPENSE_NOT = /insur|\bpolic(?:y|ies)\b|medical|hospital|treatment|baggage|luggage|passenger|cashless|trip (?:delay|cancel)/i;
+const SUBSCRIPTION = /\b(?:subscriptions?|membership|auto-?(?:pay|renew\w*)|streaming|netflix|spotify|hosting|domain|saas|premium plan)\b/i, BILLING = /\b(?:payments?|card|renew\w*|billing|charged?|invoice|declined)\b/i;
+const CUSTOMER_WORK = /\binsurance\b|\btravel\b|\btrips?\b|\bbookings?\b|\bpassengers?\b|\bportal\b|\bagency\b|\bclaims?\b/i;
+// The owner's own cover from another insurer can reach this mailbox directly. Those claims wait for the owner instead of going to the team.
+const OWN_COVER = /\b(?:health|motor|car|vehicle|bike|life|term|home)\s+(?:insurance|policy|cover)\b|\bmediclaim\b/i;
+// "This email is confidential…" footers say nothing about the request above them.
+const withoutFooter = (t: string) => { const kept = t.split(/\n\s*\n/).filter((p) => !(/\b(?:this|the information (?:contained )?in this) (?:e-?mail|message|communication|transmission)\b|\bdisclaimer\b/i.test(p) && /\b(?:confidential|privileged|intended (?:only|solely|for)|virus)/i.test(p))).join("\n\n"); return kept.trim() ? kept : t; };
 const HELP = /\b(?:portal|login|log in|dashboard|app|website|link|page)\b[^.\n]{0,50}\b(?:not working|not opening|error|issue|problem|down|unable|fail\w*|block\w*|reset)|\b(?:unable|can'?t|cannot|not able|error|issue|problem|trouble)\b[^.\n]{0,50}\b(?:log ?in|portal|dashboard|payment|book\w*|download|access)|\b(?:commission|payout|incentive)\b|\brefund\b|\b(?:payment|transaction)\b[^.\n]{0,30}\b(?:fail\w*|stuck|pending|deducted|debited|twice|issue)|\b(?:onboard\w*|kyc|agent id|become (?:an? )?(?:agent|partner)|register (?:as|my agency))\b|\b(?:no cost emi|holiday emi|emi (?:plan|option|facility|application|loan)|tnpl|travel now pay later)\b|\bneed (?:your )?(?:help|support|assistance)\b|\bplease (?:help|assist)\b/i;
 const WEAK = /\b(?:sankash|travel\w*|trips?|tours?|tickets?|bookings?|agents?|agency|agencies|partner\w*|insur\w*|polic(?:y|ies)|customers?|clients?|passengers?|pax|itinerary|visa|quotes?|emi)\b/i;
 const ASK = /\?|\b(?:please|kindly|request\w*|need|want|require|could you|can you|help|urgent\w*|asap|waiting|look into|resolve|share|confirm|follow(?:ing)? up)\b/i;
@@ -52,18 +66,19 @@ function route(raw: string, now: Date, group: boolean): Route | null {
   if (CLAIM.test(t) || (INCIDENT.test(t) && !(issue && COVER.test(t)) && (group || (COMPANY.test(t) && !LEAVE.test(t))))) return { queue: "claims", intent: "claim", reason: claimReason(t), sure: true };
   const need = classifyNeed(raw, now);
   if (need.intent === "paid_unissued") return { queue: "issuance", intent: need.intent, reason: need.reason, sure: true };
-  if (issue) return { queue: "issuance", sure: true, ...(need.intent === "correction" || need.intent === "cancellation" || need.intent === "quote" ? { intent: need.intent, reason: need.reason } : { intent: "issuance", reason: "Policy issuance or insurance request" }) };
+  if (CHANGE.test(t)) return { queue: "support", sure: true, ...(need.intent === "correction" || need.intent === "cancellation" ? { intent: need.intent, reason: need.reason } : { intent: "correction", reason: "Policy change or correction" }) };
+  if (issue) return { queue: "issuance", sure: true, ...(need.intent === "quote" ? { intent: need.intent, reason: need.reason } : { intent: "issuance", reason: "Policy issuance or insurance request" }) };
   if (HELP.test(t)) return { queue: "support", sure: true, ...(["payment", "commission", "onboarding", "holiday_emi"].includes(need.intent) ? { intent: need.intent, reason: need.reason } : { intent: "support", reason: "Needs support" }) };
   if (/\bclaims?\b/i.test(t)) return { queue: "claims", intent: "claim", reason: "Claim — wording unclear, please check", sure: false };
   return null;
 }
 
 export function triage(m: Mail, now: Date): Triage {
-  const text = (m.text ?? "").slice(0, 100000), full = `${m.subject ?? ""}\n${text}`, own = stripQuoted(text), subject = (m.subject ?? "").replace(/^((re|fwd?|fw)\s*:\s*)+/i, "");
+  const text = withoutFooter((m.text ?? "").slice(0, 100000)), full = `${m.subject ?? ""}\n${text}`, own = stripQuoted(text), subject = (m.subject ?? "").replace(/^((re|fwd?|fw)\s*:\s*)+/i, "");
   const isReply = /^\s*re\s*:/i.test(m.subject ?? "");
   // The subject of a reply describes the earlier request, so the words this person wrote now come first.
   const said = isReply && own ? own : `${subject}\n${own}`;
-  const base: Triage = { hard: false, keep: false, queue: null, privacy: "private", reason: "", intent: "unknown", tier: "regular", facts: [], unclear: false, ack: false, escalate: null };
+  const base: Triage = { hard: false, keep: false, queue: null, privacy: "private", reason: "", intent: "unknown", tier: "regular", facts: [], unclear: false, guard: false, ack: false, escalate: null };
   const group = m.groups.length > 0, team = m.groups.some((g) => g === "insurance@sankash.in" || g === "support@sankash.in");
   const machine = /no-?reply|do-?not-?reply|notifications?@|alerts?@|mailer@/i.test(m.from ?? "");
   let r = route(said, now, group), context = false;
@@ -71,6 +86,8 @@ export function triage(m: Mail, now: Date): Triage {
   if (noise === "bounce" || noise === "auto_response" || noise === "list_admin" || isTest(full)) return { ...base, hard: true };
   if (isStop(text)) return { ...base, reason: "stop" };
   if (CODE.test(said) && !(HELP.test(said) && !machine)) return { ...base, hard: true };
+  if (EXPENSE.test(said) && !EXPENSE_NOT.test(said)) return { ...base, hard: true };
+  if (SUBSCRIPTION.test(said) && BILLING.test(said) && !CUSTOMER_WORK.test(said.replace(NOT_CLAIM, " "))) return { ...base, hard: true };
   // A loose word in confidential company mail ("claims ratio" in a board deck) is not a customer's claim.
   if (r && !r.sure && !group && SENSITIVE.test(said)) r = null;
   const claim = r?.queue === "claims" && r.sure;
@@ -95,14 +112,16 @@ export function triage(m: Mail, now: Date): Triage {
     : ["critical", "urgent", "callback"].includes(need.tier) ? need.tier : /\burgent(?:ly)?\b|\basap\b/i.test(said) ? "urgent" : queue === "support" ? "support" : "regular";
   const facts: string[] = [];
   if (isClaim && ISSUE.test(said.replace(NOT_CLAIM, " ")) && /\bissue|issuance\b/i.test(said)) facts.push("Also asks for a policy to be issued");
-  if (/\battach|enclos|\bdocuments?\b/i.test(said)) facts.push("Mentions documents");
+  if (!isClaim && /\battach|enclos|\bdocuments?\b/i.test(said)) facts.push("Mentions documents");
   if (findRefs(said).length) facts.push("Quotes a reference");
   if (escalate) facts.push(escalate === "asked" ? "Asks to escalate or complains" : "Has chased before");
   if (!group) facts.push("Arrived by direct email"); if (m.staff) facts.push("Passed on by a colleague");
-  if (sensitive || (health && !isClaim)) facts.push("May contain private details"); if (context) facts.push("Sorted from the earlier message — please check");
-  return { ...base, keep: true, queue, intent: r?.intent ?? "unknown", reason: r?.reason ?? "Possible business request — please sort", tier, facts, unclear: context || review || !r?.sure, ack, escalate,
+  if (!isClaim && (sensitive || health)) facts.push("May contain private details"); if (context) facts.push("Sorted from the earlier message — please check");
+  return { ...base, keep: true, queue, intent: r?.intent ?? "unknown", reason: r?.reason ?? "Possible business request — please sort", tier, facts, unclear: context || review || !r?.sure, guard: !isClaim && (sensitive || health), ack, escalate,
     // The team sees only a clear, clean Support or Issuance request that reached one of their two groups. Everything else starts with the owner.
-    privacy: isClaim ? (!group || sensitive || /medical|hospital|doctor|diagnos|surgery|illness|injur|pregnan|discharge/i.test(full) ? "private" : "claims") : team && !!r && r.sure && !context && !sensitive && !health && !VENDOR.test(said) ? "standard" : "private",
+    // Every clear claim goes to the claims team, however it arrived, because only the fixed facts above are ever kept. What may be the owner's own
+    // cover, or is not clearly a claim, waits for the owner.
+    privacy: isClaim ? (context || !r!.sure || (!group && (machine || m.bulk || PERSONAL.test(said) || OWN_COVER.test(said))) ? "private" : "claims") : team && !!r && r.sure && !context && !sensitive && !health && !VENDOR.test(said) ? "standard" : "private",
     ...(need.callbackAt ? { callbackAt: need.callbackAt } : {}), ...(need.departureAt ? { departureAt: need.departureAt } : {}) };
 }
 export const mailSummary = (t: Pick<Triage, "reason" | "facts">) => [t.reason, ...t.facts].join(". ") + ".";

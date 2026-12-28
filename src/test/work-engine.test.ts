@@ -5,7 +5,6 @@ import { ingest, tick, reconcile, replayMissing, feedHealth, isHumanResponse, ty
 import { DEFAULT_HOURS as H, addWorkingMinutes, deadlines, formatIST, isWorking, parseDueTime } from "../../supabase/functions/_shared/work/sla";
 import { classifyNeed, claimsSignal, mailNoise, redact } from "../../supabase/functions/_shared/work/classify";
 import { buildAiInput, refreshSummary } from "../../supabase/functions/_shared/work/ai";
-import { helloEvents } from "../../supabase/functions/_shared/work/feeds";
 import { groupKey } from "../../supabase/functions/_shared/work/scope";
 
 const T0 = Date.parse("2026-12-23T04:30:00Z"); // Wednesday 10:00 IST
@@ -17,6 +16,10 @@ const put = (ev: Partial<Incoming> & { id: string }, min = 0) => ingest(s, H, { 
   scope: ev.source === "gmail" ? groupKey(ev.mailbox) ?? undefined : ev.source ? undefined : "whatsapp_8102", ...ev } as Incoming, at(min));
 const wa = (id: string, text: string, min = 0, x: Partial<Incoming> = {}) => put({ id, text, thread: "wa:501", phone: "919812300011", name: "Meera Pillai", ...x }, min);
 beforeEach(() => { s = new MemoryStore(); s.supervisors.set("owner-1", "sup-1"); });
+
+// What the WhatsApp reader produces for one verified message.
+const helloEvents = (x: { id: string; ticket: number; at: string; direction: "in" | "out"; automated?: boolean; phone?: string; text: string }): Incoming => ({ source: "whatsapp", scope: "whatsapp_8102", id: "wa:" + x.id, at: x.at,
+  thread: "wa:" + x.ticket, text: x.text, phone: x.phone, kind: x.direction === "in" ? "message" : x.automated ? "auto_message" : "staff_message" });
 
 describe("working hours and response times", () => {
   it("counts only working minutes, in India time", () => {
@@ -182,7 +185,7 @@ describe("claims protection", () => {
   const mail = (id: string, mailbox: string, x: Partial<Incoming> = {}) => put({ source: "gmail", id, mailbox, to: [mailbox], thread: "gm:root-1", email: "kavya@example.com", name: "Kavya Rao",
     subject: "Need help with my policy", text: "Please check my trip details", ...x });
   const hidden = () => { const c = s.cases[0];
-    expect(c).toMatchObject({ classification: "claims", queue: "claims", owner_id: null, display_name: "Restricted case", summary: null, intent: "restricted" });
+    expect(c).toMatchObject({ classification: "claims", queue: "claims", owner_id: null, display_name: "Claim", reason: "Claim — needs review", summary: null, intent: "claim" });
     expect(s.events.filter((e) => e.case_id === c.id).every((e) => e.snippet === null)).toBe(true);
     expect(buildAiInput(c, s.events)).toBeNull(); };
   it("restricts a case when the claims copy arrives second, wiping what was already stored", async () => {
@@ -216,7 +219,7 @@ describe("claims protection", () => {
     expect(s.alerts).toHaveLength(0);
     s.claims = ["claims-1"];
     await tick(s, H, at(501));
-    expect(s.alerts.every((a) => a.recipient_id === "claims-1" && a.body === "Restricted case needs attention")).toBe(true);
+    expect(s.alerts.every((a) => a.recipient_id === "claims-1" && a.body === `Claim ${s.cases[0].reference} needs attention`)).toBe(true);
     expect(JSON.stringify(s.alerts)).not.toMatch(/Kavya|Phuket|Hospital/);
   });
 });
@@ -291,7 +294,7 @@ describe("untrusted hints and distinct requests", () => {
     await wa("a1","Issue policy REQ-112233 for two adults",0,{verified_refs:["REQ-112233"],owner_id:"owner-1"});
     await put({source:"gmail",id:"mid:c-late",mailbox:"support@sankash.in",to:["support@sankash.in"],email:"person@example.com",thread:"gm:late",subject:"Claim form for REQ-112233",text:"Please register my claim"},10);
     expect(s.cases).toHaveLength(1);
-    expect(s.cases[0]).toMatchObject({classification:"claims",owner_id:null,summary:null,display_name:"Restricted case"});
+    expect(s.cases[0]).toMatchObject({classification:"claims",owner_id:null,summary:null,display_name:"Claim"});
     expect(s.events.every(e=>e.snippet===null)).toBe(true);
   });
 });

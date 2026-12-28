@@ -15,7 +15,7 @@ export default function WorkTeam() {
       <p className="text-xs text-muted-foreground">Last 7 days · First human response: {d.first_response_sample ? `${d.first_response_minutes} min (${d.first_response_sample} cases)` : "not measured yet"} · Proven resolution: {d.resolution_sample ? `${d.resolution_minutes} min (${d.resolution_sample} cases)` : "not measured yet"}.</p>
       {d.coverage_gaps > 0 && <p className="text-sm">{d.coverage_gaps} critical arrivals outside staffed hours — missing coverage.</p>}
       <div className="divide-y">{d.owners?.map((o: any) => <Link key={o.owner_id} to={`/ops/work?scope=team&bucket=all&owner=${o.owner_id}`} className="flex items-center justify-between min-h-11 py-3 gap-2 text-sm"><strong>{o.name}</strong><span className="text-muted-foreground">{o.open} pending · {o.overdue} overdue</span></Link>)}</div>
-      {d.restricted?.open > 0 && <p className="text-sm rounded-lg border p-3">Restricted queue: {d.restricted.open} open, {d.restricted.unowned} unowned. {d.restricted.authorised_staff ? "Only the owner and authorised claims staff can open them." : "Owner-only triage; no additional claims staff authorised."}</p>}
+      {d.restricted?.open > 0 && <Link to="/ops/work?scope=claims&bucket=all" className="block min-h-11 text-sm rounded-lg border p-3">{d.restricted.quarantined === undefined ? "Claims" : "Claims and owner review"}: {d.restricted.open} open, {d.restricted.unowned} not taken.</Link>}
     </>}
   </section>;
 }

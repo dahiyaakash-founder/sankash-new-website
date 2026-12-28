@@ -225,6 +225,13 @@
       "when": 1798442507712,
       "tag": "0031_ops_work_missing_case_guard",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1798442978195,
+      "tag": "0032_ops_work_claims_access",
+      "breakpoints": true
     }
   ]
 }

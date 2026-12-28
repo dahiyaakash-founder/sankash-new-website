@@ -4,18 +4,8 @@ import { ingest, mailEventId, tick, reconcile, replayMissing, type Incoming } fr
 import { DEFAULT_HOURS, type Hours } from "./sla.ts";
 import { DatabaseStore } from "./store.ts";
 import { reader, syncMailbox, type Http } from "./gmail.ts";
-import { helloListUrl, helloEvents } from "./feeds.ts";
-import { WHATSAPP, fixedSource, whatsappBinding } from "./scope.ts";
-// Strict zoned ISO or epoch time only. Never guess a timezone for provider timestamps.
-function instant(value: unknown): number | null {
-  if (typeof value === "number" || (typeof value === "string" && /^\d{10}(?:\d{3})?$/.test(value))) {
-    const n = Number(value); return Number.isSafeInteger(n) ? n >= 1e12 && n < 1e13 ? n : n >= 1e9 && n < 1e10 ? n * 1000 : null : null;
-  }
-  if (typeof value === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(value)) {
-    const t = Date.parse(value); return Number.isFinite(t) ? t : null;
-  }
-  return null;
-}
+import { readHello } from "./hello.ts";
+import { fixedSource } from "./scope.ts";
 import { refreshSummary } from "./ai.ts";
 import type { Summarise } from "./ai.ts";
 
@@ -28,46 +18,6 @@ const safe = (error: unknown) => {
   return /^([a-z_]+)(_[0-9]{3})?$/.test(message) ? message.slice(0, 60) : "source_failed";
 };
 async function check<T>(q: PromiseLike<{ data: T; error: unknown }>): Promise<T> { const { data, error } = await q; if (error) throw new Error("work_store_failed"); return data; }
-
-// Uses the project's documented ticket-list endpoint only. It requires full messages, not only last_message; if unavailable it fails closed and marks a gap.
-export async function readHello(http: Http, key: string, since: Date, ownerOf: (agent:number)=>Promise<string|null> = async()=>null): Promise<{ events: Incoming[]; seen: { id: string; at: string }[]; excluded: { id: string; reason: string }[]; review: number }> {
-  const all: Incoming[] = [], excluded: { id: string; reason: string }[] = []; let review = 0;
-  for (const type of ["open", "snooze", "close"]) {
-    for (let page = 0; page < 5; page++) {
-      const url = helloListUrl(String(WHATSAPP.inbox), page * 50).replace("type=open", "type=" + type); // only inbox 8102; the list filter is not trusted, every record is checked below
-      const r = await http(url, { method: "GET", headers: { authkey: key, Accept: "application/json" }, redirect: "error" });
-      if (!r.ok) throw new Error("hello_read_" + r.status);
-      const body = await r.json();
-      if (!Array.isArray(body.chat_channels) || body.success === false) throw new Error("hello_format_unverified");
-      for (const c of body.chat_channels) {
-        // Only inbox 8102 on the SanKash number. Another number, channel or inbox, or a binding that is missing or contradictory, is left out by ticket id alone.
-        const binding = whatsappBinding(c);
-        if (binding !== "ok") { excluded.push({ id: "wa-ticket:" + (Number.isSafeInteger(Number(c.id)) ? Number(c.id) : "unknown"), reason: binding }); if (binding.startsWith("binding_")) review++; continue; }
-        if (c.is_deleted || c.is_blocked) continue;
-        if (!Array.isArray(c.messages)) throw new Error("hello_full_history_unavailable");
-        const owner = c.assignee_type === "agent" && Number.isInteger(Number(c.assignee_id)) ? await ownerOf(Number(c.assignee_id)) : null;
-        for (const m of c.messages) {
-          const at = instant(m.created_at ?? m.timestamp), id = m.id ?? m.message_id;
-          if (at == null || id == null || !["client", "agent", "system"].includes(m.by ?? m.sender_type)) throw new Error("hello_message_unverified");
-          if (at < since.getTime()) continue;
-          // A campaign, an internal note or a delivery/read status is never a customer reply or a human response.
-          const sort = String(m.type ?? m.message_type ?? "").toLowerCase(), campaign = m.campaign_id != null || /campaign|broadcast|template/.test(sort);
-          const skip = m.is_note === true || /note/.test(sort) ? "internal_note" : /status|receipt|deliver/.test(sort) ? "delivery_status" : campaign && (m.by ?? m.sender_type) === "client" ? "campaign_not_reply" : null;
-          if (skip) { excluded.push({ id: "wa:" + id, reason: skip }); continue; }
-          const text = typeof m.message?.text === "string" ? m.message.text : typeof m.text === "string" ? m.text : "";
-          const ev = helloEvents({ id: String(id), ticket: Number(c.id), at: new Date(at).toISOString(), direction: (m.by ?? m.sender_type) === "client" ? "in" : "out",
-            automated: (m.by ?? m.sender_type) === "system" || m.automated === true || campaign, phone: c.customer_number, name: c.customer_name, text, agent_user: (m.by ?? m.sender_type)==="agent" && Number.isInteger(Number(m.agent_id)) ? await ownerOf(Number(m.agent_id)) ?? undefined : undefined });
-          if(ev.kind==="message")ev.owner_id=owner;
-          all.push(ev);
-        }
-      }
-      if (body.chat_channels.length < 50) break;
-      if (page === 4 && Number(body.total_ticket_count) > 250) throw new Error("hello_page_gap");
-    }
-  }
-  all.sort((a, b) => a.at.localeCompare(b.at));
-  return { events: all, excluded, review, seen: [...all.map((e) => ({ id: e.id, at: e.at })), ...excluded.map((x) => ({ id: x.id, at: since.toISOString() }))] };
-}
 
 export async function runWork(db: any, dep: Dependencies): Promise<{ result: string; sources?: Record<string, { ok: boolean; new: number; duplicates: number; excluded: number; error?: string }>; alerts?: number }> {
   const setting = await check<any>(db.from("work_settings").select("*").eq("id", true).single());
@@ -99,7 +49,7 @@ export async function runWork(db: any, dep: Dependencies): Promise<{ result: str
           // What was read in full is filed now; the unread part is repeated from the same position next time.
           note = partial ? "gmail_partial_read" : out.older === "paused" ? "older_mail_paused" : null;
         } else {
-          const key = dep.helloKey(); if (!key) throw new Error("not_connected");
+          const key = dep.helloKey(); if (!key) throw new Error("hello_permission_missing");
           const since = new Date(Math.max(new Date(src.activation_at).getTime(), new Date(src.last_good_sync_at ?? src.activation_at).getTime() - 120000));
           const out = await readHello(dep.http, key, since, agent=>check<string|null>(db.rpc("work_hello_owner",{_agent:agent}))); events = out.events; seen = out.seen; excluded = out.excluded; review = out.review; cursor = now.toISOString();
         }

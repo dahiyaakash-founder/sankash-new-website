@@ -67,7 +67,7 @@ export function classifyNeed(raw: string, now: Date, sourceType?: string, mailbo
   const soon = /\b(tonight|today|in \d{1,2} hours?|tomorrow)\b/.test(t) && /\b(fly|flying|flight|depart|departure|travel+ing|leaving|trip starts?)\b/.test(t);
   if (soon) return { ...base, intent: base.intent === "unknown" ? "urgent_departure" : base.intent, tier: "urgent", reason: "Departure within 24 hours", departureAt: new Date(now.getTime() + (/tomorrow/.test(t) ? 24 : 8) * 3600000) };
   if (/urgent.{0,40}(correction|change)|(name|date|passport|dob).{0,20}(correction|wrong|mistake|incorrect)/.test(t))
-    return { ...base, intent: "correction", queue: "issuance", tier: "urgent", reason: "Urgent policy correction" };
+    return { ...base, intent: "correction", queue: "support", tier: "urgent", reason: "Urgent policy correction" };
   if (/call\s*(me|back|us)|callback|give me a call|please call|can (you|someone) call/.test(t))
     return { ...base, intent: /emi|tnpl|holiday/.test(t) ? "holiday_emi" : /insurance|policy/.test(t) ? "insurance_quote" : /onboard/.test(t) ? "onboarding" : base.intent === "unknown" ? "callback" : base.intent,
       queue: /emi|tnpl|holiday/.test(t) ? "sales" : /insurance|policy/.test(t) ? "issuance" : /onboard/.test(t) ? "onboarding" : base.queue,
@@ -77,7 +77,7 @@ export function classifyNeed(raw: string, now: Date, sourceType?: string, mailbo
   if (/payment (failed|link|issue|pending)|transaction failed|refund|charged twice/.test(t)) return { intent: "payment", queue: "payments", tier: "support", reason: "Payment question" };
   if (/commission|payout|incentive/.test(t)) return { intent: "commission", queue: "support", tier: "support", reason: "Commission question" };
   if (/onboard|register|sign ?up|become (an? )?(agent|partner)|kyc|agent id/.test(t)) return { intent: "onboarding", queue: "onboarding", tier: "support", reason: "Agent onboarding" };
-  if (/cancel/.test(t)) return { intent: "cancellation", queue: "issuance", tier: "regular", reason: "Cancellation request" };
+  if (/cancel/.test(t)) return { intent: "cancellation", queue: "support", tier: "regular", reason: "Cancellation request" };
   if (/emi|tnpl|travel now pay later|holiday|package|loan/.test(t)) return { intent: "holiday_emi", queue: "sales", tier: "regular", reason: "Holiday EMI enquiry" };
   if (/insurance|policy|issue|issuance|cover/.test(t)) return { intent: "insurance_quote", queue: "issuance", tier: "regular", reason: "Travel insurance request" };
   if (/login|portal|not working|error|help|support|unable/.test(t)) return { intent: "support", queue: "support", tier: "support", reason: "Needs support" };

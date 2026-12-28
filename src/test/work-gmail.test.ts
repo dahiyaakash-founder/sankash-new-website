@@ -9,9 +9,9 @@ import { MemoryStore } from "./work/memory-store";
 const ACT = "2026-12-23T04:30:00Z", now = new Date("2026-12-23T06:00:00Z"), sec = (s: Date | string) => Math.floor(new Date(s).getTime()/1000);
 const m = (id: string, text: string, heads: Record<string,string> = {}, mins = 5, labels: string[] = []) => ({ id, labelIds: labels, internalDate: String(Date.parse(ACT)+mins*60000),
   payload: { mimeType: "text/plain", body: { data: btoa(text) }, headers: Object.entries({"Message-ID": `<${id}@synthetic.example>`, From: "Person <requester@synthetic.example>", To: "desk@company.example", ...heads}).map(([name,value])=>({name,value})) }});
-type Options = { account?: any; pages?: string[][]; pageFailure?: boolean; batchFailure?: boolean; drop?: string; extra?: any; badToken?: boolean; olderFailure?: boolean };
+type Options = { account?: any; pages?: string[][]; pageFailure?: boolean; batchFailure?: boolean; drop?: string; extra?: any; badToken?: boolean; olderFailure?: boolean; threadFailure?: boolean; busy?: boolean; byTime?: boolean };
 function gateway(box: Record<string,any>, o: Options={}) {
- const calls: string[] = []; const read: string[] = [];
+ const calls: string[] = [], read: string[] = [], threads: string[] = []; let retried=false;
  const http: Http = async (url, init) => {
   expect(init.redirect).toBe("error"); expect(allowed(init.method,url,init.body)).toBe(true);
   calls.push(init.method+" "+url); const json=(x:any,status=200)=>Response.json(x,{status});
@@ -20,16 +20,19 @@ function gateway(box: Record<string,any>, o: Options={}) {
    const p=new URL(url).searchParams, i=Number(p.get("pageToken")||0), q=p.get("q")!;
    if(o.badToken&&i)return json({},400); if(o.pageFailure&&i)return json({},503);
    const before=Number(/before:(\d+)/.exec(q)![1]); if(o.olderFailure&&before<sec(now))return json({},503);
-   const pages=o.pages ?? [Object.keys(box)]; return json({messages:(pages[i]??[]).map(id=>({id})), ...(i+1<pages.length?{nextPageToken:String(i+1)}:{})});
+   const from=Number(/after:(\d+)/.exec(q)![1]), pages=o.pages ?? [Object.keys(box).filter(id=>!o.byTime||(Number(box[id].internalDate)/1000>from&&Number(box[id].internalDate)/1000<before))]; return json({messages:(pages[i]??[]).map(id=>({id})), ...(i+1<pages.length?{nextPageToken:String(i+1)}:{})});
   }
   if(url===BATCH){
    if(o.batchFailure)return json({},500);
    const ids=[...init.body!.matchAll(/messages\/([A-Za-z0-9_-]+)\?/g)].map(x=>x[1]);read.push(...ids);
-   const out=ids.filter(id=>id!==o.drop).map(id=>box[id]);if(o.extra)out.push(o.extra);
+   if(init.body!.includes("/me/threads/")){const t=[...init.body!.matchAll(/threads\/([A-Za-z0-9_-]+)\?/g)].map(x=>x[1]);threads.push(...t);
+    return new Response(t.map(id=>`--test\r\nContent-Type: application/http\r\n\r\nHTTP/1.1 ${o.threadFailure?503:200} X\r\n\r\n${JSON.stringify({id,messages:Object.values(box).filter((x:any)=>x.threadId===id)})}\r\n`).join("")+"--test--",{headers:{"Content-Type":"multipart/mixed; boundary=test"}});}
+   const busy=o.busy&&!retried;retried=true;
+   const out=ids.filter((id,i)=>id!==o.drop&&!(busy&&i%2)).map(id=>box[id]);if(o.extra)out.push(o.extra);
    return new Response(out.map(x=>`--test\r\nContent-Type: application/http\r\n\r\nHTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n${JSON.stringify(x)}\r\n`).join("")+"--test--",{headers:{"Content-Type":"multipart/mixed; boundary=test"}});
   }throw Error("unmocked request");
  };
- return {r:reader(http,"synthetic-key","synthetic-key"),calls,read};
+ return {r:reader(http,"synthetic-key","synthetic-key",async()=>{}),calls,read,threads};
 }
 const src=(cursor: string|null=null)=>({cursor,activation_at:ACT});
 const put=async(s:MemoryStore,x:any)=>{const ev=normalise(x,new Date(ACT));return ev?await ingest(s,H,ev,now):{result:"excluded",reason:"not_business"};};
@@ -64,12 +67,11 @@ describe("content route, never category by recipient",()=>{
   it(`issuance CC'd to claims stays issuance ${groups.join("+")||"direct"}`,()=>expect(local("Please issue travel insurance for two adults",{groups})).toMatchObject({keep:true,queue:"issuance"}));
  }
  it("keeps direct, sensitive, ambiguous and possibly medical cover requests with the owner",()=>{
-  expect(local("Please register my claim, medical bills attached",{groups:["support@sankash.in"]})).toMatchObject({queue:"claims",privacy:"private"});
+  expect(local("Please register my motor insurance claim")).toMatchObject({queue:"claims",privacy:"private"}); // may be the owner's own cover
   expect(local("Portal login not working")).toMatchObject({queue:"support",privacy:"private"});
   expect(local("Please issue travel insurance, confidential client details",{groups:["insurance@sankash.in"]})).toMatchObject({queue:"issuance",privacy:"private"});
   expect(local("Please look into our passenger's travel matter",{groups:["support@sankash.in"]})).toMatchObject({keep:true,queue:"general",privacy:"private",unclear:true});
   expect(local("Need travel insurance; does it cover pre-existing medical illness?")).toMatchObject({queue:"issuance",privacy:"private"});
-  expect(local("Please register my insurance claim",{groups:[]})).toMatchObject({queue:"claims",privacy:"private"});
  });
  it("uses current unquoted words before an old claim subject or quoted request",()=>{
   expect(local("Please issue a new travel policy\nOn yesterday someone wrote:\n> Please register my claim",{subject:"Re: Claim status",groups:["support@sankash.in"]})).toMatchObject({queue:"issuance"});
@@ -83,14 +85,14 @@ describe("content route, never category by recipient",()=>{
   it("leaves nonbusiness mail without individual records: "+text.split(" ").slice(0,3).join(" "),async()=>{
    const s=new MemoryStore();s.owner="owner-only";await put(s,m("private01",text,{Subject:text}));expect(s.cases).toHaveLength(0);expect(s.events).toHaveLength(0);expect(s.contacts.size).toBe(0);
   });
- it("does not reject a legitimate machine cancellation request merely for noreply",()=>expect(local("Please cancel the travel insurance policy",{from:"noreply@partner.example",subject:"Policy cancellation request"})).toMatchObject({keep:true,queue:"issuance"}));
+ it("does not reject a legitimate machine cancellation request merely for noreply",()=>expect(local("Please cancel the travel insurance policy",{from:"noreply@partner.example",subject:"Policy cancellation request"})).toMatchObject({keep:true,queue:"support"}));
 });
 
 describe("case privacy and replies",()=>{
  it("uses sanitized facts only, never raw email text, subject, identifiers or participant names in cases, events or AI",async()=>{
   const s=new MemoryStore();s.owner="owner-only";
   await put(s,m("claim001","Please update my insurance claim status. Patient Synthetic Alice is in Test Hospital. Policy POL-123456",{From:"Private Person <requester@synthetic.example>"}));
-  expect(s.cases[0]).toMatchObject({queue:"claims",classification:"private",owner_id:"owner-only",display_name:"Email request"});
+  expect(s.cases[0]).toMatchObject({queue:"claims",classification:"claims",owner_id:null,display_name:"Claim",reason:"Claim — asks for status"});
   expect(JSON.stringify([s.cases,s.events])).not.toMatch(/Synthetic Alice|Test Hospital|Patient|Private Person|POL-123456|requester@/);
   expect(buildAiInput(s.cases[0],s.events)).toBeNull();
   let called=false;await refreshSummary(s,s.cases[0],async()=>{called=true;return {}},now);expect(called).toBe(false);
@@ -126,7 +128,7 @@ describe("case privacy and replies",()=>{
  });
  it("unseen replies remain unknown, escalations dedupe and go only to the owner on private work",async()=>{
   const s=new MemoryStore();s.owner="owner-only";s.claims=["claims-reader"];
-  await put(s,m("direct02","Third reminder: please update my claim status"));
+  await put(s,m("direct02","Third reminder: please issue travel insurance"));
   await tick(s,H,new Date(Date.parse(ACT)+5*3600000));const n=s.alerts.length;expect(n).toBeGreaterThan(0);
   expect(s.alerts.every(a=>a.recipient_id==="owner-only")).toBe(true);
   expect(s.alerts.some(a=>a.body.includes("missed response"))).toBe(false);expect(s.cases[0].first_human_response_at).toBeNull();
@@ -199,4 +201,73 @@ it("precise email commitments are facts only, remind before due and escalate onc
  await tick(s,H,new Date(Date.parse(ACT)+15*60000));expect(s.alerts.some(a=>a.kind==="commitment_reminder")).toBe(true);
  await tick(s,H,new Date(Date.parse(ACT)+60*60000));expect(s.commitments[0].state).toBe("missed");expect(s.alerts.some(a=>a.kind==="commitment_escalated")).toBe(true);
  const n=s.alerts.length;await tick(s,H,new Date(Date.parse(ACT)+60*60000));expect(s.alerts).toHaveLength(n);expect(s.alerts.every(a=>a.recipient_id==="owner-only")).toBe(true);
+});
+
+describe("owner decisions: claims for the approved team, and corrected sorting",()=>{
+ const G=["support@sankash.in"];
+ it("lets every clear claim through to the claims team however it arrived, as fixed safe facts and unassigned",async()=>{
+  for(const heads of [{},{To:"support@sankash.in"},{To:"insuranceclaims@sankash.in"}] as Record<string,string>[]){
+   const s=new MemoryStore();s.owner="owner-only";s.claims=["claims-a"];
+   await put(s,m("teamclaim","Please register my insurance claim. Patient Synthetic Alice, surgery at Test Hospital, bank account 123456789012",heads));
+   expect(s.cases[0]).toMatchObject({queue:"claims",classification:"claims",owner_id:null,display_name:"Claim",reason:"Claim — new claim to register"});
+   expect(JSON.stringify([s.cases,s.events])).not.toMatch(/Alice|surgery|Hospital|123456789012|attach|document/i);
+  }
+ });
+ it("alerts the claims team while nobody has it, then the handler, with the owner on escalation",async()=>{
+  const s=new MemoryStore();s.owner="owner-only";s.claims=["claims-a","claims-b"];await put(s,m("alertclaim","Please register my insurance claim"));
+  await tick(s,H,new Date(Date.parse(ACT)+25*60000));expect(new Set(s.alerts.map(a=>a.recipient_id))).toEqual(new Set(["claims-a","claims-b","owner-only"]));
+  s.alerts=[];s.cases[0].owner_id="claims-b";await tick(s,H,new Date(Date.parse(ACT)+5*3600000));
+  expect(new Set(s.alerts.map(a=>a.recipient_id))).toEqual(new Set(["claims-b","owner-only"]));
+ });
+ it("treats cancellation, endorsement and a date of birth correction as Support",()=>{
+  for(const text of ["Please cancel the travel insurance policy","Kindly endorse the policy with the new passport","Date of birth correction needed in the policy","The DOB is wrong on the certificate, please correct it","Please issue an endorsement for the policy","Name is misspelt in the insurance, please change the name"])
+   expect(local(text,{groups:["insurance@sankash.in"]}),text).toMatchObject({keep:true,queue:"support",privacy:"standard"});
+  expect(local("Please issue travel insurance for two adults",{groups:["insurance@sankash.in"]})).toMatchObject({queue:"issuance"});
+ });
+ it("leaves out an unrelated subscription bill and an employee expense claim, but keeps medical expense claims",()=>{
+  for(const text of ["Your subscription payment failed. Update your card to renew","Please approve my travel expense claim for last month","Expense claims for the office team are pending, please process","Please reimburse my cab and meals"])
+   for(const groups of [[],G])expect(local(text,{groups}),text).toMatchObject({hard:true,keep:false});
+  expect(local("Please process my medical expense claim under the policy",{groups:G})).toMatchObject({queue:"claims",privacy:"claims"});
+  expect(local("Payment failed on the portal for my booking",{groups:G})).toMatchObject({queue:"support"});
+ });
+ it("does not hide a valid group support request only because the claims team is copied",()=>{
+  for(const extra of ["Claims team is in CC","claims team in cc","The claims team is also copied","Claims Team <insuranceclaims@sankash.in> in cc"])
+   expect(local("Portal login is not working, please help. "+extra,{groups:[...G,"insuranceclaims@sankash.in"]}),extra).toMatchObject({queue:"support",privacy:"standard"});
+  expect(local("Portal login is not working\n\nThis email is confidential and intended only for the addressee.",{groups:G})).toMatchObject({queue:"support",privacy:"standard"});
+ });
+ it("an unclear follow-up never takes a case away from the team or a claim from its handler",async()=>{
+  const s=new MemoryStore();s.owner="owner-only";s.claims=["claims-a"];
+  await put(s,m("teamcase1","Portal login is not working",{To:"support@sankash.in"}));await put(s,m("followup1","Any update? Please check",{References:"<teamcase1@synthetic.example>",Subject:"Re: Portal"},10));
+  expect(s.cases).toHaveLength(1);expect(s.cases[0].classification).toBe("standard");
+  await put(s,m("teamclaim2","Please register my insurance claim"));s.cases[1].owner_id="claims-a";
+  await put(s,m("followup2","Please check, confidential details inside",{References:"<teamclaim2@synthetic.example>",Subject:"Re: my claim"},12));
+  expect(s.cases[1]).toMatchObject({classification:"claims",owner_id:"claims-a"});
+ });
+});
+
+describe("a reply that was read before its older request",()=>{
+ const at=(mins:number)=>mins, reply={From:"Owner <akash@sankash.in>",To:"requester@synthetic.example",References:"<parent001@synthetic.example>",Subject:"Re: Request"};
+ const box=()=>({reply0001:{...m("reply0001","Sent the details",reply,at(20),["SENT"]),threadId:"threadaaa"},parent001:{...m("parent001","Please issue travel insurance",{},-1000),threadId:"threadaaa"},
+  dinner001:{...m("dinner001","Dinner with family tonight?",{},-900),threadId:"threadbbb"},aside0001:{...m("aside0001","Dinner with family tonight?",{References:"<parent001@synthetic.example>"},-800),threadId:"threadaaa"}});
+ it("sorts new and older mail together, and re-reads only the conversation of a confirmed request",async()=>{
+  const s=new MemoryStore();s.owner="owner-only";const b:any=box();
+  const first=await syncMailbox(gateway(b,{byTime:true}).r,src(),now,2,0);for(const e of first.events)await ingest(s,H,e,now);
+  expect(s.cases).toHaveLength(0);expect(s.events).toHaveLength(0); // the reply alone is nobody's and leaves no trace
+  const later=new Date(now.getTime()+7*3600000),g=gateway(b,{byTime:true});const second=await syncMailbox(g.r,src(first.cursor),later,2,1);
+  expect(g.threads).toEqual(["threadaaa"]);for(const e of second.events)await ingest(s,H,e,later);
+  expect(s.cases).toHaveLength(1);expect(s.cases[0]).toMatchObject({historic:true});expect(s.cases[0].first_human_response_at).toBe(new Date(Date.parse(ACT)+20*60000).toISOString());
+  expect(s.events).toHaveLength(2);for(const e of second.events)await ingest(s,H,e,later);expect(s.events).toHaveLength(2);
+ });
+ it("keeps the older position when that conversation cannot be read, and refuses conversations it has not seen",async()=>{
+  const g=gateway(box(),{byTime:true,threadFailure:true});const out=await syncMailbox(g.r,src(),now,2,1);expect(out.older).toBe("paused");expect(JSON.parse(out.cursor!).back).toBeNull();
+  await expect(g.r.threads(["threadzzz"])).rejects.toThrow("blocked_request");
+ });
+ it("a late-found reply does not cancel the deadline of the customer's newer message",async()=>{
+  const s=new MemoryStore();s.owner="owner-only";const b:any=box();
+  await put(s,m("newer0001","Please issue travel insurance, still waiting",{References:"<parent001@synthetic.example>",Subject:"Re: Request"},40));const due=s.cases[0].first_response_due_at;
+  await put(s,b.reply0001);expect(s.cases[0].first_human_response_at).not.toBeNull();expect(s.cases[0].next_action_due_at).toBe(due);expect(s.cases[0].escalation_reason).toBe("chased");
+ });
+ it("asks again for the parts of a batch the provider turned away",async()=>{
+  const g=gateway({page0001:m("page0001","Please issue policy"),page0002:m("page0002","Portal login not working")},{busy:true});const out=await syncMailbox(g.r,src(),now,1,0);expect(out.failed).toBe(0);expect(out.events).toHaveLength(2);
+ });
 });

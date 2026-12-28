@@ -1872,13 +1872,6 @@ export type Database = {
             foreignKeyName: "work_alerts_case_id_fkey"
             columns: ["case_id"]
             isOneToOne: false
-            referencedRelation: "work_queue"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "work_alerts_case_id_fkey"
-            columns: ["case_id"]
-            isOneToOne: false
             referencedRelation: "work_scoped_cases"
             referencedColumns: ["id"]
           },
@@ -2066,13 +2059,6 @@ export type Database = {
             foreignKeyName: "work_cases_merged_into_fkey"
             columns: ["merged_into"]
             isOneToOne: false
-            referencedRelation: "work_queue"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "work_cases_merged_into_fkey"
-            columns: ["merged_into"]
-            isOneToOne: false
             referencedRelation: "work_scoped_cases"
             referencedColumns: ["id"]
           },
@@ -2151,13 +2137,6 @@ export type Database = {
             foreignKeyName: "work_commitments_case_id_fkey"
             columns: ["case_id"]
             isOneToOne: false
-            referencedRelation: "work_queue"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "work_commitments_case_id_fkey"
-            columns: ["case_id"]
-            isOneToOne: false
             referencedRelation: "work_scoped_cases"
             referencedColumns: ["id"]
           },
@@ -2188,13 +2167,6 @@ export type Database = {
             columns: ["case_id"]
             isOneToOne: true
             referencedRelation: "work_cases"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "work_contacts_case_id_fkey"
-            columns: ["case_id"]
-            isOneToOne: true
-            referencedRelation: "work_queue"
             referencedColumns: ["id"]
           },
           {
@@ -2276,13 +2248,6 @@ export type Database = {
             foreignKeyName: "work_events_case_id_fkey"
             columns: ["case_id"]
             isOneToOne: false
-            referencedRelation: "work_queue"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "work_events_case_id_fkey"
-            columns: ["case_id"]
-            isOneToOne: false
             referencedRelation: "work_scoped_cases"
             referencedColumns: ["id"]
           },
@@ -2334,13 +2299,6 @@ export type Database = {
             foreignKeyName: "work_links_case_id_fkey"
             columns: ["case_id"]
             isOneToOne: false
-            referencedRelation: "work_queue"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "work_links_case_id_fkey"
-            columns: ["case_id"]
-            isOneToOne: false
             referencedRelation: "work_scoped_cases"
             referencedColumns: ["id"]
           },
@@ -2349,6 +2307,7 @@ export type Database = {
       work_settings: {
         Row: {
           ai_enabled: boolean
+          claims_activated_at: string | null
           id: boolean
           sla: Json
           timezone: string
@@ -2360,6 +2319,7 @@ export type Database = {
         }
         Insert: {
           ai_enabled?: boolean
+          claims_activated_at?: string | null
           id?: boolean
           sla?: Json
           timezone?: string
@@ -2371,6 +2331,7 @@ export type Database = {
         }
         Update: {
           ai_enabled?: boolean
+          claims_activated_at?: string | null
           id?: boolean
           sla?: Json
           timezone?: string
@@ -2595,36 +2556,7 @@ export type Database = {
           updated_at: string | null
           website_handoff: boolean | null
         }
-        Relationships: [
-          {
-            foreignKeyName: "work_cases_lead_id_fkey"
-            columns: ["lead_id"]
-            isOneToOne: false
-            referencedRelation: "leads"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "work_cases_merged_into_fkey"
-            columns: ["merged_into"]
-            isOneToOne: false
-            referencedRelation: "work_cases"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "work_cases_merged_into_fkey"
-            columns: ["merged_into"]
-            isOneToOne: false
-            referencedRelation: "work_queue"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "work_cases_merged_into_fkey"
-            columns: ["merged_into"]
-            isOneToOne: false
-            referencedRelation: "work_scoped_cases"
-            referencedColumns: ["id"]
-          },
-        ]
+        Relationships: []
       }
       work_scoped_cases: {
         Row: {
@@ -2802,13 +2734,6 @@ export type Database = {
             columns: ["merged_into"]
             isOneToOne: false
             referencedRelation: "work_cases"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "work_cases_merged_into_fkey"
-            columns: ["merged_into"]
-            isOneToOne: false
-            referencedRelation: "work_queue"
             referencedColumns: ["id"]
           },
           {
@@ -3039,9 +2964,81 @@ export type Database = {
         Args: { _lead_id: string; _lease: string; _mode: string }
         Returns: boolean
       }
+      work_activate_claims: { Args: { _users: string[] }; Returns: number }
       work_alert_read: { Args: { _id: string }; Returns: boolean }
+      work_can_act: {
+        Args: { _classification: string; _owner: string; _uid: string }
+        Returns: boolean
+      }
       work_case_in_scope: { Args: { _case: string }; Returns: boolean }
+      work_claim_detail: { Args: { _case: string }; Returns: Json }
+      work_claim_last_reply: { Args: { _case: string }; Returns: string }
       work_claim_worker: { Args: never; Returns: string }
+      work_claims_member: { Args: { _uid: string }; Returns: boolean }
+      work_claims_members: { Args: never; Returns: string[] }
+      work_claims_safe: {
+        Args: never
+        Returns: {
+          ambiguity_note: string | null
+          ambiguous: boolean
+          attempts: number
+          channels: string[]
+          classification: string
+          coverage_gap: boolean
+          created_at: string
+          departure_at: string | null
+          display_name: string
+          escalation_level: number
+          escalation_reason: string | null
+          evidence_refs: string[]
+          first_human_response_at: string | null
+          first_response_due_at: string | null
+          has_email: boolean
+          has_phone: boolean
+          hello_channel_id: number | null
+          historic: boolean
+          id: string
+          in_scope: boolean | null
+          intent: string
+          last_inbound_at: string | null
+          lead_id: string | null
+          management_due_at: string | null
+          merged_into: string | null
+          milestones: string[]
+          next_action: string
+          next_action_due_at: string | null
+          origin: string
+          origin_hint: string | null
+          out_of_hours: boolean
+          owner_id: string | null
+          phone_tail: string | null
+          promised_at: string | null
+          queue: string
+          reason: string
+          received_at: string
+          reference: string
+          resolution_kind: string | null
+          resolution_ref: string | null
+          resolved_at: string | null
+          sales_suppressed: boolean
+          source_key: string | null
+          state: string
+          summary: string | null
+          summary_event_count: number
+          summary_source: string | null
+          supervisor_due_at: string | null
+          thread_keys: string[]
+          tier: string
+          updated_at: string
+          website_handoff: boolean
+        }[]
+        SetofOptions: {
+          from: "*"
+          to: "work_cases"
+          isOneToOne: false
+          isSetofReturn: true
+        }
+      }
       work_commitment_update: {
         Args: { _due?: string; _id: string; _state?: string }
         Returns: boolean
@@ -3104,6 +3101,7 @@ export type Database = {
       work_safety_status: { Args: never; Returns: Json }
       work_scrub_case: { Args: { _case: string }; Returns: boolean }
       work_sensitive_text: { Args: { _text: string }; Returns: boolean }
+      work_take_claim: { Args: { _case: string }; Returns: boolean }
       work_team_summary: { Args: never; Returns: Json }
       work_verify_evidence: {
         Args: {
