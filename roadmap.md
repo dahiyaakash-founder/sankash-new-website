@@ -15,6 +15,6 @@
 
 ## Release candidate (28 Dec 2026)
 - [x] Claims access for the approved nine, one-time activation, sorting corrections, late replies, WhatsApp reader, live Gmail rehearsal.
-- [ ] Waiting: MSG91 read permission for Hello records and history (401 today).
+- [ ] Waiting: MSG91 read permission for Hello records and history (401 today). The message report covers customer messages meanwhile, with known gaps.
 - [ ] Waiting: the 5-minute scheduled job and its private caller check, to be created in the main project chat after accepting.
 - [ ] Waiting: approval to accept, then the operator steps in services/ops-work/README.md.

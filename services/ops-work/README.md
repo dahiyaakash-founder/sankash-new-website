@@ -13,12 +13,15 @@ This section supersedes everything below where they differ. Nothing is live: sou
 - **Partly refused batches** are asked for again (the first live rehearsal showed 115 refused parts of about 412; after the fix, none).
 - **WhatsApp reader** (`_shared/work/hello.ts`): list by `cc_inboxes=65514`, rows from any other or shared inbox are dropped unopened and unrecorded; the conversation record must then show exactly one inbox, 8102, channel WhatsApp and number 919289306006 before history is read. Each history row must match that channel and company 596212 and carry its own id and time. Text and attachments count (an attachment is only flagged, never fetched); no sender means the customer, a numeric sender means an agent. Notes, activity, deleted, automated, template, echo and receipt rows are never messages; an unknown type marks coverage partial. A full history page newer than the last check is marked as a gap.
 
+- **WhatsApp report fallback** (`_shared/work/report.ts`): while Hello history is refused, customer messages are read from MSG91's documented report `GET /api/v5/report/logs/wa` with the existing `MSG91_AUTHKEY`, for number 919289306006 only, at most three Indian days, with yesterday always read again. Each person must match exactly one ticket whose single inbox is 8102; otherwise nothing is filed, it is shown as a gap and tried again. Only a one-way hash of the message id is stored, because the original contains the phone number. Attachments are only flagged. Delivery rows never count as replies, so reply coverage is unknown and inbound coverage always partial. The first reader used is remembered; history and report are never mixed. To change over, an operator sets a new `activation_at` and clears `sync_cursor` for `whatsapp_8102`.
+
 ## Evidence
 
-- Offline: `bun run test -- --maxWorkers=2` 33 files / 303 tests; `deno check supabase/functions/ops-work-sync/index.ts`; `bun run build`.
+- Offline: `bun run test -- --maxWorkers=2` 34 files / 309 tests; `deno check supabase/functions/ops-work-sync/index.ts`; `bun run build`.
 - This draft's own database, invented accounts: `tests/claims-access.py`, `tests/mail-privacy.py`. Phone and desktop (360, 390, 1280): `tests/claims-browser.py`.
 - **Live Gmail, in memory, counts only** (`rehearsal.ts`, 7 days plus one older page): account verified; 540 messages read, 0 failed; 154 requests found, 286 not business; 20 with a verified reply; filing everything a second time changed nothing (no new case, message or reply). Clear claims 12, claims for the owner 6. No address or message text in what would be stored. Correctness of each individual sorting decision was **not** reviewed, because contents were not displayed.
-- **Live WhatsApp:** the account key can list the inbox (five of five sampled rows showed inbox 8102, channel WhatsApp). The number is not in that list. The record and history service answered **401** to that key, so number, history and replies are **not verified**. The reader stops with `hello_permission_missing`.
+- **Live WhatsApp:** the account key can list the inbox (five of five sampled rows showed inbox 8102, channel WhatsApp). The number is not in that list. The record and history service answered **401** to that key, so number, history and replies are **not verified**. The history reader stops with `hello_permission_missing`.
+- **Live WhatsApp report, in memory, counts only (28 Dec 2026):** status 200; 81 rows in three days, all for our number, 32 inbound. 24 were filed in 8 cases, each matched to one inbox 8102 ticket; 3 of an unsupported type and 1 reaction were left out. Indian time confirmed against Hello message times. A second sync added nothing. **Hello showed 2 newer customer messages that the report did not contain**, so the report is not complete and must not be treated as such.
 
 ## After accepting — operator steps, in order
 
@@ -47,7 +50,11 @@ Accepting applies migrations 0020–0032 and brings no example data, logins or g
    ```
    Then: one approved user sees a claim without contact, takes it, sees the contact; a second user cannot; a real new email appears after one more check.
 7. **Every 5 minutes (288 runs a day): not built or scheduled.** Native Jobs exist for React + Vite apps like this one (https://docs.lovable.dev/features/jobs). They are created by asking in the project chat; the Jobs screen only reviews, enables and disables them. The documentation does not say whether a draft can create one, so do it in the main project after accepting. Ask for one job named `ops-work-sync` every 5 minutes, starting disabled, with Lovable's own job credential check (`authenticateCronRequest`, stored by Lovable as `LOVABLE_CRON_SECRET`) added to the function beside the owner check. Enable it only after step 6 passes, then confirm two runs five minutes apart. Until then email is read only when the owner presses Sync now.
-8. WhatsApp: MSG91 must issue a read identity for Hello records and history, limited to inbox 8102. Save it as `MSG91_OPS_READ_SESSION`. Do **not** use `MSG91_WEBSITE_SERVICE_AGENT` (filling it changes the live website desk), a staff login or browser session. Run `rehearsal.ts` again; only after it reports the binding verified, enable `whatsapp_8102` as in step 4.
+8. WhatsApp through the report, after email works:
+   ```sql
+   UPDATE public.work_sources SET connected = true, enabled = true, activation_at = now() WHERE key = 'whatsapp_8102';
+   ```
+   Press **Sync now**. "Some messages are missing" is expected at times: check those chats in Hello. Staff replies in Hello are not seen, so record outcomes in My work. For full history, MSG91 must issue a read identity for Hello records and history, limited to inbox 8102; save it as `MSG91_OPS_READ_SESSION` and change over as described above. Do **not** use `MSG91_WEBSITE_SERVICE_AGENT` (filling it changes the live website desk), a staff login or browser session.
 
 Switch off at any time: `UPDATE public.work_settings SET workers_enabled = false WHERE id;`
 

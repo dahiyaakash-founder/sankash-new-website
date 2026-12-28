@@ -1,0 +1,88 @@
+// Fallback for the same WhatsApp inbox while Hello conversation history cannot be read: MSG91's documented message report for our own number, matched to one
+// ticket in inbox 8102. Read-only, not enabled. It shows what customers sent. It proves nothing about replies, and it is not complete, so coverage stays partial.
+// https://docs.msg91.com/whatsapp/whatsapp-logs — at most today and the two days before.
+import type { Incoming } from "./engine.ts";
+import { WHATSAPP } from "./scope.ts";
+import { helloTime, oursInList, type HelloHttp } from "./hello.ts";
+
+const BASE = "https://control.msg91.com/api/v5/", LIMIT = 1000, PEOPLE = 40, DAY = 86400000, TYPES = ["open", "snooze", "close"] as const;
+const FIELDS = "requestedAt,uuid,integratedNumber,customerNumber,messageType,direction,content,status";
+export const reportKey = (env: (name: string) => string | undefined): string | null => env("MSG91_AUTHKEY") || null; // the existing server connection, nothing else
+const reportUrl = (from: string, to: string) => `${BASE}report/logs/wa?` + new URLSearchParams({ startDate: from, endDate: to, limit: String(LIMIT), fields: FIELDS });
+const ticketUrl = (type: string, person = "") => `${BASE}hello/tickets/tickets/?` + new URLSearchParams({ type, cc_inboxes: "65514", ...(person ? { queue: person } : {}), page_size: person ? "5" : "50", start_from: "0" });
+// Exactly two kinds of read: the fixed report, and tickets of the fixed inbox for one full phone number or the newest page.
+export function reportAllowed(method: string, url: string, body?: string): boolean {
+  if (method !== "GET" || body || !url.startsWith(BASE) || url.includes("#")) return false;
+  const p = new URL(url).searchParams, day = /^20\d\d-\d\d-\d\d$/, from = p.get("startDate") ?? "", to = p.get("endDate") ?? "", person = p.get("queue") ?? "";
+  if (day.test(from) && day.test(to)) return url === reportUrl(from, to) && from <= to && Date.parse(to) - Date.parse(from) <= 2 * DAY;
+  return TYPES.some((t) => url === ticketUrl(t, person)) && (person === "" || /^\d{10,15}$/.test(person));
+}
+const object = (v: unknown): v is Record<string, any> => !!v && typeof v === "object" && !Array.isArray(v), digits = (v: unknown) => String(v ?? "").replace(/\D/g, "");
+const istDay = (t: number) => new Date(t + 19800000).toISOString().slice(0, 10);
+// The report gives Indian wall time without a zone; checked against Hello's own message times.
+export function reportTime(v: unknown): number | null { const s = String(v ?? ""); if (!/^20\d\d-\d\d-\d\d \d\d:\d\d:\d\d$/.test(s)) return null; const t = Date.parse(s.replace(" ", "T") + "+05:30"); return Number.isFinite(t) ? t : null; }
+// Provider message ids contain the customer's number, so only a one-way hash of them is ever stored.
+export const reportId = async (uuid: string) => "wa-report:" + [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(uuid)))].map((n) => n.toString(16).padStart(2, "0")).join("");
+
+export type ReportRead = { events: Incoming[]; seen: { id: string; at: string }[]; excluded: { id: string; reason: string }[]; unmatched: number; missed: number; capped: boolean };
+export async function readReport(http: HelloHttp, key: string, o: { activation: Date; since: Date; now: Date }, known: (ids: string[]) => Promise<Set<string>>, ownerOf: (agent: number) => Promise<string | null> = async () => null): Promise<ReportRead> {
+  const get = async (url: string) => {
+    if (!reportAllowed("GET", url)) throw new Error("blocked_request");
+    const r = await http(url, { method: "GET", headers: { authkey: key, Accept: "application/json", "Content-Type": "application/json" }, redirect: "error" });
+    if (r.status === 401 || r.status === 403) throw new Error("whatsapp_report_refused"); // one try; the next sync asks again
+    if (!r.ok) throw new Error("whatsapp_report_" + r.status);
+    const d = await r.json();
+    if (!object(d) || d.success === false || d.hasError === true || (d.status != null && String(d.status).toLowerCase() !== "success")) throw new Error("whatsapp_report_format");
+    return d;
+  };
+  const now = o.now.getTime(), today = istDay(now), oldest = istDay(now - 2 * DAY), wanted = istDay(Math.min(now - DAY, o.since.getTime() - 6 * 3600000)); // yesterday is always read again
+  const from = wanted < oldest ? oldest : wanted, start = Date.parse(from + "T00:00:00+05:30"), floor = Math.max(start, o.activation.getTime());
+  const body = await get(reportUrl(from, today)), rows = body.data;
+  if (!Array.isArray(rows)) throw new Error("whatsapp_report_format");
+  // The report was cut short, or the last good sync is further back than the report reaches.
+  const capped = rows.length >= LIMIT || Number(body.metadata?.total ?? 0) > rows.length || o.since.getTime() < start;
+  const inbound = new Map<string, { at: number; person: string; type: string; text: string }>();
+  for (const r of rows) {
+    if (!object(r) || digits(r.integratedNumber) !== WHATSAPP.number || String(r.direction) !== "0") continue; // our own sends and any other number
+    const at = reportTime(r.requestedAt), person = digits(r.customerNumber);
+    if (at == null || typeof r.uuid !== "string" || !r.uuid || !/^\d{10,15}$/.test(person)) throw new Error("whatsapp_report_format");
+    if (r.status != null || at < floor || at > now + 300000) continue;
+    let c: unknown = r.content; try { if (typeof c === "string") c = JSON.parse(c); } catch { /* plain words */ }
+    const words = typeof c === "string" ? c : object(c) && typeof c.text === "string" ? c.text : "", type = String(r.messageType ?? "").toLowerCase();
+    // An attachment is only flagged. Its address and name are dropped here.
+    inbound.set(await reportId(r.uuid), { at, person, type, text: object(c) && c.attachment_url !== undefined ? `${words} [attachment]`.trim() : words || (["reaction", "unsupported"].includes(type) ? "" : "[message type not shown]") });
+  }
+  const done = await known([...inbound.keys()]), fresh = [...inbound].filter(([id]) => !done.has(id)), excluded: ReportRead["excluded"] = [], events: Incoming[] = [];
+  let unmatched = 0, missed = 0, waiting = false;
+  // Hello says when a customer last wrote. If the report has nothing from that person at that time, a message is missing from it.
+  const checked = new Set<number>(), checkLast = (c: Record<string, any>) => {
+    if (checked.has(Number(c.id))) return; checked.add(Number(c.id));
+    const last = object(c.last_message) ? c.last_message : {}, m = object(last.message) ? last.message : last, at = helloTime(last.timetoken ?? m.timetoken);
+    if (c.last_message_by !== "client" || m.message_type === "activity" || at == null || at < floor || at > now - 600000) return;
+    if (![...inbound.values()].some((x) => x.person.slice(-10) === digits(c.customer_number).slice(-10) && Math.abs(x.at - at) <= 30000)) missed++;
+  };
+  const list = async (url: string) => { const d = await get(url); if (!Array.isArray(d.chat_channels)) throw new Error("whatsapp_report_format"); return (d.chat_channels as unknown[]).filter((c): c is Record<string, any> => object(c) && oursInList(c)); };
+  const people = new Map<string, typeof fresh>();
+  for (const f of fresh) {
+    if (f[1].type === "reaction") excluded.push({ id: f[0], reason: "reaction" });
+    else if (f[1].type === "unsupported") { excluded.push({ id: f[0], reason: "unknown_type" }); unmatched++; }
+    else people.set(f[1].person, [...(people.get(f[1].person) ?? []), f]);
+  }
+  for (const [person, messages] of [...people].slice(0, PEOPLE)) {
+    const found = new Map<number, Record<string, any>>();
+    for (const type of TYPES) for (const c of await list(ticketUrl(type, person)))
+      if (digits(c.customer_number).slice(-10) === person.slice(-10) && (c.whatsapp_number == null || digits(c.whatsapp_number) === WHATSAPP.number)) found.set(Number(c.id), c);
+    const [id, c] = [...found][0] ?? [];
+    // No ticket, or more than one: nobody guesses which. It is tried again on the next sync and shown as a gap until then.
+    if (found.size !== 1 || !Number.isSafeInteger(id) || !c || c.is_deleted) { unmatched += messages.length; continue; }
+    if (c.is_blocked) { for (const [k] of messages) excluded.push({ id: k, reason: "blocked" }); continue; }
+    checkLast(c);
+    const agent = Number(c.assignee_id), owner = c.assignee_type === "agent" && Number.isSafeInteger(agent) && agent > 0 ? await ownerOf(agent) : null;
+    for (const [k, x] of messages) events.push({ source: "whatsapp", scope: WHATSAPP.key, kind: "message", id: k, at: new Date(x.at).toISOString(), thread: "wa:" + id, text: x.text, phone: person, name: c.customer_name || undefined, owner_id: owner });
+  }
+  if (people.size > PEOPLE) waiting = true;
+  for (const c of await list(ticketUrl("open"))) checkLast(c);
+  events.sort((a, b) => a.at.localeCompare(b.at));
+  return { events, excluded, unmatched, missed, capped: capped || waiting,
+    seen: [...[...inbound].filter(([id]) => done.has(id)).map(([id, x]) => ({ id, at: new Date(x.at).toISOString() })), ...events.map((e) => ({ id: e.id, at: e.at })), ...excluded.map((x) => ({ id: x.id, at: o.since.toISOString() }))] };
+}

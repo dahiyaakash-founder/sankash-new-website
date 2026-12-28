@@ -4,6 +4,7 @@ import { corsHeaders } from "npm:@supabase/supabase-js@2/cors";
 import { runWork } from "../_shared/work/worker.ts";
 import { credentials } from "../_shared/work/gmail.ts";
 import { helloSession } from "../_shared/work/hello.ts";
+import { reportKey } from "../_shared/work/report.ts";
 import { summarise } from "../_shared/work/model.ts";
 
 Deno.serve(async (req) => {
@@ -24,7 +25,7 @@ Deno.serve(async (req) => {
     return response(await runWork(db, {
       http: (url, init) => fetch(url, init), now: () => new Date(), summarise,
       emailCredentials: () => credentials((name) => Deno.env.get(name)),
-      helloKey: () => helloSession((name) => Deno.env.get(name)),
+      helloKey: () => helloSession((name) => Deno.env.get(name)), reportKey: () => reportKey((name) => Deno.env.get(name)),
     }));
   } catch { return response({ error: "work_sync_unavailable" }, 503); }
 });

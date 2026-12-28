@@ -99,3 +99,19 @@ it("reconciles opaque email IDs against durable records without false gaps and f
  expect(tables.work_events[0].source_event_id).toMatch(/^mail:[0-9a-f]{64}$/);expect(tables.work_sources[0].gap_from).toBeNull();
  expect(tables.work_sync_runs[0].unexplained_missing).toBe(0);expect(JSON.stringify(tables)).not.toMatch(/private1|Dinner/);
 });
+
+it("reads WhatsApp through the report when history is not permitted, keeps coverage honest, and a refusal never blocks email", async () => {
+  const go = async (status: number) => {
+    const writes: any[] = [], base = { enabled: true, connected: true, activation_at: "2026-12-23T03:00:00Z", sync_cursor: null, last_good_sync_at: null, gap_from: null };
+    const sources = [{ ...base, key: "whatsapp_8102", kind: "whatsapp", address: "919289306006" }, { ...base, key: "gmail_stream", kind: "gmail", address: null }];
+    const from = (table: string) => { const data = table === "work_settings" ? { workers_enabled: true, ai_enabled: false } : table === "work_sources" ? sources : []; const q: any = new Proxy({}, { get: (_t, k) =>
+      k === "then" ? (ok: any) => ok({ data, error: null }) : (...a: any[]) => { if (k === "insert" || k === "update") writes.push([table, a[0]]); return q; } }); return q; };
+    const rpc = async (name: string) => ({ data: name === "work_claim_worker" ? "lease-1" : name === "work_private_owner" ? "owner-only" : null, error: null });
+    const http = async (url: string) => url.includes("msg91") ? Response.json(url.includes("/report/") ? { data: [], metadata: { total: 0 } } : { chat_channels: [] }, { status }) : Response.json(url.includes("/profile") ? { emailAddress: "akash@sankash.in" } : {});
+    return { writes, out: await runWork({ from, rpc }, { http, emailCredentials: () => ({ lovableKey: "fixture", connectionKey: "fixture" }), helloKey: () => null, reportKey: () => "fixture", summarise: vi.fn(), now: () => now }) };
+  };
+  const good = await go(200), saved = good.writes.find(([, w]) => w.reply_coverage)![1];
+  expect(saved).toMatchObject({ inbound_coverage: "partial", reply_coverage: "unknown", sync_cursor: '{"reader":"report"}' });
+  const refused = await go(401);
+  expect(refused.out.sources!.whatsapp_8102).toMatchObject({ ok: false, error: "whatsapp_report_refused" }); expect(refused.out.sources!.gmail_stream.ok).toBe(true);
+});

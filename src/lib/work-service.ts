@@ -7,7 +7,7 @@ const DONE = ["resolved", "lost", "suppressed"];
 export const waitingOn = (r: { state: string; owner_id: string | null; classification?: string }, owner: string) => DONE.includes(r.state) ? "Nobody — closed" : r.state === "waiting_customer" ? "Customer" : r.owner_id ? owner : r.classification === "claims" ? "Claims team to take" : "A manager to assign";
 // A reply sent directly to the customer, outside the group, cannot be seen here: that is unknown, not a missed response.
 export const humanReply = (r: { last_human_response_at: string | null; origin: string }) => r.last_human_response_at ? formatIST(r.last_human_response_at)
-  : r.origin === "email" ? "No verified reply seen — coverage unknown" : "None verified yet";
+  : r.origin === "email" ? "No verified reply seen — coverage unknown" : "No verified reply seen — check the chat";
 export const PRIORITY: Record<string, string> = { critical: "Critical", urgent: "Urgent", callback: "Call back", regular: "Regular", support: "Support", info: "Info" };
 export const NEXT: Record<string, string> = { call: "Call", open_chat: "Reply in chat", reply_email: "Reply by email", review: "Review" };
 export const ESCALATION = ["", "Owner alerted", "Escalated to supervisor", "Escalated to management"];
@@ -50,7 +50,7 @@ export async function workSources() {
   return data ?? [];
 }
 export type SyncResult = { result: string; sources?: Record<string, { ok: boolean; new: number; error?: string }> };
-const SYNC_PROBLEM: Record<string, string> = { hello_permission_missing: "MSG91 read permission is missing", connection_unverified: "the connected mailbox is not the approved one", owner_unverified: "the owner account is not verified", not_connected: "not connected", gmail_partial_read: "some messages could not be read yet" };
+const SYNC_PROBLEM: Record<string, string> = { hello_permission_missing: "MSG91 read permission is missing", connection_unverified: "the connected mailbox is not the approved one", owner_unverified: "the owner account is not verified", not_connected: "not connected", whatsapp_report_refused: "MSG91 refused the message report", whatsapp_report_incomplete: "read, but some messages are missing from MSG91’s report. Check the chats in Hello", gmail_partial_read: "some messages could not be read yet" };
 // Plain words for each feed after a sync. A feed that did not finish is never described as up to date.
 export function syncLines(r: SyncResult): string[] {
   if (r.result === "off") return ["Sync is switched off. Nothing was read."];

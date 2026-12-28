@@ -10,3 +10,4 @@
 - Read email as one fixed, account-verified, read-only bounded stream; groups are provenance only. Triage locally, store sanitized case facts and opaque references, never raw email or email AI inputs. Keep direct/sensitive/uncertain requests owner-only, separately from their business queue, to prevent private-mail exposure.
 - Private contacts, evidence hashes and claims access stay service-only; claims restriction happens before matching, summaries and alerts, and must propagate to late copies.
 - Staff read claims only through the allow-listed safe claims function behind the work queue, never from the case table; add new case columns there only when they are safe, so private details cannot leak by default.
+- One WhatsApp reader per inbox, remembered in its sync position; history and the message report use different message ids, so mixing them would file messages twice. The report never proves replies or full coverage.

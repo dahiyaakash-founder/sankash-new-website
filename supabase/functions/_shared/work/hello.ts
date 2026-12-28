@@ -35,7 +35,7 @@ const object = (v: unknown): v is Record<string, any> => !!v && typeof v === "ob
 const positive = (v: unknown) => Number.isSafeInteger(Number(v)) && Number(v) > 0;
 const COMPANY = 596212, SPOKEN = ["text", "attachment", "button", "quick_reply"]; // our account at the provider, and what a person can send
 // The list can return other inboxes whatever it is asked for. Only a row whose single inbox is ours is opened; the others are dropped here, unread and unrecorded.
-const ours = (c: Record<string, any>) => c.origin === "whatsapp" && Array.isArray(c.inbox_ids) && c.inbox_ids.length === 1 && c.inbox_ids[0]?.origin === "whatsapp" && c.inbox_ids[0]?.inbox_id === WHATSAPP.inbox;
+export const oursInList = (c: Record<string, any>) => c.origin === "whatsapp" && Array.isArray(c.inbox_ids) && c.inbox_ids.length === 1 && c.inbox_ids[0]?.origin === "whatsapp" && c.inbox_ids[0]?.inbox_id === WHATSAPP.inbox;
 
 // One history row: an event, or the reason it is not one. Notes, templates, receipts, echoes and system activity are never a reply from anybody.
 export async function helloMessage(row: Record<string, any>, ticket: number, who: { phone?: string; name?: string }, ownerOf: (agent: number) => Promise<string | null>): Promise<Incoming | { skip: string; id: string }> {
@@ -75,7 +75,7 @@ export async function readHello(http: HelloHttp, session: string, since: Date, o
     const rows = (await call(listUrl(type, page * PAGE))).chat_channels;
     if (!Array.isArray(rows) || rows.some((c) => !object(c) || !positive(c.id))) throw new Error("hello_format_unverified");
     // The preview in the list only says when something last happened. It is never used as a message.
-    for (const c of rows) { if (!ours(c)) continue; const last = helloTime(c.last_message?.timetoken); if (last == null || last >= since.getTime()) tickets.set(Number(c.id), c); }
+    for (const c of rows) { if (!oursInList(c)) continue; const last = helloTime(c.last_message?.timetoken); if (last == null || last >= since.getTime()) tickets.set(Number(c.id), c); }
     if (rows.length < PAGE) break;
     if (page + 1 === PAGES) throw new Error("hello_page_gap");
   }

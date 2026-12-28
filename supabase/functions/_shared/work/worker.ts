@@ -5,13 +5,14 @@ import { DEFAULT_HOURS, type Hours } from "./sla.ts";
 import { DatabaseStore } from "./store.ts";
 import { reader, syncMailbox, type Http } from "./gmail.ts";
 import { readHello } from "./hello.ts";
+import { readReport } from "./report.ts";
 import { fixedSource } from "./scope.ts";
 import { refreshSummary } from "./ai.ts";
 import type { Summarise } from "./ai.ts";
 
 export type Dependencies = {
   http: Http; emailCredentials: () => { lovableKey: string; connectionKey: string } | null;
-  helloKey: () => string | null; summarise: Summarise; now: () => Date;
+  helloKey: () => string | null; reportKey?: () => string | null; summarise: Summarise; now: () => Date;
 };
 const safe = (error: unknown) => {
   const message = error instanceof Error ? error.message : "source_failed";
@@ -19,6 +20,15 @@ const safe = (error: unknown) => {
 };
 async function check<T>(q: PromiseLike<{ data: T; error: unknown }>): Promise<T> { const { data, error } = await q; if (error) throw new Error("work_store_failed"); return data; }
 
+// Hello history and the message report give the same message different ids. Whichever read this inbox first keeps it, so nothing is ever filed twice.
+// Changing over is an operator step: a new go-live time and an empty position.
+export type WhatsappReader = "history" | "report";
+export function whatsappReader(cursor: string | null, history: boolean, report: boolean): WhatsappReader | null {
+  let used: unknown = null; try { used = JSON.parse(cursor ?? "null")?.reader; } catch { /* no reader chosen yet */ }
+  if (used === "history") return history ? "history" : null;
+  if (used === "report") return report ? "report" : null;
+  return history ? "history" : report ? "report" : null;
+}
 export async function runWork(db: any, dep: Dependencies): Promise<{ result: string; sources?: Record<string, { ok: boolean; new: number; duplicates: number; excluded: number; error?: string }>; alerts?: number }> {
   const setting = await check<any>(db.from("work_settings").select("*").eq("id", true).single());
   if (!setting?.workers_enabled) return { result: "off" }; // BEFORE any credential lookup or provider call
@@ -38,7 +48,7 @@ export async function runWork(db: any, dep: Dependencies): Promise<{ result: str
       const eventById = new Map<string, Incoming>();
       await check(db.from("work_sources").update({ last_attempt_at: start.toISOString() }).eq("key", src.key));
       let events: Incoming[] = [], excluded: { id: string; reason: string }[] = [], cursor = src.sync_cursor, gap: string | null = null, seen: { id: string; at: string }[] = [];
-      let made = 0, duplicates = 0, excludedCount = 0, review = 0, pending = false, partial = false, note: string | null = null;
+      let made = 0, duplicates = 0, excludedCount = 0, review = 0, pending = false, partial = false, note: string | null = null, viaReport = false, incomplete = false;
       try {
         if (src.kind === "gmail") {
           const keys = dep.emailCredentials(); if (!keys) throw new Error("not_connected");
@@ -49,9 +59,17 @@ export async function runWork(db: any, dep: Dependencies): Promise<{ result: str
           // What was read in full is filed now; the unread part is repeated from the same position next time.
           note = partial ? "gmail_partial_read" : out.older === "paused" ? "older_mail_paused" : null;
         } else {
-          const key = dep.helloKey(); if (!key) throw new Error("hello_permission_missing");
+          const key = dep.helloKey(), report = dep.reportKey?.() ?? null, reader = whatsappReader(src.sync_cursor, !!key, !!report);
+          if (!reader) throw new Error("hello_permission_missing");
+          viaReport = reader === "report";
           const since = new Date(Math.max(new Date(src.activation_at).getTime(), new Date(src.last_good_sync_at ?? src.activation_at).getTime() - 120000));
-          const out = await readHello(dep.http, key, since, agent=>check<string|null>(db.rpc("work_hello_owner",{_agent:agent}))); events = out.events; seen = out.seen; excluded = out.excluded; review = out.review; cursor = now.toISOString();
+          const ownerOf = (agent: number) => check<string|null>(db.rpc("work_hello_owner",{_agent:agent}));
+          if (viaReport) {
+            const known = async (ids: string[]) => { const have = new Set<string>(); for (let i = 0; i < ids.length; i += 200) (await check<any[]>(db.from("work_events").select("source_event_id").eq("source","whatsapp").in("source_event_id", ids.slice(i, i + 200)))).forEach((r) => have.add(r.source_event_id)); return have; };
+            const out = await readReport(dep.http, report!, { activation: new Date(src.activation_at), since, now }, known, ownerOf); events = out.events; seen = out.seen; excluded = out.excluded; review = out.unmatched;
+            incomplete = out.capped || out.missed > 0 || out.unmatched > 0; if (incomplete) note = "whatsapp_report_incomplete";
+          } else { const out = await readHello(dep.http, key!, since, ownerOf); events = out.events; seen = out.seen; excluded = out.excluded; review = out.review; }
+          cursor = JSON.stringify({ reader });
         }
         // Incoming events are in time order, and sources are processed serially under one lease (no double queues).
         // Claims restriction happens inside ingest before any routing, summary or alert and propagates to linked cases.
@@ -82,13 +100,13 @@ export async function runWork(db: any, dep: Dependencies): Promise<{ result: str
           recon=reconcile(seen,captured,leftOut);
         }
         if (recon.missing.length) gap = src.last_good_sync_at ?? src.activation_at;
-        await check(db.from("work_sync_runs").insert({ source: src.key, started_at: start.toISOString(), finished_at: dep.now().toISOString(), ok: !gap && !pending && !partial, note: pending ? "more_pages_pending" : note,
+        await check(db.from("work_sync_runs").insert({ source: src.key, started_at: start.toISOString(), finished_at: dep.now().toISOString(), ok: !gap && !pending && !partial && !incomplete, note: pending ? "more_pages_pending" : note,
           seen: recon.seen, new_events: made, duplicates, excluded: excludedCount, unexplained_missing: recon.missing.length, recovered, max_delay_seconds: recon.max_delay_seconds }));
         await check(db.from("work_sources").update({ sync_cursor: gap ? src.sync_cursor : cursor, last_good_sync_at: gap || pending || partial ? src.last_good_sync_at : now.toISOString(),
-          last_error: gap ? "gap_needs_review" : review ? src.kind === "gmail" ? "mail_gone_review" : "binding_needs_review" : pending ? "more_pages_pending" : note, gap_from: gap,
+          last_error: gap ? "gap_needs_review" : incomplete ? note : review ? src.kind === "gmail" ? "mail_gone_review" : "binding_needs_review" : pending ? "more_pages_pending" : note, gap_from: gap,
           // Coverage is per source. WhatsApp conversations carry their own replies; email replies from colleagues who left the connected mailbox out stay unknown.
-          inbound_coverage: gap || review || pending || partial ? "partial" : "verified", ...(src.kind === "whatsapp" ? { reply_coverage: gap || review ? "partial" : "verified" } : {}) }).eq("key", src.key));
-        result[src.key] = { ok: !gap && !pending && !partial, new: made, duplicates, excluded: excludedCount, ...(partial ? { error: note! } : {}) };
+          inbound_coverage: gap || review || pending || partial || viaReport ? "partial" : "verified", ...(src.kind === "whatsapp" ? { reply_coverage: viaReport ? "unknown" : gap || review ? "partial" : "verified" } : {}) }).eq("key", src.key));
+        result[src.key] = { ok: !gap && !pending && !partial && !incomplete, new: made, duplicates, excluded: excludedCount, ...(partial || incomplete ? { error: note! } : {}) };
       } catch (e) {
         const category = safe(e);
         await check(db.from("work_sources").update({ last_error: category, gap_from: src.gap_from ?? src.last_good_sync_at ?? src.activation_at }).eq("key", src.key));
