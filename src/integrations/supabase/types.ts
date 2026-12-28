@@ -3123,6 +3123,7 @@ export type Database = {
         }
         Returns: boolean
       }
+      work_coverage: { Args: Record<PropertyKey, never>; Returns: Json }
       work_hello_owner: { Args: { _agent: number }; Returns: string }
       work_is_private_owner: {
         Args: Record<PropertyKey, never>
@@ -3137,6 +3138,10 @@ export type Database = {
         Returns: boolean
       }
       work_move: { Args: { _case: string; _queue: string }; Returns: boolean }
+      work_operations_overview: {
+        Args: Record<PropertyKey, never>
+        Returns: Json
+      }
       work_overview: { Args: Record<PropertyKey, never>; Returns: Json }
       work_private_owner: { Args: Record<PropertyKey, never>; Returns: string }
       work_privatise_linked: { Args: { _case: string }; Returns: boolean }

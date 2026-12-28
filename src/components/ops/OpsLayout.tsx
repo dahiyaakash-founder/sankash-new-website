@@ -12,7 +12,7 @@ const OpsLayout = ({ children }: { children: ReactNode }) => {
   const canSeeTeam = role === "super_admin" || role === "admin" || role === "team_supervisor";
 
   const navItems = [
-    { to: "/ops/work", label: "My work", icon: ListTodo, visible: true },
+    { to: "/ops/work", label: "Operations", icon: ListTodo, visible: true },
     { to: "/ops/dashboard", label: "Dashboard", icon: LayoutDashboard, visible: true },
     { to: "/ops/leads", label: "Leads", icon: Users, visible: true },
     { to: "/ops/hello", label: "MSG91", icon: Inbox, visible: true },

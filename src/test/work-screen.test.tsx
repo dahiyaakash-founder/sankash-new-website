@@ -9,6 +9,8 @@ vi.mock("@/integrations/supabase/client", () => ({ supabase: { rpc: h.rpc, from:
   const q: any = new Proxy({}, { get: (_o, k) => k === "then" ? (ok: any) => ok({ data: h.rows[t] ?? [], error: null }) : () => q }); return q; } } }));
 import WorkAlerts from "@/components/ops/work/WorkAlerts";
 import WorkFeeds from "@/components/ops/work/WorkFeeds";
+import WorkOverview, { coverageLines } from "@/components/ops/work/WorkOverview";
+import { MemoryRouter } from "react-router-dom";
 import { checkHello, groupAlerts, lastCheck, syncLines } from "@/lib/work-service";
 
 const alert = (id: string, audience: string, minute: number, over = {}) => ({ id, case_id: "c1", kind: "first_response", audience, body: "Claim WK-1 needs attention", created_at: `2026-12-28T08:${minute}:00Z`, ...over });
@@ -55,5 +57,27 @@ describe("WhatsApp status", () => {
   it("says the same after Sync now, and flags open WhatsApp cases only", () => {
     expect(syncLines({ result: "checked", sources: { whatsapp_8102: { ok: false, new: 1, error: "whatsapp_report_incomplete" } } })[0]).toMatch(/partial sync, 1 case added.*Check Hello\.$/);
     expect([checkHello({ state: "new", origin: "whatsapp" }), checkHello({ state: "resolved", origin: "whatsapp" }), checkHello({ state: "new", origin: "email", channels: ["email"] })]).toEqual([true, false, false]);
+  });
+});
+
+describe("operations overview", () => {
+  const none = { total: 0, pending: 0, completed: 0 }, cover = { on: true, last_read: "2026-12-28T09:00:00Z", partial: false, failed: false, earlier: "reading" as const, read_to: "2026-12-10T00:00:00+05:30", first_found: "2026-12-04", missing: true };
+  const data = { total: 9, pending: 6, completed: 2, lost: 1, new: 4, in_progress: 1, waiting_customer: 1, review: 2, older_pending: 5, opted_out: 1, unassigned: 4, ages: { day: 1, three: 2, week: 2, over: 1 },
+    sources: { whatsapp_8102: { total: 5, pending: 4, completed: 1 }, gmail_claims: { total: 4, pending: 2, completed: 1 } }, queues: { claims: none, support: { total: 9, pending: 6, completed: 2 } }, owners: [{ owner_id: "me", name: "Invented", pending: 2 }] };
+  const open = () => { h.rpc.mockImplementation(async (n: string) => ({ data: n === "work_coverage" ? { whatsapp_8102: cover, gmail_stream: { ...cover, on: false, earlier: "waiting", missing: false } } : data, error: null })); return show(<MemoryRouter><WorkOverview userId="me"/></MemoryRouter>); };
+  it("shows every source and type equally, with each number leading to exactly its list", async () => {
+    open(); const link = (name: RegExp) => screen.getByRole("link", { name });
+    await screen.findByText("Requests received from 1 Dec 2026");
+    for (const [name, want] of [[/^Pending\s*6/, "status=pending"], [/^Completed\s*2$/, "status=completed"], [/WhatsApp inbox 8102.*5/, "source=whatsapp_8102"], [/Insurance group.*0/, "source=gmail_insurance"], [/Support group.*0/, "source=gmail_support"], [/Claims group.*4/, "source=gmail_claims"], [/More than 7 days.*1/, "age=over"], [/Unassigned.*4/, "owner=none"], [/^You.*2/, "owner=me"]] as const)
+      expect(screen.getAllByRole("link", { name })[0].getAttribute("href"), String(name)).toContain(want);
+    expect(link(/^Claims\s*0 pending/).getAttribute("href")).toContain("queue=claims"); expect(screen.getByText(/5 of the pending requests were added from past messages/)).toBeInTheDocument();
+  });
+  it("never claims full coverage while anything is unread or WhatsApp is only a report", async () => {
+    open(); expect(await screen.findByText(/earlier days still being added, checked up to 10 Dec; MSG91 gave nothing before 4 Dec\. Some messages may be missing/)).toBeInTheDocument();
+    expect(screen.getByText(/Group email: reading is switched off; mail since 1 Dec not fully read yet/)).toBeInTheDocument(); expect(await screen.findByText(/Still incomplete/)).toBeInTheDocument();
+    expect(coverageLines({ whatsapp_8102: { ...cover, earlier: "done", missing: false }, gmail_stream: { ...cover, earlier: "done" } })[0]).toContain("Some messages may be missing"); expect(coverageLines(null)[0]).toMatch(/unknown/);
+  });
+  it("shows no zero when the counts cannot be loaded", async () => {
+    h.rpc.mockResolvedValue({ data: null, error: { message: "x" } }); const { container } = show(<MemoryRouter><WorkOverview userId="me"/></MemoryRouter>); expect(await screen.findByRole("alert")).toHaveTextContent("Counts are unavailable"); expect(container.textContent).not.toMatch(/\b0\b/);
   });
 });

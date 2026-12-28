@@ -1,6 +1,6 @@
 // The WhatsApp message report fallback. Invented people behind a fake provider.
 import { describe, it, expect } from "vitest";
-import { readReport, reportAllowed, reportKey, reportTime } from "../../supabase/functions/_shared/work/report";
+import { historyOf, readHistory, readReport, type History, reportAllowed, reportKey, reportTime } from "../../supabase/functions/_shared/work/report";
 import { whatsappReader } from "../../supabase/functions/_shared/work/worker";
 import { ingestBatch, tick } from "../../supabase/functions/_shared/work/engine";
 import { DEFAULT_HOURS as H } from "../../supabase/functions/_shared/work/sla";
@@ -23,10 +23,10 @@ function run(rows: unknown[], tickets: any[], o: { status?: number; total?: numb
 }
 describe("WhatsApp message report", () => {
   it("allows only the fixed report and tickets of the fixed inbox", () => {
-    const base = "https://control.msg91.com/api/v5/", f = "requestedAt,uuid,integratedNumber,customerNumber,messageType,direction,content,status", rep = (a: string, b: string, x = "") => `${base}report/logs/wa?` + new URLSearchParams({ startDate: a, endDate: b, limit: "1000", fields: f }) + x;
+    const base = "https://control.msg91.com/api/v5/", f = "requestedAt,uuid,integratedNumber,customerNumber,messageType,direction,content,status", rep = (a: string, b: string, x = "") => `${base}report/logs/wa?` + new URLSearchParams({ startDate: a, endDate: b, limit: "1000", direction: "0", fields: f }) + x;
     const tick = `${base}hello/tickets/tickets/?type=open&cc_inboxes=65514&queue=${A}&page_size=5&start_from=0`;
     expect(reportAllowed("GET", rep("2026-12-26", "2026-12-28"))).toBe(true); expect(reportAllowed("GET", tick)).toBe(true);
-    for (const u of [rep("2026-12-20", "2026-12-28"), rep("2026-12-28", "2026-12-28", "&requestId=1"), tick.replace("65514", "65737"), tick.replace(A, "Asha"), tick + "&filter_id=1", `${base}whatsapp/whatsapp-outbound-message/`]) expect(reportAllowed("GET", u)).toBe(false);
+    for (const u of [rep("2026-12-20", "2026-12-28"), rep("2026-11-30", "2026-12-02"), rep("2026-12-28", "2026-12-28", "&requestId=1"), tick.replace("65514", "65737"), tick.replace(A, "Asha"), tick + "&filter_id=1", `${base}whatsapp/whatsapp-outbound-message/`]) expect(reportAllowed("GET", u)).toBe(false);
     expect(reportAllowed("PUT", `${base}hello/ticket-assign`, "{}")).toBe(false); expect(reportAllowed("POST", tick)).toBe(false);
     expect(reportKey((n) => ({ MSG91_DESK_CHECK_2B47: "a", MSG91_WEBSITE_WIDGET_TOKEN: "b" } as Record<string, string>)[n])).toBeNull();
     expect(reportTime("2026-12-28 00:10:00")).toBe(Date.parse("2026-12-27T18:40:00Z")); expect(reportTime("2026-12-28T00:10:00Z")).toBeNull();
@@ -78,5 +78,39 @@ describe("WhatsApp message report", () => {
   it("keeps one reader per inbox, so two sources can never file the same message", () => {
     expect(whatsappReader(null, true, true)).toBe("history"); expect(whatsappReader(null, false, true)).toBe("report"); expect(whatsappReader(null, false, false)).toBeNull();
     expect(whatsappReader('{"reader":"report"}', true, true)).toBe("report"); expect(whatsappReader('{"reader":"history"}', false, true)).toBeNull();
+  });
+});
+
+describe("earlier WhatsApp days from 1 December", () => {
+  const people = Array.from({ length: 30 }, (_, i) => "9190000002" + String(i).padStart(2, "0")), golive = new Date("2026-12-27T18:35:00Z");
+  function world(rows: any[], tickets: any[], o: { fail?: boolean; limit?: number } = {}) {
+    const s = new MemoryStore(), windows: string[] = []; let history: History = historyOf(null), looked = 0;
+    const http = async (url: string, init: any) => { expect(reportAllowed(init.method, url, init.body)).toBe(true); const p = new URL(url).searchParams;
+      if (url.includes("/report/")) { const [a, b] = [p.get("startDate")!, p.get("endDate")!]; windows.push(a + ".." + b); if (o.fail) return Response.json({}, { status: 503 }); const hit = rows.filter((r) => r.requestedAt.slice(0, 10) >= a && r.requestedAt.slice(0, 10) <= b), most = o.limit ?? 1000; return Response.json({ data: hit.slice(0, most), metadata: { total: hit.length } }); }
+      if (p.get("type") === "open") looked++; return Response.json({ chat_channels: p.get("type") === "open" ? tickets.filter((t) => t.customer_number === p.get("queue")) : [] }); };
+    const step = async (at = now) => { looked = 0; const out = await readHistory(http, "fixture-not-a-key", { history, activation: golive, now: at }, async (ids) => new Set(ids.filter((id) => s.events.some((e) => e.source_event_id === id))));
+      if (!out) return null; await ingestBatch(s, H, out.events, at); for (const x of out.excluded) await s.addEvent({ case_id: null, source: "whatsapp", source_event_id: x.id, kind: "message", actor: "system", occurred_at: at.toISOString(), snippet: null, excluded_reason: x.reason, meta: {} }); history = out.next; expect(looked).toBeLessThanOrEqual(12); return out; };
+    return { s, windows, step, get history() { return history; }, set history(h) { history = h; } };
+  }
+  it("moves in windows of three Indian days up to yesterday, twelve people a run, files each message once and quietly", async () => {
+    const rows = people.map((p, i) => log("wamid.h" + i, `2026-12-05 10:${String(i).padStart(2, "0")}:00`, p)), w = world(rows, people.map((p, i) => ticket(800 + i, p)));
+    for (let i = 0; i < 30 && await w.step(); i++);
+    expect(new Set(w.windows)).toEqual(new Set(["2026-12-01..2026-12-03", "2026-12-04..2026-12-06", "2026-12-07..2026-12-09", "2026-12-10..2026-12-12", "2026-12-13..2026-12-15", "2026-12-16..2026-12-18", "2026-12-19..2026-12-21", "2026-12-22..2026-12-24", "2026-12-25..2026-12-27"]));
+    expect(w.windows.filter((x) => x === "2026-12-04..2026-12-06")).toHaveLength(3);
+    expect(w.s.cases).toHaveLength(30); expect(w.s.events).toHaveLength(30); expect(w.s.cases.every((c) => c.historic && !c.first_response_due_at && !c.next_action_due_at)).toBe(true);
+    expect(w.history).toEqual({ from: "2026-12-28", first: "2026-12-05" }); await tick(w.s, H, new Date("2026-12-30T09:00:00Z")); expect(w.s.alerts).toHaveLength(0);
+    w.history = historyOf(null); for (let i = 0; i < 30 && await w.step(); i++); expect(w.s.cases).toHaveLength(30); expect(w.s.events).toHaveLength(30); // a second full pass adds nothing
+  });
+  it("keeps going past people without one clear ticket, says so, retries later and then keeps the gap visible", async () => {
+    const rows = people.map((p, i) => log("wamid.u" + i, `2026-12-02 10:${String(i).padStart(2, "0")}:00`, p)), w = world(rows, people.slice(14).map((p, i) => ticket(900 + i, p)));
+    for (let i = 0; i < 30 && await w.step(); i++);
+    expect(w.s.cases).toHaveLength(16); expect(w.history.gaps).toEqual([{ from: "2026-12-01", to: "2026-12-03", tries: 0, at: now.getTime() }]);
+    for (let h = 7; h < 60; h += 7) for (let i = 0; i < 6 && await w.step(new Date(now.getTime() + h * 3600000)); i++);
+    expect(w.s.cases).toHaveLength(16); expect(w.history.lost).toEqual({ from: "2026-12-01", to: "2026-12-03" }); expect(w.history.gaps).toBeUndefined();
+  });
+  it("narrows a window that does not fit, and moves nothing when the read fails", async () => {
+    const rows = ["2026-12-01", "2026-12-02", "2026-12-03"].flatMap((d, k) => [0, 1].map((i) => log(`wamid.l${k}${i}`, `${d} 10:0${i}:00`, people[k * 2 + i]))), w = world(rows, people.map((p, i) => ticket(700 + i, p)), { limit: 3 });
+    await w.step(); expect(w.windows).toEqual(["2026-12-01..2026-12-03", "2026-12-01..2026-12-01"]); expect(w.history.from).toBe("2026-12-02"); await w.step(); await w.step(); expect(w.s.cases).toHaveLength(6);
+    const f = world([], [], { fail: true }); await expect(f.step()).rejects.toThrow("whatsapp_report_503"); expect(f.history).toEqual({ from: "2026-12-01" });
   });
 });

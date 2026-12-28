@@ -13,8 +13,8 @@ export class DatabaseStore implements Store {
   private async inGroups<T>(all: string[], read: (some: string[]) => Promise<T[] | null>): Promise<T[]> { const out: T[] = [], ids = [...new Set(all)]; for (let i = 0; i < ids.length; i += 100) out.push(...(await read(ids.slice(i, i + 100)) ?? [])); return out; }
   async prepare(source: string, ids: string[], links: { threads: string[]; contacts: string[] }) {
     const events = await this.inGroups<{ source_event_id: string; case_id: string | null }>(ids, (some) => this.checked(this.db.from("work_events").select("source_event_id,case_id").eq("source", source).in("source_event_id", some)));
-    const cases = await this.inGroups<{ id: string; classification: Classification }>(events.flatMap((e) => e.case_id ? [e.case_id] : []), (some) => this.checked(this.db.from("work_cases").select("id,classification").in("id", some)));
-    const level = new Map(cases.map((c) => [c.id, c.classification])), known = new Map(events.map((e) => [e.source_event_id, { case_id: e.case_id, classification: level.get(e.case_id ?? "") ?? null }]));
+    const cases = await this.inGroups<{ id: string; classification: Classification; in_scope: boolean }>(events.flatMap((e) => e.case_id ? [e.case_id] : []), (some) => this.checked(this.db.from("work_cases").select("id,classification,in_scope").in("id", some)));
+    const level = new Map(cases.map((c) => [c.id, c])), known = new Map(events.map((e) => [e.source_event_id, { case_id: e.case_id, classification: level.get(e.case_id ?? "")?.classification ?? null, in_scope: level.get(e.case_id ?? "")?.in_scope }]));
     ids.forEach((id) => { if (!known.has(id)) this.noEvent.add(source + ":" + id); });
     const hashes = await Promise.all([...new Set(links.threads)].map((t) => hashKey("thread:" + t)).concat([...new Set(links.contacts)].map((c) => hashKey("contact:" + c))));
     // At most 100 links per read, far below the row limit of the API unless a contact has very many cases; a full answer is then not trusted for absence.

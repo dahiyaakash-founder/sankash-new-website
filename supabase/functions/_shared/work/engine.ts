@@ -1,7 +1,7 @@
 // Ops work engine: turns incoming events into cases, and time into reminders and escalations.
 // Pure over a Store, so the same code runs in the worker and in fixture tests. It never sends anything to a customer.
 import { deadlines, parseDueTime, tierRank, type Hours, type Tier } from "./sla.ts";
-import { gate } from "./scope.ts";
+import { caseInScope, gate } from "./scope.ts";
 import { mailSummary, type Triage } from "./triage.ts";
 import { classifyNeed, claimsSignal, contactKey, findRefs, isMedicalEmergency, isStop, isTest, mailNoise, redact, stripQuoted, type Queue } from "./classify.ts";
 
@@ -66,7 +66,7 @@ export interface Store {
   isStopped(key: string): Promise<boolean>;
   addStop(key: string, source: string): Promise<void>;
   // Look a whole batch up in a few reads instead of several per message. Answers only what is already stored; every write still checks again.
-  prepare?(source: string, ids: string[], links: { threads: string[]; contacts: string[] }): Promise<Map<string, { case_id: string | null; classification: Classification | null }>>;
+  prepare?(source: string, ids: string[], links: { threads: string[]; contacts: string[] }): Promise<Map<string, { case_id: string | null; classification: Classification | null; in_scope?: boolean }>>;
 }
 export type IngestResult = { result: "created" | "appended" | "updated" | "duplicate" | "excluded" | "suppressed"; case_id?: string; reason?: string };
 
@@ -115,8 +115,12 @@ export async function ingest(store: Store, hours: Hours, ev: Incoming, _now: Dat
   if (blocked) return { result: "excluded", reason: blocked }; // out of scope: nothing about it is stored, matched, summarised or alerted
   const at = new Date(ev.at), signal = claimsSignal(ev);
   const level: Classification = signal === "claims" ? "claims" : signal === "uncertain" ? "quarantine" : "standard";
-  const seen = await store.findEvent(ev.source, ev.id);
+  let seen = await store.findEvent(ev.source, ev.id);
   if (ev.source === "gmail" && ev.triage) {
+    // Filed earlier under a case that no longer belongs here, such as direct mail. That record stays as it is and hidden; the group message is filed once
+    // on its own, under a second fixed id.
+    const before = seen?.case_id ? await store.getCase(seen.case_id) : null;
+    if (before && !caseInScope(before)) { ev.id = await mailEventId("group:" + ev.id); seen = await store.findEvent(ev.source, ev.id); }
     if (seen) {
       if (seen.case_id && ev.triage.keep && ev.triage.guard && (await store.getCase(seen.case_id))?.classification === "standard") await store.privatiseLinked(seen.case_id);
       return { result: "duplicate", case_id: seen.case_id ?? undefined };
@@ -327,6 +331,8 @@ async function ingestMail(store: Store, hours: Hours, ev: Incoming, t: Triage): 
     return { result: "updated", case_id: to.id };
   }
   if (ev.kind === "auto_message") return { result: "excluded", reason: "auto_message" };
+  // A colleague's answer to somebody outside, copied to a group, whose request is not here: it is no request itself. It is matched if the request turns up.
+  if (ev.kind === "staff_message" && [...(ev.to ?? []), ...(ev.cc ?? [])].some((a) => !a.endsWith("@sankash.in"))) return { result: "excluded", reason: "no_case" };
   // The owner's own outgoing mail starts a case only when it hands a request to one of the groups.
   if (ev.sent && !ev.mailbox) return { result: "excluded", reason: "no_case" };
   if (isStop(ev.text ?? "")) {
@@ -378,7 +384,8 @@ async function ingestMail(store: Store, hours: Hours, ev: Incoming, t: Triage): 
   const queue: Queue = t.queue ?? linked?.queue ?? "general";
   // Doubt about the sender, or a thread that already holds private work, keeps the new case with the owner.
   const level: Classification = t.privacy === "private" ? "private" : queue === "claims" ? "claims" : t.privacy === "standard" && !ev.unverified && !(linked && linked.classification !== "standard") ? "standard" : "private", standard = level === "standard";
-  const others = key && !linked ? (await store.findCases({ contact: key })).filter((c) => isOpen(c) && (!standard || c.classification === "standard")) : [];
+  // One partner system writes for many customers, so the same automated sender says nothing about a duplicate.
+  const others = key && !linked && actor === "customer" ? (await store.findCases({ contact: key })).filter((c) => isOpen(c) && (!standard || c.classification === "standard")) : [];
   const similar = others.find((o) => o.queue === queue), d = deadlines(hours, t.tier, at), old = !!ev.historic, reason = t.reason || "Possible business request — please sort";
   const c = await store.createCase({
     queue, classification: level, origin: "email", channels: ["email"], website_handoff: false, origin_hint: null, lead_id: null,
@@ -481,7 +488,7 @@ export async function ingestBatch(store: Store, hours: Hours, events: Incoming[]
     if (late()) return out;
     // Already filed. Only a copy that must tighten privacy still goes through the full path.
     const have = known?.get(ids[i]), tighten = ev.triage ? ev.triage.keep && ev.triage.guard && have?.classification === "standard" : !!claimsSignal(ev) && have?.classification !== "claims";
-    out.push(have && !(have.case_id && tighten) ? { result: "duplicate", case_id: have.case_id ?? undefined } : await ingest(store, hours, ev, now));
+    out.push(have && have.in_scope !== false && !(have.case_id && tighten) ? { result: "duplicate", case_id: have.case_id ?? undefined } : await ingest(store, hours, ev, now));
   }
   for (let turn = 0, moved = true; moved && turn < 3; turn++) {
     moved = false;

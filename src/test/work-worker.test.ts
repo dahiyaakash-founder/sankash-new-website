@@ -90,9 +90,9 @@ it("reconciles opaque email IDs against durable records without false gaps and f
  }};
  const http=vi.fn(async(url:string,init:any)=>{
   if(url.includes("/profile"))return Response.json({emailAddress:"akash@sankash.in"});
-  if(url.includes("/messages?"))return Response.json({messages:[{id:"request1"},{id:"private1"}]});
+  if(url.includes("/messages?"))return Response.json({messages:[{id:"request1"},{id:"private1"},{id:"other1"}]});
   const ids=[...init.body.matchAll(/messages\/([^?]+)\?/g)].map((m:any)=>m[1]);
-  return new Response(ids.map((id:string)=>`--synthetic\r\nContent-Type: application/http\r\n\r\nHTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n${JSON.stringify({id,internalDate:String(now.getTime()-1000),payload:{mimeType:"text/plain",body:{data:btoa(id==="request1"?"Please issue travel insurance":"Dinner with family")},headers:[{name:"Message-ID",value:`<${id}@synthetic.example>`},{name:"From",value:"requester@synthetic.example"}]}})}\r\n`).join("")+"--synthetic--",{headers:{"Content-Type":"multipart/mixed; boundary=synthetic"}});
+  return new Response(ids.map((id:string)=>`--synthetic\r\nContent-Type: application/http\r\n\r\nHTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n${JSON.stringify({id,internalDate:String(now.getTime()-1000),payload:{mimeType:"text/plain",body:{data:btoa(id==="request1"?"Please issue travel insurance":"Dinner with family")},headers:[{name:"Message-ID",value:`<${id}@synthetic.example>`},{name:"From",value:"requester@synthetic.example"},{name:"To",value:id==="other1"?"desk@company.example":"support@sankash.in"}]}})}\r\n`).join("")+"--synthetic--",{headers:{"Content-Type":"multipart/mixed; boundary=synthetic"}});
  });
  const out=await runWork(db,{http,emailCredentials:()=>({lovableKey:"fixture",connectionKey:"fixture"}),helloKey:()=>null,summarise:vi.fn(),now:()=>now});
  expect(out.sources!.gmail_stream).toMatchObject({ok:true,new:1});expect(tables.work_cases).toHaveLength(1);expect(tables.work_events).toHaveLength(1);
@@ -110,11 +110,14 @@ it("reads WhatsApp through the report when history is not permitted, keeps cover
     const read: string[] = [], http = async (url: string) => (read.push(url), url).includes("msg91") ? Response.json(url.includes("/report/") ? { data: [], metadata: { total: 0 } } : { chat_channels: [] }, { status }) : Response.json(url.includes("/profile") ? { emailAddress: "akash@sankash.in" } : {});
     return { writes, out: await runWork({ from, rpc }, { http, emailCredentials: () => ({ lovableKey: "fixture", connectionKey: "fixture" }), helloKey: () => null, reportKey: () => "fixture", summarise: vi.fn(), now: (() => { let t = now.getTime() - slow; return () => new Date(t += slow); })() }), read };
   };
-  const good = await go(200); expect(good.read[0]).toContain("msg91"); expect(good.read.some((u) => u.includes("maxResults=12"))).toBe(true); // WhatsApp, new mail, then one small older page
-  const tight = await go(200, 9000); expect(tight.read.some((u) => u.includes("maxResults=100"))).toBe(true); expect(tight.read.some((u) => u.includes("maxResults=12"))).toBe(false); // no time left: older mail waits
+  const from1Dec = (u: string) => u.includes("after%3A1796063399") || u.includes("after:1796063399"), firstWindow = (u: string) => u.includes("startDate=2026-12-01&endDate=2026-12-03");
+  const good = await go(200), order = [good.read.findIndex((u) => u.includes("endDate=2026-12-23")), good.read.findIndex((u) => u.includes("google_mail") && u.includes("/messages?")), good.read.findIndex(from1Dec), good.read.findIndex(firstWindow)];
+  expect(order.every((x) => x >= 0)).toBe(true); expect([...order].sort((a, b) => a - b)).toEqual(order); // today's WhatsApp, new mail, then one step each from 1 December
+  const tight = await go(200, 9000); expect(tight.read.some((u) => u.includes("maxResults=100"))).toBe(true); expect(tight.read.some(from1Dec) || tight.read.some(firstWindow)).toBe(false); // no time left: earlier days wait
   expect(tight.out.sources!.gmail_stream.ok).toBe(true);
   const saved = good.writes.find(([, w]) => w.reply_coverage)![1];
-  expect(saved).toMatchObject({ inbound_coverage: "partial", reply_coverage: "unknown", sync_cursor: '{"reader":"report"}' });
+  expect(saved).toMatchObject({ inbound_coverage: "partial", reply_coverage: "unknown", sync_cursor: '{"reader":"report","history":{"from":"2026-12-01"}}' });
+  expect(good.writes.some(([, w]) => w.sync_cursor === '{"reader":"report","history":{"from":"2026-12-04"}}')).toBe(true);
   const refused = await go(401);
   expect(refused.out.sources!.whatsapp_8102).toMatchObject({ ok: false, error: "whatsapp_report_refused" }); expect(refused.out.sources!.gmail_stream.ok).toBe(true);
 });

@@ -1,6 +1,6 @@
 import { supabase } from "@/integrations/supabase/client";
 import type { WorkCase } from "../../supabase/functions/_shared/work/engine";
-import { ORIGINS, SOURCES } from "../../supabase/functions/_shared/work/scope";
+import { ORIGINS, SOURCES, START } from "../../supabase/functions/_shared/work/scope";
 import { formatIST } from "../../supabase/functions/_shared/work/sla";
 export const sourceLabel = (key: string | null | undefined) => ORIGINS.find((s) => s.key === key)?.label ?? "Source not verified";
 const DONE = ["resolved", "lost", "suppressed"];
@@ -32,7 +32,19 @@ export const workRpc = async <T,>(name: string, args: Record<string, unknown> = 
   if (error) throw new Error(({ already_taken: "Someone has already taken this claim.", owner_only: "Only the owner can do this.", owner_not_authorised: "That person is not on the claims team.", not_allowed: "You don’t have access to do this." } as Record<string, string>)[error.message] ?? (error.message || "Unable to load work"));
   return data as T;
 };
-export type WorkFilters = { search: string; bucket: string; scope: string; owner?: string | null; page: number };
+// The overview and the lists behind its numbers use the same rules: from 1 December 2026 in India, merged copies and opted-out requests left out.
+type Count = { total: number; pending: number; completed: number };
+export type OperationsOverview = Count & { lost: number; new: number; in_progress: number; waiting_customer: number; review: number; older_pending: number; opted_out: number; unassigned: number;
+  ages: Record<"day" | "three" | "week" | "over", number>; sources: Record<string, Count>; queues: Record<string, Count>; owners: { owner_id: string; name: string | null; pending: number }[] };
+export type Coverage = { on: boolean; last_read: string | null; partial: boolean | null; failed: boolean; earlier: "waiting" | "reading" | "blocked" | "done"; read_to: string | null; first_found: string | null; missing: boolean };
+export const AGES = [{ key: "day", label: "Less than 1 day", from: 0, to: 1 }, { key: "three", label: "1 to 3 days", from: 1, to: 3 }, { key: "week", label: "3 to 7 days", from: 3, to: 7 }, { key: "over", label: "More than 7 days", from: 7, to: 0 }] as const;
+export const QUEUES = [{ key: "claims", label: "Claims" }, { key: "issuance", label: "Issuance" }, { key: "onboarding", label: "Onboarding" }, { key: "payments", label: "Payments" }, { key: "sales", label: "Sales" }, { key: "support", label: "Support" }, { key: "general", label: "Not sorted yet" }] as const;
+export const STATUS: Record<string, string> = { all: "All requests", pending: "Pending", new: "New", in_progress: "In progress", waiting_customer: "Waiting for customer", completed: "Completed", lost: "Closed, not completed" };
+export type Focus = { status?: string | null; source?: string | null; queue?: string | null; age?: string | null; review?: string | null; owner?: string | null };
+export const FOCUS = ["status", "source", "queue", "age", "review", "owner"] as const;
+export const listLink = (f: Focus) => "/ops/work?" + new URLSearchParams({ view: "work", scope: "team", bucket: "all", ...Object.fromEntries(Object.entries(f).filter(([, v]) => v)) as Record<string, string> });
+export const focusText = (f: Focus) => [STATUS[f.status ?? ""], f.source && sourceLabel(f.source), QUEUES.find((q) => q.key === f.queue)?.label, AGES.find((a) => a.key === f.age)?.label, f.review && "needs checking", f.owner === "none" && "unassigned"].filter(Boolean).join(" · ");
+export type WorkFilters = Focus & { search: string; bucket: string; scope: string; page: number };
 export async function workList(f: WorkFilters, user: string) {
   let q = (supabase as any).from("work_queue").select("*", { count: "exact" }).is("merged_into", null);
   if (f.scope === "mine") q = q.eq("owner_id", user);
@@ -41,7 +53,18 @@ export async function workList(f: WorkFilters, user: string) {
   if (f.scope === "escalated") q = q.eq("is_escalated", true);
   if (["claims", "support", "issuance"].includes(f.scope)) q = q.eq("queue", f.scope);
   if (f.scope === "review") q = q.eq("classification", "private");
-  if (f.owner) q = q.eq("owner_id", f.owner);
+  if (f.owner) q = f.owner === "none" ? q.is("owner_id", null) : q.eq("owner_id", f.owner);
+  if (f.status && STATUS[f.status]) {
+    q = q.gte("received_at", new Date(START).toISOString()).neq("state", "suppressed");
+    if (f.status === "pending") q = q.in("state", ["new", "in_progress", "waiting_customer"]);
+    else if (f.status !== "all") q = q.eq("state", f.status === "completed" ? "resolved" : f.status);
+    if (f.source) q = q.eq("source_key", f.source);
+    if (f.queue) q = q.eq("queue", f.queue);
+    if (f.review) q = q.or("ambiguous.eq.true,queue.eq.general");
+    const age = AGES.find((a) => a.key === f.age), ago = (days: number) => new Date(Date.now() - days * 86400000).toISOString();
+    if (age?.from) q = q.lte("received_at", ago(age.from));
+    if (age?.to) q = q.gt("received_at", ago(age.to));
+  }
   if (f.bucket !== "all") q = q.eq("bucket", f.bucket);
   const s = f.search.trim().replace(/[%_,().]/g, "").slice(0, 80);
   if (s) q = q.or(`display_name.ilike.%${s}%,reference.ilike.%${s}%,reason.ilike.%${s}%`);

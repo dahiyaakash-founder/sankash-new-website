@@ -33,7 +33,7 @@ export default function WorkFeeds() {
   if (!admin) return <p role="alert" className="rounded-xl border p-5 text-sm">Source status is available to admins only.</p>;
   return <div className="space-y-4"><section aria-label="Source status" className="rounded-xl border bg-card p-4 space-y-4">
     <div className="flex justify-between gap-2"><h2 className="font-heading text-lg font-semibold">Source status</h2><ShieldCheck size={20} className="text-primary"/></div>
-    <p className="text-sm text-muted-foreground">Two independent readers: WhatsApp and one company mailbox. Each shows its own state below. Email is sorted into Claims, Support or Issuance without AI. Clear claims go to the claims team as safe facts; unclear or sensitive requests start with the owner.</p>
+    <p className="text-sm text-muted-foreground">Two independent readers: WhatsApp and the three email groups. Each shows its own state below. Email is sorted without AI. Clear claims go to the claims team as safe facts; unclear or sensitive requests start with the owner.</p>
     {q.isError ? <p role="alert">Source status unavailable — not assumed healthy.</p> : <ul className="divide-y">{SOURCES.map((f) => {
       const s = q.data?.find((x) => x.key === f.key), last = runs.data?.find((r) => r.source === f.key);
       // A partial WhatsApp read is neither a failure nor full coverage. A stopped reader or a real gap still shows as that.
@@ -54,7 +54,7 @@ export default function WorkFeeds() {
       <div role="status" className="text-sm">{sync.isError ? sync.error.message : sync.data ? syncLines(sync.data).map((line) => <p key={line}>{line}</p>) : null}</div></div>}
     <div className="text-xs text-muted-foreground space-y-2 border-t pt-3">
       <p><strong className="text-foreground">WhatsApp:</strong> only inbox 8102 on +91 92893 06006. Any other number, channel or inbox, and any conversation whose number cannot be confirmed, is left out. Campaigns, notes and delivery ticks are never counted as a customer reply. While MSG91 does not allow chat history, customer messages come from its message report: staff replies are then unknown here, and coverage stays partial.</p>
-      <p><strong className="text-foreground">Email:</strong> one fixed read-only company mailbox, including direct, sent, archived and older mail. The three groups are provenance, not category gates. Unrelated private mail leaves no stored content or individual identifiers. Only new work has automatic deadlines; older mail is recovered quietly. Replies outside the connected mailbox remain unknown.</p>
+      <p><strong className="text-foreground">Email:</strong> only mail sent or copied to insurance@, support@ or insuranceclaims@sankash.in since 1 Dec 2026, through one read-only connection. Direct mail is never searched or opened. Only new work has automatic deadlines; past mail is added quietly. Replies not copied to a group remain unknown.</p>
     </div>
   </section><WorkHours/></div>;
 }

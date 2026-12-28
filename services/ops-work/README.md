@@ -1,3 +1,22 @@
+# Operations overview: three groups and WhatsApp 8102, from 1 December 2026 (28 Dec 2026)
+
+This section supersedes everything below where they differ.
+
+- **Sources.** WhatsApp inbox 8102 on 919289306006, and mail addressed, copied or stamped (List-Id, Delivered-To) to insurance@, support@ or insuranceclaims@sankash.in. Nothing before 1 Dec 2026 00:00 IST. The Gmail search itself names the groups and the start; each message is checked again; the engine and a database constraint refuse direct mail. No conversation is ever opened. Direct cases taken out of scope stay stored and hidden.
+- **Email position v3.** `through` is new mail; `old` is one pass from 1 December to now, oldest first, 20 messages a run, only after new mail is saved; `done` ends it. An older position format starts again by itself and filed messages are recognised. An empty answer (204) is no mail, not a failure.
+- **WhatsApp position.** `history.from` moves in windows of at most three Indian days up to yesterday, 12 people a run, after everything current. People without one clear ticket are noted in `gaps`, read again after six hours, four times, then kept in `lost`; `blocked` names a failed read. The report is asked for customer messages only (`direction=0`), so campaign days fit the 1,000-row limit. MSG91's page promises three days; on 28 Dec 2026 it answered from 4 December and returned nothing for 1–3 December. Never call this coverage complete.
+- **Quiet filing.** Anything found more than an hour after it was sent has no deadline, alert or promise.
+- **Privacy.** Ordinary requests to any of the three groups are team work. Sensitive or unclear ones stay with the owner. A long policy number is no longer taken for a card number; real card numbers (card check) still are. Staff replies to outsiders are never counted as requests. Mail from one automated partner sender is not a possible duplicate of itself.
+- **Screen.** `/ops/work` opens the overview; older links that name a list still open it. Counts: `work_operations_overview()` (caller's own rights). Reading progress: `work_coverage()` (dates and yes/no only).
+
+Switch group email on (keeps `activation_at`; the pass from 1 December starts by itself):
+```sql
+UPDATE public.work_sources SET enabled = true WHERE key = 'gmail_stream';
+```
+Pause: the same with `false`. Rehearsal, counts only: `bun services/ops-work/rehearsal.ts 8`. Access test on a throwaway local database: load `tests/overview-stub.sql`, migrations 0020 to 0033, then `tests/overview.sql`.
+
+---
+
 # Ops My work — release candidate (28 Dec 2026)
 
 This section supersedes everything below where they differ. Nothing is live: sources, worker, AI, claims access and schedule are all off.

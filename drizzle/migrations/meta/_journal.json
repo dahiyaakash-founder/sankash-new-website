@@ -232,6 +232,13 @@
       "when": 1798442978195,
       "tag": "0032_ops_work_claims_access",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1798449652850,
+      "tag": "0033_ops_work_group_scope",
+      "breakpoints": true
     }
   ]
 }

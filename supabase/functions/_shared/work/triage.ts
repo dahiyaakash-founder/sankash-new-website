@@ -41,7 +41,13 @@ const VENDOR = /\bseo\b|lead generation|\b(?:web|app) development (?:company|ser
 const CODE = /\b(?:otp|one[- ]time (?:password|passcode|code)|verification code|security code|passcode|2fa code|login code)\b[^\n]{0,40}\d{4,8}|\b\d{4,8}\b[^\n]{0,30}\b(?:is your|otp|verification code|one[- ]time)|do not share (?:this|your) (?:otp|code|password)|reset your password|new sign-?in|login alert|security alert/i;
 // Confidential company matters. On their own they never enter Ops; inside a real customer request they keep it with the owner.
 const SENSITIVE = /\b(?:salary|payslip|payroll|resign\w*|appraisal|offer letter|candidates?|interview|(?:my|your|attached) (?:resume|cv)|(?:resume|cv) attached|leave (?:application|request)|increment|notice period|term sheet|cap table|shareholders?|investors?|board (?:meeting|deck|pack)|valuation|due diligence|fundrais\w*|esops?|confidential|nda|non-?disclosure|legal opinion|balance sheet|p&l|bank statement|tax return|audit\w*|ledger|gst|tds|invoices?|payables?|receivables?|net ?banking)\b/i;
-const CREDENTIAL = /\b(?:password|passcode|otp|pin|cvv|api[\s_-]?key|secret)\b\s*(?:is|[:=-])\s*\S+|\b(?:\d[ -]?){13,16}\b/i;
+const CREDENTIAL = /\b(?:password|passcode|otp|pin|cvv|api[\s_-]?key|secret)\b\s*(?:is|[:=-])\s*\S+/i;
+// A payment card number passes the standard card check and is not named as a policy, booking or payment reference. Long policy numbers are everyday work.
+const cardNumber = (t: string) => [...t.matchAll(/(?<![\w-])[3-6](?:[ -]?\d){12,15}(?![\w-])/g)].some((m) => {
+  const d = m[0].replace(/\D/g, ""), sum = [...d].reverse().reduce((s, c, i) => { const v = Number(c) * (i % 2 ? 2 : 1); return s + (v > 9 ? v - 9 : v); }, 0);
+  return sum % 10 === 0 && !/\b(?:polic(?:y|ies)|certificate|cert|booking|reference|ref|proposal|transaction|txn|utr|order|claim|pnr|imei)\s*(?:number|num|no\.?|id|code|#)?\s*(?:is|[:=#-])?\s*$/i.test(t.slice(Math.max(0, m.index! - 60), m.index!));
+});
+const secret = (t: string) => CREDENTIAL.test(t) || cardNumber(t);
 const LEAVE = /\b(?:sick |medical |casual )?leave\b|work from home/i, COMPANY = /insur|polic|travel|\btrip\b|client|customer|passenger|\bpax\b|reimburs|cashless|baggage|luggage|sankash/i;
 // In bulk mail only a notice about one particular claim, or a request in someone's own words, counts.
 const OWN_CLAIM = /\b(?:my|our)\b[^.\n]{0,30}\bclaims?\b|\bCLM[-\s]?\d|\bclaim\s+(?:no|number|id|reference)\b|\byour claim\b[^.\n]{0,40}\b(?:is|has|was|needs|requires|under)\b/i;
@@ -79,7 +85,7 @@ export function triage(m: Mail, now: Date): Triage {
   // The subject of a reply describes the earlier request, so the words this person wrote now come first.
   const said = isReply && own ? own : `${subject}\n${own}`;
   const base: Triage = { hard: false, keep: false, queue: null, privacy: "private", reason: "", intent: "unknown", tier: "regular", facts: [], unclear: false, guard: false, ack: false, escalate: null };
-  const group = m.groups.length > 0, team = m.groups.some((g) => g === "insurance@sankash.in" || g === "support@sankash.in");
+  const group = m.groups.length > 0;
   const machine = /no-?reply|do-?not-?reply|notifications?@|alerts?@|mailer@/i.test(m.from ?? "");
   let r = route(said, now, group), context = false;
   const noise = mailNoise(m);
@@ -94,17 +100,18 @@ export function triage(m: Mail, now: Date): Triage {
   // Bulk and vendor mail is left out unless it carries a real claim. A partner system's own request is not bulk.
   if (m.bulk ? !((claim && OWN_CLAIM.test(said)) || partnerRequest(m.subject ?? "") || (r?.sure && OWN_ASK.test(said) && !VENDOR.test(said))) : VENDOR.test(said) && !r?.sure) return { ...base, hard: true };
   if (machine && !group && !claim && !partnerRequest(m.subject ?? "")) return { ...base };
-  if (!group && PERSONAL.test(said) && !COMPANY.test(said)) return { ...base, hard: true };
-  if (!r && !group && (SENSITIVE.test(said) || PERSONAL.test(said) || CREDENTIAL.test(said))) return { ...base, hard: true };
+  if (PERSONAL.test(said) && !COMPANY.test(said) && (!group || (!r && !WEAK.test(said)))) return { ...base, hard: true };
+  if (!r && !group && (SENSITIVE.test(said) || PERSONAL.test(said) || secret(said))) return { ...base, hard: true };
   const ack = own.length > 0 && own.length <= 160 && ACK.test(own.trim());
   // Not clear from what was just written: use the earlier subject and quoted messages as context, and say so.
   if (!r && !ack && (group || ASK.test(said) || CHASED.test(said)) && !(SENSITIVE.test(said) && !group)) { r = route(full, now, group); context = !!r; }
-  const sensitive = SENSITIVE.test(said) || CREDENTIAL.test(full), health = HEALTH.test(full.replace(NOT_CLAIM, " "));
+  const sensitive = SENSITIVE.test(said) || secret(full), health = HEALTH.test(full.replace(NOT_CLAIM, " "));
   const escalate = ASKED.test(said) ? "asked" as const : CHASED.test(said) ? "chased" as const : null;
   let review = false;
   if (!r) {
     // No clear route. A possible business request goes to the owner; anything else is left out.
-    review = !ack && !SENSITIVE.test(said) && (group || (!PERSONAL.test(said) && WEAK.test(said) && (ASK.test(said) || !!escalate)));
+    // In a group, a word such as "invoice" next to travel work is still somebody's request; confidential company mail alone is not.
+    review = !ack && (!SENSITIVE.test(said) || (group && WEAK.test(said))) && (group || (!PERSONAL.test(said) && WEAK.test(said) && (ASK.test(said) || !!escalate)));
     if (!review) return { ...base, ack, escalate };
   }
   const need = classifyNeed(said, now), queue: Queue = r?.queue ?? "general", isClaim = queue === "claims";
@@ -118,10 +125,10 @@ export function triage(m: Mail, now: Date): Triage {
   if (!group) facts.push("Arrived by direct email"); if (m.staff) facts.push("Passed on by a colleague");
   if (!isClaim && (sensitive || health)) facts.push("May contain private details"); if (context) facts.push("Sorted from the earlier message — please check");
   return { ...base, keep: true, queue, intent: r?.intent ?? "unknown", reason: r?.reason ?? "Possible business request — please sort", tier, facts, unclear: context || review || !r?.sure, guard: !isClaim && (sensitive || health), ack, escalate,
-    // The team sees only a clear, clean Support or Issuance request that reached one of their two groups. Everything else starts with the owner.
+    // The team sees a clear, clean request that reached any of the three groups; which group it was never makes it private. Everything else starts with the owner.
     // Every clear claim goes to the claims team, however it arrived, because only the fixed facts above are ever kept. What may be the owner's own
     // cover, or is not clearly a claim, waits for the owner.
-    privacy: isClaim ? (context || !r!.sure || (!group && (machine || m.bulk || PERSONAL.test(said) || OWN_COVER.test(said))) ? "private" : "claims") : team && !!r && r.sure && !context && !sensitive && !health && !VENDOR.test(said) ? "standard" : "private",
+    privacy: isClaim ? (context || !r!.sure || (!group && (machine || m.bulk || PERSONAL.test(said) || OWN_COVER.test(said))) ? "private" : "claims") : group && !!r && r.sure && !context && !sensitive && !health && !VENDOR.test(said) ? "standard" : "private",
     ...(need.callbackAt ? { callbackAt: need.callbackAt } : {}), ...(need.departureAt ? { departureAt: need.departureAt } : {}) };
 }
 export const mailSummary = (t: Pick<Triage, "reason" | "facts">) => [t.reason, ...t.facts].join(". ") + ".";

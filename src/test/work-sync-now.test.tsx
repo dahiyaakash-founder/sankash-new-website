@@ -20,7 +20,7 @@ describe("Sync now", () => {
     fireEvent.click(b); fireEvent.click(b); fireEvent.click(b);
     await waitFor(() => expect(h.invoke).toHaveBeenCalledExactlyOnceWith("ops-work-sync", { body: {} }));
     done({ data: { result: "checked", sources: { gmail_stream: { ok: true, new: 3 }, whatsapp_8102: { ok: false, new: 0, error: "hello_permission_missing" } } }, error: null });
-    expect(await screen.findByText("Company email: up to date, 3 cases added (may include older messages)")).toBeInTheDocument();
+    expect(await screen.findByText("Group email: up to date, 3 cases added (may include older messages)")).toBeInTheDocument();
     expect(screen.getByText("WhatsApp inbox 8102: needs attention, MSG91 read permission is missing")).toBeInTheDocument();
   });
   it("stays disabled until the operator activates it", async () => {
@@ -28,6 +28,6 @@ describe("Sync now", () => {
     await screen.findByText(/Not switched on yet/); expect(b).toBeDisabled(); fireEvent.click(b); expect(h.invoke).not.toHaveBeenCalled();
   });
   it("is not shown to another admin", async () => {
-    h.owner = false; show(); await screen.findByText("Company email"); await waitFor(() => expect(screen.queryByRole("button", { name: "Sync now" })).toBeNull());
+    h.owner = false; show(); await screen.findByText("Group email"); await waitFor(() => expect(screen.queryByRole("button", { name: "Sync now" })).toBeNull());
   });
 });
