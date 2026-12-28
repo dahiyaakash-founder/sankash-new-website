@@ -1,5 +1,7 @@
 // Server-only summary call, off by default. No inference is performed by tests or during this build.
-import { streamResponse } from "npm:@lovable.dev/ai-gateway@0.4.1";
+// Same package and version; the slim build keeps the function small enough to start in time. Types still come from the package.
+// @ts-types="npm:@lovable.dev/ai-gateway@0.4.1"
+import { streamResponse } from "https://esm.sh/@lovable.dev/ai-gateway@0.4.1";
 import type {} from "../ai-gateway/models.d.ts";
 import type { AiInput } from "./ai.ts";
 

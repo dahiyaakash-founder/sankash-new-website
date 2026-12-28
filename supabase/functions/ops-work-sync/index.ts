@@ -1,6 +1,6 @@
 // Protected sync. Started only by the verified owner's own signed-in session or by the Lovable job; never by page render.
-import { createClient } from "npm:@supabase/supabase-js@2";
-import { corsHeaders } from "npm:@supabase/supabase-js@2/cors";
+// Slim pinned builds on purpose: whole npm packages made this function about 20 MB, and a cold start then outlasted the job's 5-second wait.
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.4";
 import { authenticateCronRequest } from "../_shared/cron-auth.ts";
 import { workEntry } from "../_shared/work/entry.ts";
 import { runWork } from "../_shared/work/worker.ts";
@@ -9,6 +9,8 @@ import { helloSession } from "../_shared/work/hello.ts";
 import { reportKey } from "../_shared/work/report.ts";
 import { summarise } from "../_shared/work/model.ts";
 
+const corsHeaders = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "POST, OPTIONS",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-supabase-client-platform, x-supabase-client-platform-version, x-supabase-client-runtime, x-supabase-client-runtime-version, x-retry-count, traceparent, tracestate, baggage" };
 const runtime = (globalThis as { EdgeRuntime?: { waitUntil?: (work: Promise<unknown>) => void } }).EdgeRuntime;
 
 Deno.serve(async (req) => {
