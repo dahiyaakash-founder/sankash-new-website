@@ -9,6 +9,8 @@ import { helloSession } from "../_shared/work/hello.ts";
 import { reportKey } from "../_shared/work/report.ts";
 import { summarise } from "../_shared/work/model.ts";
 
+const runtime = (globalThis as { EdgeRuntime?: { waitUntil?: (work: Promise<unknown>) => void } }).EdgeRuntime;
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   const { status, body } = await workEntry(req, {
@@ -20,6 +22,7 @@ Deno.serve(async (req) => {
       const { data: owner, error: denied } = await client.rpc("work_is_private_owner");
       return denied || owner !== true ? 403 : 200;
     },
+    background: runtime?.waitUntil ? (work) => runtime.waitUntil!(work) : undefined,
     run: () => runWork(createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } }), {
       http: (url, init) => fetch(url, { ...init, signal: AbortSignal.timeout(20000) }), // a stuck provider must never use up the run
       now: () => new Date(), summarise,

@@ -5,6 +5,8 @@ export type Entry = {
   scheduler: (req: Request) => Response | null; // null = accepted
   owner: (authorization: string) => Promise<200 | 401 | 403>;
   run: () => Promise<unknown>;
+  // Keeps the server alive for work that outlasts the answer. Used for the job only, whose caller gives up long before a run ends.
+  background?: (work: Promise<unknown>) => void;
 };
 export function trigger(text: string): "owner" | "schedule" | null {
   if (text.length > 64) return null;
@@ -24,6 +26,11 @@ export async function workEntry(req: Request, entry: Entry): Promise<{ status: n
     if (by === "schedule") {
       const refused = entry.scheduler(req);
       if (refused) return { status: refused.status, body: { error: "not_allowed" } };
+      if (entry.background) {
+        // Accepted is not done: how the run went is only ever told by work_sync_runs and the source status, which the run itself writes.
+        entry.background(entry.run().catch(() => console.error("ops_sync_run_failed")));
+        return { status: 202, body: { result: "accepted" } };
+      }
     } else {
       const status = await entry.owner(authorization);
       if (status !== 200) return { status, body: { error: "not_allowed" } };
