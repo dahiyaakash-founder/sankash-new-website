@@ -49,6 +49,7 @@ export class MemoryStore implements Store {
   async supervisorOf(uid: string) { return this.supervisors.get(uid) ?? null; }
   async managers() { return this.admins; }
   async claimsStaff() { return this.claims; }
+  owner: string | null = null; async privateOwner() { return this.owner; }
   async isStopped(key: string) { return this.stops.has(key); }
   async addStop(key: string) { this.stops.add(key); }
   // Test helper: a staff outcome as the database action would record it.

@@ -5,7 +5,7 @@ export const CLAIMS_ADDRESS = "insuranceclaims@sankash.in";
 export const MAILBOXES: Record<string, Queue> = { "insurance@sankash.in": "issuance", "support@sankash.in": "support", [CLAIMS_ADDRESS]: "claims" };
 
 export function stripQuoted(text: string): string {
-  const cut = text.search(/^(on .{0,120}wrote:|-{2,}\s*original message\s*-{2,}|from:.{0,200}\n\s*sent:|_{5,})/im);
+  const cut = text.search(/^(on [^\n]{0,160}(?:\n[^\n]{0,120})?wrote:|-{2,}\s*original message\s*-{2,}|from:.{0,200}\n\s*sent:|_{5,})/im);
   return (cut >= 0 ? text.slice(0, cut) : text).split("\n").filter((l) => !/^\s*>/.test(l)).join("\n").trim();
 }
 // Removes contact details, long identifiers and credentials before anything is stored, shown, searched or sent to AI.

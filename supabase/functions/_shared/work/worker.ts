@@ -81,19 +81,22 @@ export async function runWork(db: any, dep: Dependencies): Promise<{ result: str
   try {
     const sources = await check<any[]>(db.from("work_sources").select("*").eq("enabled", true));
     for (const src of sources) {
-      // Exactly the four fixed sources, with the identity the server expects. Anything else is never read, whatever the row says.
+      // Exactly the two fixed readers, with the identity the server expects. Anything else is never read, whatever the row says.
       if (!fixedSource(src.key, src.kind, src.address)) { result[src.key] = { ok: false, new: 0, duplicates: 0, excluded: 0, error: "out_of_scope_source" }; continue; }
       if (!src.connected || !src.activation_at) { result[src.key] = { ok: false, new: 0, duplicates: 0, excluded: 0, error: "not_connected" }; continue; }
       const start = dep.now();
       await check(db.from("work_sources").update({ last_attempt_at: start.toISOString() }).eq("key", src.key));
       let events: Incoming[] = [], excluded: { id: string; reason: string }[] = [], cursor = src.sync_cursor, gap: string | null = null, seen: { id: string; at: string }[] = [];
-      let made = 0, duplicates = 0, excludedCount = 0, review = 0, pending = false;
+      let made = 0, duplicates = 0, excludedCount = 0, review = 0, pending = false, partial = false, note: string | null = null;
       try {
         if (src.kind === "gmail") {
           const keys = dep.emailCredentials(); if (!keys) throw new Error("not_connected");
-          const out = await syncMailbox(reader(dep.http, keys.lovableKey, keys.connectionKey), { address: src.address, cursor: src.sync_cursor, activation_at: src.activation_at }, now);
-          events = out.events; excluded = out.excluded; cursor = out.cursor; seen = out.seen; review = out.review; pending = !out.complete;
-          if (out.failed) throw new Error("gmail_partial_read");
+          // Without one verified owner account nobody could see private work, so the mailbox is not even opened.
+          if (!(await store.privateOwner())) throw new Error("owner_unverified");
+          const out = await syncMailbox(reader(dep.http, keys.lovableKey, keys.connectionKey), { cursor: src.sync_cursor, activation_at: src.activation_at }, now);
+          events = out.events; cursor = out.cursor; pending = !out.complete; partial = out.failed > 0;
+          // What was read in full is filed now; the unread part is repeated from the same position next time.
+          note = partial ? "gmail_partial_read" : out.older === "paused" ? "older_mail_paused" : null;
         } else {
           const key = dep.helloKey(); if (!key) throw new Error("not_connected");
           const since = new Date(Math.max(new Date(src.activation_at).getTime(), new Date(src.last_good_sync_at ?? src.activation_at).getTime() - 120000));
@@ -103,6 +106,8 @@ export async function runWork(db: any, dep: Dependencies): Promise<{ result: str
         // Claims restriction happens inside ingest before any routing, summary or alert and propagates to linked cases.
         for (const ev of events) {
           const out = await ingest(store, hours, ev, now);
+          // Mail that is not business is counted and forgotten: no id, no reason, no row. Only stored messages are checked back below.
+          if (src.kind === "gmail" && out.result !== "excluded" && !ev.historic) seen.push({ id: ev.id, at: ev.at });
           if (out.result === "created") made++; else if (out.result === "duplicate") duplicates++; else if (out.result === "excluded" || out.result === "suppressed") excludedCount++;
         }
         const eventSource = src.kind === "gmail" ? "gmail" : src.kind;
@@ -123,13 +128,13 @@ export async function runWork(db: any, dep: Dependencies): Promise<{ result: str
           recon=reconcile(seen,captured,leftOut);
         }
         if (recon.missing.length) gap = src.last_good_sync_at ?? src.activation_at;
-        await check(db.from("work_sync_runs").insert({ source: src.key, started_at: start.toISOString(), finished_at: dep.now().toISOString(), ok: !gap && !pending, note: pending ? "more_pages_pending" : null,
+        await check(db.from("work_sync_runs").insert({ source: src.key, started_at: start.toISOString(), finished_at: dep.now().toISOString(), ok: !gap && !pending && !partial, note: pending ? "more_pages_pending" : note,
           seen: recon.seen, new_events: made, duplicates, excluded: excludedCount, unexplained_missing: recon.missing.length, recovered, max_delay_seconds: recon.max_delay_seconds }));
-        await check(db.from("work_sources").update({ sync_cursor: gap ? src.sync_cursor : cursor, last_good_sync_at: gap || pending ? src.last_good_sync_at : now.toISOString(),
-          last_error: gap ? "gap_needs_review" : review ? "binding_needs_review" : pending ? "more_pages_pending" : null, gap_from: gap,
-          // Coverage is per source. WhatsApp conversations carry their own replies; email reply coverage stays unknown until the group feed is separately verified to carry them.
-          inbound_coverage: gap || review || pending ? "partial" : "verified", ...(src.kind === "whatsapp" ? { reply_coverage: gap || review ? "partial" : "verified" } : {}) }).eq("key", src.key));
-        result[src.key] = { ok: !gap && !pending, new: made, duplicates, excluded: excludedCount };
+        await check(db.from("work_sources").update({ sync_cursor: gap ? src.sync_cursor : cursor, last_good_sync_at: gap || pending || partial ? src.last_good_sync_at : now.toISOString(),
+          last_error: gap ? "gap_needs_review" : review ? "binding_needs_review" : pending ? "more_pages_pending" : note, gap_from: gap,
+          // Coverage is per source. WhatsApp conversations carry their own replies; email replies from colleagues who left the connected mailbox out stay unknown.
+          inbound_coverage: gap || review || pending || partial ? "partial" : "verified", ...(src.kind === "whatsapp" ? { reply_coverage: gap || review ? "partial" : "verified" } : {}) }).eq("key", src.key));
+        result[src.key] = { ok: !gap && !pending && !partial, new: made, duplicates, excluded: excludedCount, ...(partial ? { error: note! } : {}) };
       } catch (e) {
         const category = safe(e);
         await check(db.from("work_sources").update({ last_error: category, gap_from: src.gap_from ?? src.last_good_sync_at ?? src.activation_at }).eq("key", src.key));

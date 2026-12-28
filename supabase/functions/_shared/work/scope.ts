@@ -1,23 +1,27 @@
-// The only sources My work may read or show. Fixed in code and mirrored by database constraints: there is no setting,
-// field or fallback that adds another inbox, number, channel, website feed or mailbox (employee, shared, executive or personal).
+// The only two readers My work has: WhatsApp inbox 8102 and one read-only stream of the owner's connected company mailbox. Fixed in code and
+// mirrored by database constraints: no setting, field or fallback adds another inbox, number, channel, website feed or mailbox.
 export const WHATSAPP = { key: "whatsapp_8102", inbox: 8102, number: "919289306006" } as const;
 export const SOURCES = [
   { key: WHATSAPP.key, kind: "whatsapp", label: "WhatsApp inbox 8102", identity: WHATSAPP.number, shown: "+91 92893 06006" },
-  { key: "gmail_insurance", kind: "gmail", label: "Issuance group", identity: "insurance@sankash.in", shown: "insurance@sankash.in" },
-  { key: "gmail_support", kind: "gmail", label: "Support group", identity: "support@sankash.in", shown: "support@sankash.in" },
-  { key: "gmail_claims", kind: "gmail", label: "Claims group (restricted)", identity: "insuranceclaims@sankash.in", shown: "insuranceclaims@sankash.in" },
+  { key: "gmail_stream", kind: "gmail", label: "Company email", identity: null, shown: "One mailbox, read-only" },
 ] as const;
-export type SourceKey = (typeof SOURCES)[number]["key"];
+// Where an email came in. A group address is a cue and a label, never the reason mail is read and never the category it gets.
+export const GROUPS = [
+  { key: "gmail_insurance", label: "Issuance group", identity: "insurance@sankash.in" },
+  { key: "gmail_support", label: "Support group", identity: "support@sankash.in" },
+  { key: "gmail_claims", label: "Claims group", identity: "insuranceclaims@sankash.in" },
+] as const;
+export const DIRECT = "gmail_direct";
+export const ORIGINS: { key: string; label: string }[] = [SOURCES[0], ...GROUPS, { key: DIRECT, label: "Direct email" }];
 export const fixedSource = (key: string, kind?: string, identity?: string | null) =>
-  SOURCES.find((s) => s.key === key && (kind === undefined || (s.kind === kind && s.identity === identity))) ?? null;
-export const groupKey = (address: string | undefined | null): SourceKey | null =>
-  SOURCES.find((s) => s.kind === "gmail" && s.identity === (address ?? "").trim().toLowerCase())?.key ?? null;
+  SOURCES.find((s) => s.key === key && (kind === undefined || (s.kind === kind && s.identity === (identity ?? null)))) ?? null;
+export const groupKey = (address: string | undefined | null) =>
+  GROUPS.find((s) => s.identity === (address ?? "").trim().toLowerCase())?.key ?? null;
 
-// Proof that a message was delivered through one of the three groups: the list identity the group itself stamps on the copy.
-// An address in To or CC, or a copy sitting in someone's mailbox, proves nothing.
+// Which group stamped this copy, from the list identity the group itself adds.
 export function groupProof(listId: string | undefined | null): string | null {
   const id = (/^[^<>]*<([^<>]+)>\s*$/.exec(listId ?? "")?.[1] ?? "").trim().toLowerCase();
-  return SOURCES.find((s) => s.kind === "gmail" && id === s.identity.replace("@", "."))?.identity ?? null;
+  return GROUPS.find((s) => id === s.identity.replace("@", "."))?.identity ?? null;
 }
 
 const digits = (v: unknown) => String(v ?? "").replace(/\D/g, "");
@@ -37,13 +41,13 @@ export function whatsappBinding(c: any): Binding {
 }
 
 const MESSAGE_KINDS = ["message", "staff_message", "auto_message"];
-// Last line of defence inside the engine: an event is accepted only when its reader verified one of the four sources.
+// Last line of defence inside the engine: an event is accepted only from one of the two fixed readers.
 // Receipts, briefs, acknowledgements and delivery or read statuses are not messages and never count as a reply.
-export function gate(ev: { source: string; kind: string; scope?: string; mailbox?: string }): string | null {
+export function gate(ev: { source: string; kind: string; scope?: string; mailbox?: string; triage?: unknown }): string | null {
   if (ev.source === "whatsapp") return ev.scope !== WHATSAPP.key ? "binding_unverified" : MESSAGE_KINDS.includes(ev.kind) ? null : "not_a_message";
-  if (ev.source === "gmail") { const key = groupKey(ev.mailbox); return !key || ev.scope !== key ? "no_group_proof" : MESSAGE_KINDS.includes(ev.kind) ? null : "not_a_message"; }
+  if (ev.source === "gmail") { const key = ev.mailbox ? groupKey(ev.mailbox) : ev.triage ? DIRECT : null; return !key || ev.scope !== key ? "origin_unverified" : MESSAGE_KINDS.includes(ev.kind) ? null : "not_a_message"; }
   return "out_of_scope_source";
 }
 // Mirrors the database's generated in_scope column. Older website and unverified records are kept but never shown, counted, reminded or escalated here.
 export const caseInScope = (c: { origin: string; website_handoff: boolean; lead_id: string | null; source_key?: string | null }) =>
-  !!fixedSource(c.source_key ?? "") && ["whatsapp", "email"].includes(c.origin) && !c.website_handoff && !c.lead_id;
+  ORIGINS.some((o) => o.key === c.source_key) && ["whatsapp", "email"].includes(c.origin) && !c.website_handoff && !c.lead_id;

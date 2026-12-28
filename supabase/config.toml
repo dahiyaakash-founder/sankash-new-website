@@ -18,3 +18,7 @@ verify_jwt = false
 
 [functions.website-reply]
 verify_jwt = false
+
+# Off until switched on. Accepts a one-use database token or a signed-in super admin; both checked in code.
+[functions.ops-work-sync]
+verify_jwt = false
