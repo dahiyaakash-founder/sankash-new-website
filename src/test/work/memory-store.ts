@@ -49,6 +49,12 @@ export class MemoryStore implements Store {
   async supervisorOf(uid: string) { return this.supervisors.get(uid) ?? null; }
   async managers() { return this.admins; }
   async claimsStaff() { return this.claims; }
+  async privatiseLinked(id: string) {
+    const c = this.cases.find(c => c.id === id)!;
+    for (const x of this.cases.filter(x => x.id === id || x.thread_keys.some(t => c.thread_keys.includes(t)) || (this.contacts.get(x.id)?.refs ?? []).some(r => (this.contacts.get(id)?.refs ?? []).includes(r)))) {
+      x.classification = "private"; x.owner_id = this.owner; x.summary = null; await this.scrubCase(x.id);
+    }
+  }
   owner: string | null = null; async privateOwner() { return this.owner; }
   async isStopped(key: string) { return this.stops.has(key); }
   async addStop(key: string) { this.stops.add(key); }

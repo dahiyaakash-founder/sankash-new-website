@@ -77,6 +77,8 @@ export function triage(m: Mail, now: Date): Triage {
   // Bulk and vendor mail is left out unless it carries a real claim. A partner system's own request is not bulk.
   if (m.bulk ? !((claim && OWN_CLAIM.test(said)) || partnerRequest(m.subject ?? "") || (r?.sure && OWN_ASK.test(said) && !VENDOR.test(said))) : VENDOR.test(said) && !r?.sure) return { ...base, hard: true };
   if (machine && !group && !claim && !partnerRequest(m.subject ?? "")) return { ...base };
+  if (!group && PERSONAL.test(said) && !COMPANY.test(said)) return { ...base, hard: true };
+  if (!r && !group && (SENSITIVE.test(said) || PERSONAL.test(said) || CREDENTIAL.test(said))) return { ...base, hard: true };
   const ack = own.length > 0 && own.length <= 160 && ACK.test(own.trim());
   // Not clear from what was just written: use the earlier subject and quoted messages as context, and say so.
   if (!r && !ack && (group || ASK.test(said) || CHASED.test(said)) && !(SENSITIVE.test(said) && !group)) { r = route(full, now, group); context = !!r; }
@@ -100,7 +102,7 @@ export function triage(m: Mail, now: Date): Triage {
   if (sensitive || (health && !isClaim)) facts.push("May contain private details"); if (context) facts.push("Sorted from the earlier message — please check");
   return { ...base, keep: true, queue, intent: r?.intent ?? "unknown", reason: r?.reason ?? "Possible business request — please sort", tier, facts, unclear: context || review || !r?.sure, ack, escalate,
     // The team sees only a clear, clean Support or Issuance request that reached one of their two groups. Everything else starts with the owner.
-    privacy: isClaim ? "claims" : team && !!r && !sensitive && !health && !VENDOR.test(said) ? "standard" : "private",
+    privacy: isClaim ? (!group || sensitive || /medical|hospital|doctor|diagnos|surgery|illness|injur|pregnan|discharge/i.test(full) ? "private" : "claims") : team && !!r && r.sure && !context && !sensitive && !health && !VENDOR.test(said) ? "standard" : "private",
     ...(need.callbackAt ? { callbackAt: need.callbackAt } : {}), ...(need.departureAt ? { departureAt: need.departureAt } : {}) };
 }
 export const mailSummary = (t: Pick<Triage, "reason" | "facts">) => [t.reason, ...t.facts].join(". ") + ".";

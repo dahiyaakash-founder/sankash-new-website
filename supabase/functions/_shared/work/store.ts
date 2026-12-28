@@ -96,6 +96,7 @@ export class DatabaseStore implements Store {
   async supervisorOf(uid: string) { const p = await this.checked<{ supervisor_id: string | null } | null>(this.db.from("profiles").select("supervisor_id").eq("user_id", uid).eq("status", "active").maybeSingle()); return p?.supervisor_id ?? null; }
   async managers() { return (await this.checked<{ user_id: string }[]>(this.db.from("user_roles").select("user_id").in("role", ["super_admin", "admin"]))).map((r) => r.user_id); }
   async claimsStaff() { return (await this.checked<{ user_id: string }[]>(this.db.from("work_claims_staff").select("user_id"))).map((r) => r.user_id); }
+  async privatiseLinked(id: string) { await this.checked(this.db.rpc("work_privatise_linked", { _case: id })); }
   async privateOwner() { return await this.checked<string | null>(this.db.rpc("work_private_owner")); }
   async isStopped(key: string) { return !!await this.checked(this.db.from("work_stops").select("contact_key").eq("contact_key", await hashKey(key)).maybeSingle()); }
   async addStop(key: string, source: string) { await this.checked(this.db.from("work_stops").upsert({ contact_key: await hashKey(key), source }, { onConflict: "contact_key" })); }

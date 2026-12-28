@@ -1,3 +1,52 @@
+# Ops My work — private mailbox triage (28 Dec 2026)
+
+This section supersedes **all** source, Gmail, claims and launch instructions below. The earlier group-only and four-source descriptions are historical.
+
+## Current draft behaviour
+
+- Two independent readers: unchanged WhatsApp inbox 8102 on the SanKash number, and **one fixed company Gmail connection**, pinned to `GOOGLE_MAIL_API_KEY`. Every run checks the exact approved account first. No second mailbox, dynamic selector or fallback.
+- Gmail: one fixed bounded query excludes drafts/chats, with provider-default spam/trash exclusion and label revalidation. Reads delivered, sent, archived and group mail. No general search endpoint, history feed, thread reads, attachment API, Gmail writes or AI for email.
+- Groups are provenance/cues only. Local content rules decide **Claims / Support / Issuance**. A claim arriving directly or via Support goes through. A policy request copied to claims stays issuance. Relevant unknowns go to owner review. The current words take precedence over an older subject/quoted request; context-derived decisions are marked uncertain.
+- Only sanitized fixed case facts are kept. No raw email text or subject is stored. Message/thread references are opaque hashes; contacts and linkage evidence remain service-only. Unrelated personal, HR, accounting, investor, promotional, credential and automated mail leaves no individual record, even an excluded-message ID.
+- Privacy is independent of queue. Direct, uncertain and sensitive work starts **owner only**. Safe group business is visible only under existing assigned-work permissions. Group claims may be seen by explicitly authorised claims staff; **none added**. Medical claims start owner-only. The one confirmed active owner account is resolved on the server; if absent, private work is hidden and the mailbox reader refuses to start.
+- Owner can correct the queue and explicitly **Share safe facts and reassign** a private Support/Issuance case. Merely moving a case between queues never widens privacy. No staff assignment, group membership or role was changed.
+- Replies need thread linkage and the correct requester recipient, plus trusted company authentication or a genuine sent copy from the connected account. Internal notes and automatic replies do not count. Replies that never reach this mailbox remain unknown, not a confirmed missed response. A reply is not resolution.
+- New mail is processed before older mail. A saved catch-up window gets a separate latest-six-hour check first, all in one deduped stream. Watermark, open window and older backfill position are separate. Each run is bounded (normally up to 5 current pages and 1 older page); older windows are 30 days, overlapping at boundaries. Partial message reads retain their position. Older failure does not stop fresh mail.
+- Only post-go-live work has automatic response deadlines. Older email has a quiet **Older mail** view; it creates no overdue alert, historical chase or customer outreach. Fresh words on an old request create current next actions from now. Existing promises and outcome evidence guards remain.
+- One-tap **Escalations** includes claims, urgent requests, explicit escalation and repeated unresolved chases. Reminders/escalations remain idempotent and privacy-scoped. Source failures create a persistent sanitized owner alert; feed health is unknown/partial on failure, not zero.
+
+## Actual evidence for this change
+
+- `bun run test -- --maxWorkers=2`: **32 files / 286 tests passed**, exit 0. Includes 44 mocked Gmail tests, content positives/negatives, privacy, safe replies, duplicates, late privacy tightening, commitments, bounded retries/backfill and new-mail priority. Worker tests exercise durable opaque-ID reconciliation and the disabled/owner guard.
+- `deno check supabase/functions/ops-work-sync/index.ts`: exit 0. Latest platform frontend type check: build OK. `bun run build`: exit 0.
+- `services/ops-work/tests/mail-privacy.py`: passed against this draft only. Assigned member/supervisor/other member denied private case/history/contact/actions/counts; owner allowed; safe Support case visible only to the assigned member; moving a queue preserves privacy; explicit safe handover works. No new users or grants.
+- Browser checks: **360 × 820, 390 × 844, 1280 × 1800** passed for Claims, private outcome sheet, Escalations, Owner review, Older mail, two off source statuses, Team, Leads and Hello; no horizontal overflow.
+- Draft-only migrations `0029_ops_work_mail_triage`, `0030_ops_work_queue_privacy` and `0031_ops_work_missing_case_guard` applied and verified. Example rows were added to this draft; original rows preserved. All sources/worker/AI off, claims grants 0, schedules 0. Main remains `a79b402a3ea7a7322af15dc1ee19036c44099ecf`.
+- **No live mailbox reads for this change.** The earlier account/profile + group-header check is historical evidence only, not a live test of full-mailbox content triage. No deployment, sends, Gmail writes, publication or merge.
+
+## Release checklist — do not run during this draft
+
+1. Review this draft's privacy and triage fixtures, then separately approve release. Acceptance carries recorded data-structure changes only; this draft's example data and example owner mapping do **not** carry over.
+2. In the published app, an operator must verify `SELECT public.work_private_owner() IS NOT NULL;` returns true and `SELECT count(*) FROM public.work_demo_owner;` is zero. No owner identity needs to be displayed. Do not add users or grants to make the check pass.
+3. Confirm the already-linked private read-only Gmail connection and fixed server variable remain available. Approve a separate live read that checks the full-text field shape, sent-reply evidence, privacy and classification. The present change used synthetic mail only.
+4. **Scheduling blocker:** the platform refused HTTP cron authoring in this draft. Its suggested native `create_http_schedule` replacement is not available in this session. No recurring job, HTTP wake code or reusable scheduler credential was installed. A supported native private recurring sync with verified caller authentication must be available and prepared before unattended launch. Do not bypass this with an ad-hoc HTTP cron or embed keys/session tokens in scheduler text.
+5. After scheduling and deployment are separately approved, deploy `ops-work-sync` with its existing active-super-admin authentication; the eventual native scheduler authentication must also be implemented and tested. Choose the exact go-live instant. Through a privileged operator operation, set **only** `work_sources.key='gmail_stream'` connected/enabled with that activation time, then enable `work_settings.workers_enabled`. Keep `ai_enabled=false`. Old group-reader rows remain disabled.
+6. Prepare the separately approved 5-minute schedule (288 runs/day); it trades up-to-about-5-minute fresh-mail delay against recurring Cloud and Gmail request costs. Verify successful run, watermark, partial/backfill status and private owner failure alerts. Confirm no old-mail overdue alerts. This step is currently blocked, not completed.
+7. Disable by setting `work_settings.workers_enabled=false` and `work_sources.enabled=false` for `gmail_stream`, then pause/remove only the native Ops work schedule. No website, WhatsApp or other project job is touched. The worker checks the off switch before credentials or provider calls.
+8. WhatsApp remains independent and disabled until its existing live number/full-conversation contract is separately verified. No claims staff are required for owner-only operation; adding any later requires a separate explicit authorisation.
+
+## Known limitations / actual gaps
+
+- Deterministic local triage is not a guarantee that every possible request or language is recognised. Ambiguous business cues go to owner review; unrelated-looking mail with no recognisable business cue can still be excluded. Attachment-only requests cannot be understood without a readable message; attachments are deliberately not downloaded.
+- The reader uses fixed time-window scans, not Gmail history. New mail before the six-hour overlap is recovered only in catch-up/backfill. High volume or long outages can take multiple bounded runs; source status must stay partial until current pages complete.
+- Backfill goes to April 2004 in bounded 30-day windows; it is deliberately slower than new mail and requires multiple runs. A reply outside this account is still invisible.
+- Unattended recurring operation and pre-handler failure monitoring are **not ready**: native scheduler availability/authentication is the explicit blocker above. In-handler sanitized failure alerts and off switches are implemented and tested.
+- Published-owner identity, real whole-mailbox classification and full-message provider field behaviour are unverified here. No live read was authorised for this change.
+
+---
+
+# Historical setup notes (superseded)
+
 # Ops My work — isolated draft, sources OFF
 
 ## Email transport (28 Dec 2026) — overrides every mention below of a group-only feed, "Email intake" account, history cursor or Gmail health count

@@ -44,7 +44,6 @@ $$;
 CREATE OR REPLACE VIEW public.work_scoped_cases WITH (security_invoker = true) AS SELECT * FROM public.work_cases WHERE in_scope;
 
 -- 3. Two readers only. The three groups stay as labels on a case and can no longer be read on their own.
-UPDATE public.work_sources SET enabled = false, connected = false WHERE key IN ('gmail_insurance','gmail_support','gmail_claims');
 ALTER TABLE public.work_sources DROP CONSTRAINT work_sources_four_fixed;
 INSERT INTO public.work_sources (key, label, kind, address) VALUES ('gmail_stream', 'Company email', 'gmail', NULL);
 ALTER TABLE public.work_sources ADD CONSTRAINT work_sources_two_fixed CHECK (CASE key
@@ -210,6 +209,27 @@ CREATE OR REPLACE FUNCTION public.work_restricted_summary() RETURNS jsonb LANGUA
         AND public.can_view_work_case(auth.uid(), owner_id, classification)) END
 $$;
 
+-- A private copy protects every case joined by a verified reference or thread, never merely the same contact. Queues stay unchanged.
+CREATE FUNCTION public.work_privatise_linked(_case uuid) RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE target uuid;
+BEGIN
+  FOR target IN WITH RECURSIVE linked(id) AS (
+    SELECT _case UNION
+    SELECT b.case_id FROM linked a JOIN public.work_links x ON x.case_id = a.id AND x.kind IN ('thread','reference')
+      JOIN public.work_links b ON b.key_hash = x.key_hash AND b.kind = x.kind
+  ) SELECT id FROM linked
+  LOOP
+    UPDATE public.work_cases SET classification = 'private', owner_id = public.work_private_owner(),
+      display_name = CASE WHEN origin = 'email' THEN 'Email request' ELSE 'Restricted case' END,
+      summary = CASE WHEN id = _case THEN summary ELSE NULL END, summary_source = CASE WHEN id = _case THEN 'rules' ELSE NULL END,
+      ambiguity_note = NULL, origin_hint = NULL, evidence_refs = '{}' WHERE id = target;
+    PERFORM public.work_scrub_case(target);
+  END LOOP;
+  RETURN true;
+END $$;
+REVOKE EXECUTE ON FUNCTION public.work_privatise_linked(uuid) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.work_privatise_linked(uuid) TO service_role;
+
 -- 5. Checked actions.
 CREATE OR REPLACE FUNCTION public.work_restrict_linked(_case uuid, _level text)
  RETURNS boolean
@@ -326,52 +346,7 @@ END $$;
 REVOKE EXECUTE ON FUNCTION public.work_move(uuid,text) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.work_move(uuid,text) TO authenticated;
 
--- 6. Recurring sync, prepared and NOT installed. The timer runs inside the database; its text holds no address, key or token.
--- Each run issues a fresh token, stores only its hash, and the function accepts it once within 60 seconds.
-CREATE TABLE private.work_wakes (token_hash text PRIMARY KEY, created_at timestamptz NOT NULL DEFAULT now());
-REVOKE ALL ON private.work_wakes FROM PUBLIC, anon, authenticated;
-CREATE FUNCTION public.work_take_wake(_token text) RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
-DECLARE made timestamptz;
-BEGIN
-  DELETE FROM private.work_wakes WHERE token_hash = encode(extensions.digest(COALESCE(_token,''),'sha256'),'hex') RETURNING created_at INTO made;
-  RETURN COALESCE(made > clock_timestamp() - interval '60 seconds', false) AND EXISTS (SELECT 1 FROM public.work_settings WHERE id AND workers_enabled);
-END $$;
-REVOKE EXECUTE ON FUNCTION public.work_take_wake(text) FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.work_take_wake(text) TO service_role;
-CREATE FUNCTION private.work_tick() RETURNS text LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
-DECLARE token text; who uuid; s public.work_sources;
-BEGIN
-  IF NOT EXISTS (SELECT 1 FROM public.work_settings WHERE id AND workers_enabled) OR NOT EXISTS (SELECT 1 FROM public.work_sources WHERE enabled AND connected AND activation_at IS NOT NULL) THEN RETURN 'off'; END IF;
-  -- Checked here, not in the function, so a sync that never starts or always fails is still reported. One alert per outage per day.
-  who := public.work_private_owner();
-  IF who IS NOT NULL THEN
-    FOR s IN SELECT * FROM public.work_sources WHERE enabled AND COALESCE(last_good_sync_at, activation_at) < now() - interval '20 minutes' LOOP
-      INSERT INTO public.work_alerts (case_id, recipient_id, audience, kind, body, dedupe_key)
-      VALUES (NULL, who, 'management', 'sync_problem', s.label || ' has not finished a full check for 20 minutes. New messages may be missing. See Source status.',
-        'sync:' || s.key || ':' || COALESCE(s.last_good_sync_at::text,'never') || ':' || to_char(now() AT TIME ZONE 'Asia/Kolkata','YYYYMMDD')) ON CONFLICT DO NOTHING;
-    END LOOP;
-  END IF;
-  DELETE FROM public.work_sync_runs WHERE started_at < now() - interval '30 days';
-  DELETE FROM private.work_wakes WHERE created_at < now() - interval '60 seconds';
-  IF EXISTS (SELECT 1 FROM public.work_lease WHERE until_at > now()) THEN RETURN 'busy'; END IF;
-  token := gen_random_uuid()::text;
-  INSERT INTO private.work_wakes (token_hash) VALUES (encode(extensions.digest(token,'sha256'),'hex'));
-  PERFORM net.http_post(url := 'https://getrckogktmhklqtsjmu.supabase.co/functions/v1/ops-work-sync', body := '{}'::jsonb,
-    headers := jsonb_build_object('Content-Type','application/json','x-work-wake',token), timeout_milliseconds := 120000);
-  RETURN 'started';
-EXCEPTION WHEN OTHERS THEN RAISE WARNING 'work sync wake skipped (sqlstate %)', SQLSTATE; RETURN 'failed';
-END $$;
--- No timer is created here. At launch an operator installs one 5-minute schedule named ops-work-sync that runs only
--- "select private.work_tick()", after checking public.work_safety_status() (see services/ops-work/README.md).
--- The off switch: stops the timer and the worker together. Safe to run at any time, more than once.
-CREATE FUNCTION private.stop_work_schedule() RETURNS boolean LANGUAGE plpgsql SET search_path = '' AS $$
-BEGIN
-  UPDATE public.work_settings SET workers_enabled = false WHERE id;
-  PERFORM cron.unschedule(jobid) FROM cron.job WHERE jobname = 'ops-work-sync';
-  DELETE FROM private.work_wakes;
-  RETURN true;
-END $$;
-REVOKE ALL ON FUNCTION private.work_tick(), private.stop_work_schedule() FROM PUBLIC, anon, authenticated, service_role;
+-- 6. Native recurring sync must be prepared separately. No HTTP cron is authored or installed by this migration.
 CREATE OR REPLACE FUNCTION public.work_safety_status()
  RETURNS jsonb
  LANGUAGE sql

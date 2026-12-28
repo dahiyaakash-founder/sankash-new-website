@@ -61,6 +61,7 @@ export interface Store {
   supervisorOf(uid: string): Promise<string | null>;
   managers(): Promise<string[]>;
   claimsStaff(): Promise<string[]>;
+  privatiseLinked(id: string): Promise<void>; // owner-only, queue unchanged, earlier text scrubbed
   privateOwner(): Promise<string | null>; // the one verified owner account, or null: then private work is shown to nobody
   isStopped(key: string): Promise<boolean>;
   addStop(key: string, source: string): Promise<void>;
@@ -98,13 +99,25 @@ async function restrict(store: Store, c: Pick<WorkCase, "id" | "classification" 
   await store.restrictLinked(c.id, level as "claims" | "quarantine");
 }
 
+export const mailEventId = async (id: string) => "mail:" + [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(id)))].map(n => n.toString(16).padStart(2,"0")).join("");
 export async function ingest(store: Store, hours: Hours, ev: Incoming, _now: Date): Promise<IngestResult> {
+  // Provider IDs and thread references stay opaque, including on the staff history/read API. Only business events ever reach storage.
+  if (ev.source === "gmail" && ev.triage) {
+    const hash = async (v: string) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(v)))].map(n => n.toString(16).padStart(2,"0")).join("");
+    ev = { ...ev, id: await mailEventId(ev.id), thread: ev.thread ? "mail-thread:" + await hash(ev.thread) : undefined };
+  }
   const blocked = gate(ev);
   if (blocked) return { result: "excluded", reason: blocked }; // out of scope: nothing about it is stored, matched, summarised or alerted
   const at = new Date(ev.at), signal = claimsSignal(ev);
   const level: Classification = signal === "claims" ? "claims" : signal === "uncertain" ? "quarantine" : "standard";
   const seen = await store.findEvent(ev.source, ev.id);
-  if (ev.source === "gmail" && ev.triage) return seen ? { result: "duplicate", case_id: seen.case_id ?? undefined } : await ingestMail(store, hours, ev, ev.triage);
+  if (ev.source === "gmail" && ev.triage) {
+    if (seen) {
+      if (seen.case_id && ev.triage.keep && ev.triage.privacy === "private") await store.privatiseLinked(seen.case_id);
+      return { result: "duplicate", case_id: seen.case_id ?? undefined };
+    }
+    return await ingestMail(store, hours, ev, ev.triage);
+  }
   if (seen) {
     // A late copy (for example the same email reaching the claims list afterwards) still tightens the existing case.
     if (seen.case_id && level !== "standard") {
@@ -256,7 +269,7 @@ async function ingestMail(store: Store, hours: Hours, ev: Incoming, t: Triage): 
   const linked = all.find((c) => isOpen(c) && c.queue === t.queue) ?? all.find(isOpen) ?? all[0] ?? null;
   const event = (case_id: string, x: Partial<WorkEvent>): WorkEvent => ({ case_id, source: "gmail", source_event_id: ev.id, kind: ev.kind, actor: "customer", occurred_at: ev.at, snippet: null,
     meta: ev.mailbox ? { mailbox: ev.mailbox } : {}, ...x });
-  const visible = (c: WorkCase) => c.classification === "standard" && t.privacy === "standard" ? redact(text) : null;
+  const visible = (_c: WorkCase) => null; // fixed case facts only: no actual email text is stored
 
   if (linked && (ev.kind === "staff_message" || ev.kind === "auto_message")) {
     if (ev.unverified) return { result: "excluded", reason: "reply_unverified" };
@@ -273,7 +286,7 @@ async function ingestMail(store: Store, hours: Hours, ev: Incoming, t: Triage): 
     if (to.state === "new") patch.state = "in_progress";
     const due = ev.historic ? null : parseDueTime(text, at);
     if (due && isOpen(to)) {
-      await store.addCommitment({ case_id: to.id, text: to.classification === "standard" ? redact(text, 120) : "Promised follow-up", due_at: iso(due), source: "rules", created_at: ev.at });
+      await store.addCommitment({ case_id: to.id, text: /call|phone|ring/i.test(text) ? "Promised call" : /quote/i.test(text) ? "Promised quote" : "Promised follow-up", due_at: iso(due), source: "rules", created_at: ev.at });
       Object.assign(patch, { promised_at: iso(due), next_action_due_at: iso(due) });
     }
     await store.patchCase(to.id, patch);
@@ -287,6 +300,7 @@ async function ingestMail(store: Store, hours: Hours, ev: Incoming, t: Triage): 
     if (linked) await store.addEvent(event(linked.id, { kind: "message", snippet: linked.classification === "standard" ? "STOP" : null }));
     return { result: linked ? "suppressed" : "excluded", reason: "stop", case_id: linked?.id };
   }
+  if (!t.keep && !t.ack) return { result: "excluded", reason: "not_business" };
   const actor = /no-?reply|donotreply|system@|notifications?@/i.test(ev.from ?? "") ? "partner_system" as const : "customer" as const;
   const newReference = !!linked && refs.length > 0 && linked.evidence_refs.length > 0 && !refs.some((x) => linked.evidence_refs.includes(x));
   const distinct = !!linked && !!t.queue && !t.unclear && !VAGUE.includes(linked.intent) && (t.queue !== linked.queue || newReference);
@@ -294,17 +308,20 @@ async function ingestMail(store: Store, hours: Hours, ev: Incoming, t: Triage): 
   if (linked && !distinct && (isOpen(linked) || t.ack || ev.historic)) {
     await store.bindContact(linked.id, { key, email: ev.email, refs });
     const claim = t.queue === "claims" && !t.unclear && linked.classification !== "claims";
+    if (t.privacy === "private" && linked.classification !== "private" && !t.ack) {
+      await store.privatiseLinked(linked.id); linked.classification = "private"; linked.owner_id = await store.privateOwner();
+    }
     if (!(await store.addEvent(event(linked.id, { kind: "message", actor, snippet: claim ? null : visible(linked) })))) return { result: "duplicate", case_id: linked.id };
     const patch: Partial<WorkCase> = { channels: union(linked.channels, ["email"]), thread_keys: union(linked.thread_keys, [ev.thread]), last_inbound_at: ev.at > (linked.last_inbound_at ?? "") ? ev.at : linked.last_inbound_at };
     if (claim) {
       // The words turned out to be a claim: the whole case moves to Claims and earlier text is wiped, so nothing stays with the team.
-      Object.assign(patch, { classification: "claims", queue: "claims", intent: "claim", reason: t.reason, summary: mailSummary(t), summary_source: "rules", ambiguity_note: null, evidence_refs: [], owner_id: await store.privateOwner() });
+      Object.assign(patch, { classification: linked.classification === "private" || t.privacy === "private" ? "private" : "claims", queue: "claims", intent: "claim", reason: t.reason, summary: mailSummary(t), summary_source: "rules", ambiguity_note: null, evidence_refs: [], owner_id: await store.privateOwner() });
       await store.patchCase(linked.id, patch); await store.scrubCase(linked.id);
     } else if (t.ack || (ev.historic && !linked.historic)) { await store.patchCase(linked.id, patch); return { result: "appended", case_id: linked.id }; }
     const known = !!t.queue && !t.unclear, sharper = t.keep && tierRank(t.tier) < tierRank(linked.tier), tier = sharper ? t.tier : linked.tier;
     if (known && VAGUE.includes(linked.intent)) Object.assign(patch, { intent: t.intent, reason: t.reason, queue: t.queue!, ambiguous: false });
     if (sharper) patch.tier = tier;
-    if (linked.classification !== "standard" && t.keep && !claim) Object.assign(patch, { summary: mailSummary({ reason: patch.reason ?? linked.reason, facts: t.facts }), summary_source: "rules" });
+    if (t.keep && !claim) Object.assign(patch, { summary: mailSummary({ reason: patch.reason ?? linked.reason, facts: t.facts }), summary_source: "rules" });
     if (!ev.historic) {
       // Three messages with no reply seen since is repeated chasing, whatever the words are.
       const events = await store.caseEvents(linked.id), answered = events.filter(isHumanResponse).map((e) => e.occurred_at).sort().pop() ?? "";
@@ -325,22 +342,23 @@ async function ingestMail(store: Store, hours: Hours, ev: Incoming, t: Triage): 
 
   const queue: Queue = t.queue ?? linked?.queue ?? "general";
   // Doubt about the sender, or a thread that already holds private work, keeps the new case with the owner.
-  const level: Classification = queue === "claims" ? "claims" : t.privacy === "standard" && !ev.unverified && !(linked && linked.classification !== "standard") ? "standard" : "private", standard = level === "standard";
+  const level: Classification = t.privacy === "private" ? "private" : queue === "claims" ? "claims" : t.privacy === "standard" && !ev.unverified && !(linked && linked.classification !== "standard") ? "standard" : "private", standard = level === "standard";
   const others = key && !linked ? (await store.findCases({ contact: key })).filter((c) => isOpen(c) && (!standard || c.classification === "standard")) : [];
   const similar = others.find((o) => o.queue === queue), d = deadlines(hours, t.tier, at), old = !!ev.historic, reason = t.reason || "Possible business request — please sort";
   const c = await store.createCase({
     queue, classification: level, origin: "email", channels: ["email"], website_handoff: false, origin_hint: null, lead_id: null,
     owner_id: standard ? (linked && linked.queue === queue ? linked.owner_id : similar?.owner_id) ?? null : await store.privateOwner(),
-    display_name: redact(ev.name || "Unknown", 60) || "Unknown", reason, intent: t.intent, tier: t.tier, state: "new", sales_suppressed: key ? await store.isStopped(key) : false,
+    display_name: "Email request", reason, intent: t.intent, tier: t.tier, state: "new", sales_suppressed: key ? await store.isStopped(key) : false,
     ambiguous: t.unclear || !!similar, ambiguity_note: similar ? `Possible duplicate of ${similar.reference} — same contact, not verified` : t.unclear ? "Sorting is uncertain — please check the queue" : null,
     received_at: ev.at, last_inbound_at: ev.at, first_response_due_at: old ? null : iso(d.first), supervisor_due_at: old ? null : iso(d.supervisor), management_due_at: old ? null : iso(d.management),
     first_human_response_at: null, next_action: standard ? "reply_email" : "review", next_action_due_at: !old && t.callbackAt ? iso(t.callbackAt) : null, promised_at: null, escalation_level: 0,
     out_of_hours: !old && d.outOfHours, coverage_gap: !old && t.tier === "critical" && d.outOfHours, departure_at: t.departureAt ? iso(t.departureAt) : null,
-    milestones: [], evidence_refs: standard ? refs : [], summary: standard ? ruleSummary(reason, "email", text) : mailSummary({ reason, facts: t.facts }), summary_source: "rules",
+    milestones: [], evidence_refs: standard ? refs : [], summary: mailSummary({ reason, facts: t.facts }), summary_source: "rules",
     summary_event_count: 1, hello_channel_id: null, thread_keys: ev.thread ? [ev.thread] : [], phone_tail: null, has_phone: false, has_email: !!ev.email, source_key: ev.scope ?? null,
     historic: old, escalation_reason: t.escalate,
   }, { key, email: ev.email, refs, event_key: "gmail:" + ev.id });
-  await store.addEvent(event(c.id, { kind: "message", actor, snippet: standard ? redact(text) : null, meta: { ...(ev.mailbox ? { mailbox: ev.mailbox } : {}), first: true } }));
+  await store.addEvent(event(c.id, { kind: "message", actor, snippet: null, meta: { ...(ev.mailbox ? { mailbox: ev.mailbox } : {}), first: true } }));
+  if (level === "private") await store.privatiseLinked(c.id);
   await coverageAlert(store, c);
   return { result: "created", case_id: c.id };
 }
@@ -361,6 +379,8 @@ export async function tick(store: Store, _hours: Hours, now: Date): Promise<{ al
   const cases = await store.openCases(), byId = new Map(cases.map((c) => [c.id, c]));
   const past = (s: string | null, plusMin = 0) => !!s && t >= new Date(s).getTime() + plusMin * 60000;
   for (const c of cases) {
+    if (c.historic && !c.next_action_due_at) continue;
+    if (c.escalation_reason && !c.historic) await send(c, "supervisor", "request_escalation", "Request needs escalation review", `req:${c.id}:${c.escalation_reason}`);
     let level = c.escalation_level;
     if (!c.first_human_response_at && !c.promised_at) {
       const steps: [string | null, Alert["audience"], number, string][] = [[c.first_response_due_at, "owner", 1, "First response is due"],
@@ -376,6 +396,7 @@ export async function tick(store: Store, _hours: Hours, now: Date): Promise<{ al
   }
   for (const m of await store.pendingCommitments()) {
     const c = byId.get(m.case_id);
+    if (c?.historic) continue;
     if (!c) { await store.patchCommitment(m.id, { state: "cancelled" }); continue; }
     const due = new Date(m.due_at).getTime(), k = `c:${m.id}:${m.due_at}`;
     // Fifteen minutes before, or straight away when the promise was made later than that.
@@ -431,10 +452,10 @@ export async function replayMissing(store: Store, hours: Hours, events: Incoming
   return { attempted: events.length, recovered };
 }
 export type SourceRow = { enabled: boolean; connected: boolean; last_good_sync_at: string | null; gap_from: string | null; last_error: string | null };
-export function feedHealth(s: SourceRow, now: Date, staleSeconds = 180): "not_connected" | "off" | "never_synced" | "gap" | "stale" | "ok" {
+export function feedHealth(s: SourceRow, now: Date, staleSeconds = 900): "not_connected" | "off" | "never_synced" | "gap" | "stale" | "ok" {
   if (!s.connected) return "not_connected";
   if (!s.enabled) return "off";
   if (!s.last_good_sync_at) return "never_synced";
-  if (s.gap_from) return "gap";
+  if (s.gap_from || s.last_error) return "gap";
   return now.getTime() - new Date(s.last_good_sync_at).getTime() > staleSeconds * 1000 ? "stale" : "ok";
 }

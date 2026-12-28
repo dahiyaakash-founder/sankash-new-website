@@ -1896,12 +1896,14 @@ export type Database = {
           departure_at: string | null
           display_name: string
           escalation_level: number
+          escalation_reason: string | null
           evidence_refs: string[]
           first_human_response_at: string | null
           first_response_due_at: string | null
           has_email: boolean
           has_phone: boolean
           hello_channel_id: number | null
+          historic: boolean
           id: string
           in_scope: boolean | null
           intent: string
@@ -1948,12 +1950,14 @@ export type Database = {
           departure_at?: string | null
           display_name?: string
           escalation_level?: number
+          escalation_reason?: string | null
           evidence_refs?: string[]
           first_human_response_at?: string | null
           first_response_due_at?: string | null
           has_email?: boolean
           has_phone?: boolean
           hello_channel_id?: number | null
+          historic?: boolean
           id?: string
           in_scope?: boolean | null
           intent?: string
@@ -2000,12 +2004,14 @@ export type Database = {
           departure_at?: string | null
           display_name?: string
           escalation_level?: number
+          escalation_reason?: string | null
           evidence_refs?: string[]
           first_human_response_at?: string | null
           first_response_due_at?: string | null
           has_email?: boolean
           has_phone?: boolean
           hello_channel_id?: number | null
+          historic?: boolean
           id?: string
           in_scope?: boolean | null
           intent?: string
@@ -2199,6 +2205,21 @@ export type Database = {
             referencedColumns: ["id"]
           },
         ]
+      }
+      work_demo_owner: {
+        Row: {
+          email: string
+          id: boolean
+        }
+        Insert: {
+          email: string
+          id?: boolean
+        }
+        Update: {
+          email?: string
+          id?: boolean
+        }
+        Relationships: []
       }
       work_events: {
         Row: {
@@ -2528,14 +2549,17 @@ export type Database = {
           display_name: string | null
           due_at: string | null
           escalation_level: number | null
+          escalation_reason: string | null
           evidence_refs: string[] | null
           first_human_response_at: string | null
           first_response_due_at: string | null
           has_email: boolean | null
           has_phone: boolean | null
           hello_channel_id: number | null
+          historic: boolean | null
           id: string | null
           intent: string | null
+          is_escalated: boolean | null
           last_human_response_at: string | null
           last_inbound_at: string | null
           lead_id: string | null
@@ -2614,12 +2638,14 @@ export type Database = {
           departure_at: string | null
           display_name: string | null
           escalation_level: number | null
+          escalation_reason: string | null
           evidence_refs: string[] | null
           first_human_response_at: string | null
           first_response_due_at: string | null
           has_email: boolean | null
           has_phone: boolean | null
           hello_channel_id: number | null
+          historic: boolean | null
           id: string | null
           in_scope: boolean | null
           intent: string | null
@@ -2666,12 +2692,14 @@ export type Database = {
           departure_at?: string | null
           display_name?: string | null
           escalation_level?: number | null
+          escalation_reason?: string | null
           evidence_refs?: string[] | null
           first_human_response_at?: string | null
           first_response_due_at?: string | null
           has_email?: boolean | null
           has_phone?: boolean | null
           hello_channel_id?: number | null
+          historic?: boolean | null
           id?: string | null
           in_scope?: boolean | null
           intent?: string | null
@@ -2718,12 +2746,14 @@ export type Database = {
           departure_at?: string | null
           display_name?: string | null
           escalation_level?: number | null
+          escalation_reason?: string | null
           evidence_refs?: string[] | null
           first_human_response_at?: string | null
           first_response_due_at?: string | null
           has_email?: boolean | null
           has_phone?: boolean | null
           hello_channel_id?: number | null
+          historic?: boolean | null
           id?: string | null
           in_scope?: boolean | null
           intent?: string | null
@@ -3031,6 +3061,7 @@ export type Database = {
         Returns: boolean
       }
       work_hello_owner: { Args: { _agent: number }; Returns: string }
+      work_is_private_owner: { Args: never; Returns: boolean }
       work_merge_by_reference: {
         Args: { _keep: string; _reference: string }
         Returns: boolean
@@ -3039,7 +3070,10 @@ export type Database = {
         Args: { _keep: string; _other: string }
         Returns: boolean
       }
+      work_move: { Args: { _case: string; _queue: string }; Returns: boolean }
       work_overview: { Args: never; Returns: Json }
+      work_private_owner: { Args: never; Returns: string }
+      work_privatise_linked: { Args: { _case: string }; Returns: boolean }
       work_public_source: {
         Args: { _page: string; _type: string }
         Returns: boolean

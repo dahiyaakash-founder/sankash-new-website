@@ -266,7 +266,8 @@ describe("source checks", () => {
     expect(feedHealth({ ...base, connected: false }, at(1))).toBe("not_connected");
     expect(feedHealth({ ...base, enabled: false }, at(1))).toBe("off");
     expect(feedHealth(base, at(1))).toBe("ok");
-    expect(feedHealth(base, at(10))).toBe("stale");
+    expect(feedHealth({ ...base, last_error: "older_mail_paused" }, at(1))).toBe("gap");
+    expect(feedHealth(base, at(20))).toBe("stale");
     expect(feedHealth({ ...base, gap_from: iso(-60) }, at(1))).toBe("gap");
   });
 });

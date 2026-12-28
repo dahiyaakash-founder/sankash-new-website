@@ -9,7 +9,7 @@ export type AiOutput = { summary: string; intent: string; urgency: Tier; complai
 export type Summarise = (input: AiInput) => Promise<unknown>;
 
 export function buildAiInput(c: WorkCase, events: WorkEvent[]): AiInput | null {
-  if (c.classification !== "standard") return null;
+  if (c.classification !== "standard" || c.origin === "email") return null;
   const messages = events.filter((e) => e.snippet && (e.actor === "customer" || e.actor === "staff") && e.snippet !== "STOP")
     .slice(-6).map((e) => ({ who: e.actor as "customer" | "staff", text: redact(e.snippet!, 240).replace(new RegExp(c.display_name.split(/\W+/).filter(w => w.length >= 3 && !["Unknown","example"].includes(w)).join("|") || "(?!)", "gi"), "[name]") }));
   return messages.length ? { channel: c.origin, current_reason: c.reason, messages } : null;
@@ -24,7 +24,7 @@ export function validateAi(raw: unknown): AiOutput | null {
 }
 // Refreshes a case summary after new messages. Skips work already done, never overwrites a staff correction, and falls back to rules on any failure.
 export async function refreshSummary(store: Store, c: WorkCase, summarise: Summarise | null, now: Date): Promise<"skipped" | "ai" | "rules"> {
-  if (c.classification !== "standard" || c.summary_source === "staff") return "skipped";
+  if (c.classification !== "standard" || c.origin === "email" || c.summary_source === "staff") return "skipped";
   const events = (await store.caseEvents(c.id)).filter((e) => e.actor === "customer" || e.actor === "staff");
   if (events.length === c.summary_event_count && c.summary) return "skipped";
   const input = buildAiInput(c, events);

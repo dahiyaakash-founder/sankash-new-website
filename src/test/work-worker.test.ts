@@ -50,25 +50,60 @@ describe("verified owner, never inferred sender identity",()=>{
 
 describe("email connection in the worker", () => {
   const run = async (account: string, chosen = true) => {
-    const writes: any[] = [], source = { key: "gmail_support", kind: "gmail", address: "support@sankash.in", enabled: true, connected: true, activation_at: "2026-12-23T03:00:00Z", sync_cursor: null, last_good_sync_at: null, gap_from: null };
+    const writes: any[] = [], source = { key: "gmail_stream", kind: "gmail", address: null, enabled: true, connected: true, activation_at: "2026-12-23T03:00:00Z", sync_cursor: null, last_good_sync_at: null, gap_from: null };
     const from = (table: string) => { const data = table === "work_settings" ? { workers_enabled: true, ai_enabled: false } : table === "work_sources" ? [source] : []; const q: any = new Proxy({}, { get: (_t, k) =>
       k === "then" ? (ok: any) => ok({ data, error: null }) : (...a: any[]) => { if (k === "insert" || k === "update") writes.push([table, a[0]]); return q; } }); return q; };
-    const rpc = async (name: string) => ({ data: name === "work_claim_worker" ? "lease-1" : null, error: null });
+    const rpc = async (name: string) => ({ data: name === "work_claim_worker" ? "lease-1" : name === "work_private_owner" ? "owner-only" : null, error: null });
     const http = vi.fn(async (url: string) => Response.json(url.includes("/profile") ? { emailAddress: account } : {}));
     const out = await runWork({ from, rpc }, { http, emailCredentials: () => chosen ? { lovableKey: "fixture", connectionKey: "fixture" } : null, helloKey: () => null, summarise: vi.fn(), now: () => now });
     return { out, http, writes };
   };
   it("records only a neutral reason and makes no search when the wrong account is connected", async () => {
     const { out, http, writes } = await run("wrong.person@sankash.in");
-    expect(http).toHaveBeenCalledTimes(1); expect(out.sources!.gmail_support).toMatchObject({ ok: false, error: "connection_unverified" });
+    expect(http).toHaveBeenCalledTimes(1); expect(out.sources!.gmail_stream).toMatchObject({ ok: false, error: "connection_unverified" });
     expect(JSON.stringify([out, writes])).not.toMatch(/wrong\.person|akash/); expect(writes.some(([, w]) => "sync_cursor" in w)).toBe(false);
   });
   it("makes no request at all when the approved connection was not chosen", async () => {
     const { out, http } = await run("", false);
-    expect(http).not.toHaveBeenCalled(); expect(out.sources!.gmail_support.error).toBe("not_connected");
+    expect(http).not.toHaveBeenCalled(); expect(out.sources!.gmail_stream.error).toBe("not_connected");
   });
   it("leaves reply coverage unknown after a good read", async () => {
     const { out, writes } = await run("akash@sankash.in"), saved = writes.find(([, w]) => "sync_cursor" in w)![1];
-    expect(out.sources!.gmail_support.ok).toBe(true); expect(saved.inbound_coverage).toBe("verified"); expect("reply_coverage" in saved).toBe(false); expect(JSON.stringify(writes)).not.toContain("akash");
+    expect(out.sources!.gmail_stream.ok).toBe(true); expect(saved.inbound_coverage).toBe("verified"); expect("reply_coverage" in saved).toBe(false); expect(JSON.stringify(writes)).not.toContain("akash");
   });
+});
+
+it("no verified private owner stops the mailbox before looking up its credentials or calling a provider",async()=>{
+ const source={key:"gmail_stream",kind:"gmail",address:null,enabled:true,connected:true,activation_at:"2026-12-23T03:00:00Z"};
+ const db={from:(table:string)=>{const q:any=new Proxy({}, {get:(_t,k)=>k==="then"?(ok:any)=>ok({data:table==="work_settings"?{workers_enabled:true,ai_enabled:false}:table==="work_sources"?[source]:[],error:null}):()=>q});return q;},rpc:async(name:string)=>({data:name==="work_claim_worker"?"lease":null,error:null})};
+ const http=vi.fn(), keys=vi.fn(()=>({lovableKey:"fixture",connectionKey:"fixture"}));
+ const out=await runWork(db,{http,emailCredentials:keys,helloKey:()=>null,summarise:vi.fn(),now:()=>now});
+ expect(out.sources!.gmail_stream.error).toBe("owner_unverified");expect(http).not.toHaveBeenCalled();
+});
+
+it("reconciles opaque email IDs against durable records without false gaps and forgets unrelated mail",async()=>{
+ const source={key:"gmail_stream",kind:"gmail",address:null,enabled:true,connected:true,activation_at:"2026-12-23T03:00:00Z",sync_cursor:null,last_good_sync_at:null};
+ const tables:any={work_settings:[{id:true,workers_enabled:true,ai_enabled:false}],work_sources:[source],work_cases:[],work_events:[],work_links:[],work_contacts:[],work_stops:[],work_sync_runs:[],work_alerts:[],user_roles:[],work_claims_staff:[],work_commitments:[]};
+ const db={rpc:async(name:string)=>({data:name==="work_claim_worker"?"lease":name==="work_private_owner"?"owner-only":true,error:null}),from:(table:string)=>{
+  let mode="select",value:any,one=false,filters:((r:any)=>boolean)[]=[];
+  const finish=()=>{let rows=(tables[table]??[]).filter((r:any)=>filters.every(f=>f(r)));
+   if(mode==="insert"){const v={...value,id:value.id??"synthetic-row",reference:value.reference??"WK-SYNTHETIC",recorded_at:now.toISOString()};tables[table].push(v);rows=[v];}
+   if(mode==="update"){rows.forEach((r:any)=>Object.assign(r,value));}
+   if(mode==="upsert"){tables[table].push(value);rows=[value];}
+   return {data:one?rows[0]??null:rows,error:null};};
+  const q:any=new Proxy({}, {get:(_t,k)=>k==="then"?(resolve:any)=>resolve(finish()):(...args:any[])=>{
+   if(k==="eq")filters.push((r:any)=>r[args[0]]===args[1]);if(k==="in")filters.push((r:any)=>args[1].includes(r[args[0]]));
+   if(k==="insert"||k==="update"||k==="upsert"){mode=String(k);value=args[0];}
+   if(k==="single"||k==="maybeSingle"){one=true;return Promise.resolve(finish());}return q;}});return q;
+ }};
+ const http=vi.fn(async(url:string,init:any)=>{
+  if(url.includes("/profile"))return Response.json({emailAddress:"akash@sankash.in"});
+  if(url.includes("/messages?"))return Response.json({messages:[{id:"request1"},{id:"private1"}]});
+  const ids=[...init.body.matchAll(/messages\/([^?]+)\?/g)].map((m:any)=>m[1]);
+  return new Response(ids.map((id:string)=>`--synthetic\r\nContent-Type: application/http\r\n\r\nHTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n${JSON.stringify({id,internalDate:String(now.getTime()-1000),payload:{mimeType:"text/plain",body:{data:btoa(id==="request1"?"Please issue travel insurance":"Dinner with family")},headers:[{name:"Message-ID",value:`<${id}@synthetic.example>`},{name:"From",value:"requester@synthetic.example"}]}})}\r\n`).join("")+"--synthetic--",{headers:{"Content-Type":"multipart/mixed; boundary=synthetic"}});
+ });
+ const out=await runWork(db,{http,emailCredentials:()=>({lovableKey:"fixture",connectionKey:"fixture"}),helloKey:()=>null,summarise:vi.fn(),now:()=>now});
+ expect(out.sources!.gmail_stream).toMatchObject({ok:true,new:1});expect(tables.work_cases).toHaveLength(1);expect(tables.work_events).toHaveLength(1);
+ expect(tables.work_events[0].source_event_id).toMatch(/^mail:[0-9a-f]{64}$/);expect(tables.work_sources[0].gap_from).toBeNull();
+ expect(tables.work_sync_runs[0].unexplained_missing).toBe(0);expect(JSON.stringify(tables)).not.toMatch(/private1|Dinner/);
 });

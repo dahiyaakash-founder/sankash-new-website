@@ -1,17 +1,17 @@
 import { supabase } from "@/integrations/supabase/client";
 import type { WorkCase } from "../../supabase/functions/_shared/work/engine";
-import { SOURCES } from "../../supabase/functions/_shared/work/scope";
+import { ORIGINS } from "../../supabase/functions/_shared/work/scope";
 import { formatIST } from "../../supabase/functions/_shared/work/sla";
-export const sourceLabel = (key: string | null | undefined) => SOURCES.find((s) => s.key === key)?.label ?? "Source not verified";
+export const sourceLabel = (key: string | null | undefined) => ORIGINS.find((s) => s.key === key)?.label ?? "Source not verified";
 const DONE = ["resolved", "lost", "suppressed"];
 export const waitingOn = (r: { state: string; owner_id: string | null }, owner: string) => DONE.includes(r.state) ? "Nobody — closed" : r.state === "waiting_customer" ? "Customer" : r.owner_id ? owner : "A manager to assign";
 // A reply sent directly to the customer, outside the group, cannot be seen here: that is unknown, not a missed response.
 export const humanReply = (r: { last_human_response_at: string | null; origin: string }) => r.last_human_response_at ? formatIST(r.last_human_response_at)
-  : r.origin === "email" ? "None seen in the group feed — coverage unknown" : "None verified yet";
+  : r.origin === "email" ? "No verified reply seen — coverage unknown" : "None verified yet";
 export const PRIORITY: Record<string, string> = { critical: "Critical", urgent: "Urgent", callback: "Call back", regular: "Regular", support: "Support", info: "Info" };
 export const NEXT: Record<string, string> = { call: "Call", open_chat: "Reply in chat", reply_email: "Reply by email", review: "Review" };
 export const ESCALATION = ["", "Owner alerted", "Escalated to supervisor", "Escalated to management"];
-export type WorkRow = WorkCase & { last_human_response_at: string | null; due_at: string | null; overdue: boolean; bucket: "now" | "today" | "later" | "done"; sort_rank: number };
+export type WorkRow = WorkCase & { last_human_response_at: string | null; due_at: string | null; overdue: boolean; bucket: "now" | "today" | "later" | "done" | "older"; is_escalated: boolean; sort_rank: number };
 export const workRpc = async <T,>(name: string, args: Record<string, unknown> = {}): Promise<T> => {
   const { data, error } = await (supabase as any).rpc(name, args);
   if (error) throw new Error(error.message || "Unable to load work");
@@ -23,7 +23,9 @@ export async function workList(f: WorkFilters, user: string) {
   if (f.scope === "mine") q = q.eq("owner_id", user);
   if (f.scope === "unassigned") q = q.is("owner_id", null).neq("bucket", "done");
   if (f.scope === "overdue") q = q.eq("overdue", true);
-  if (f.scope === "escalated") q = q.gt("escalation_level", 0).neq("bucket", "done");
+  if (f.scope === "escalated") q = q.eq("is_escalated", true);
+  if (["claims", "support", "issuance"].includes(f.scope)) q = q.eq("queue", f.scope);
+  if (f.scope === "review") q = q.eq("classification", "private");
   if (f.owner) q = q.eq("owner_id", f.owner);
   if (f.bucket !== "all") q = q.eq("bucket", f.bucket);
   const s = f.search.trim().replace(/[%_,().]/g, "").slice(0, 80);

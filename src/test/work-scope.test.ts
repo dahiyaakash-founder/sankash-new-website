@@ -10,16 +10,15 @@ const now = new Date("2026-12-23T04:30:00Z"), iso = (min: number) => new Date(no
 const ticket = (x: Record<string, unknown> = {}) => ({ id: 601, inbox_id: 8102, integrated_number: "919289306006", origin: "whatsapp", customer_number: "9000000001", customer_name: "Skyline Travels",
   messages: [{ id: "k1", created_at: iso(1), by: "client", text: "Hi" }], ...x });
 
-describe("exactly four sources", () => {
+describe("two fixed readers", () => {
   it("lists only WhatsApp inbox 8102 on the SanKash number and the three groups", () => {
-    expect(SOURCES.map((s) => [s.key, s.identity])).toEqual([["whatsapp_8102", "919289306006"], ["gmail_insurance", "insurance@sankash.in"],
-      ["gmail_support", "support@sankash.in"], ["gmail_claims", "insuranceclaims@sankash.in"]]);
+    expect(SOURCES.map((s) => [s.key, s.identity])).toEqual([["whatsapp_8102", "919289306006"], ["gmail_stream", null]]);
     expect(WHATSAPP).toMatchObject({ inbox: 8102, number: "919289306006" });
     for (const a of ["priya.staff@sankash.in", "ceo@sankash.in", "team@sankash.in", "someone@gmail.com", "insurance@sankash.in.evil.example", ""]) expect(groupKey(a)).toBeNull();
   });
   it("refuses a source row that is not one of the four, or whose number or address was changed", () => {
     expect(fixedSource("whatsapp_8102", "whatsapp", "919289306006")).toBeTruthy();
-    expect(fixedSource("gmail_support", "gmail", "support@sankash.in")).toBeTruthy();
+    expect(fixedSource("gmail_stream", "gmail", null)).toBeTruthy();
     for (const [k, kind, id] of [["website", "website", null], ["whatsapp_8102", "whatsapp", "919999999999"], ["whatsapp_8102", "whatsapp", null], ["gmail_support", "gmail", "priya.staff@sankash.in"],
       ["gmail_ceo", "gmail", "ceo@sankash.in"], ["whatsapp_other", "whatsapp", "919289306006"], ["gmail_insurance", "whatsapp", "insurance@sankash.in"]] as const)
       expect(fixedSource(k, kind, id)).toBeNull();
@@ -30,9 +29,9 @@ describe("exactly four sources", () => {
     expect(ev({})).toBe("binding_unverified");
     expect(ev({ scope: "whatsapp_other" })).toBe("binding_unverified");
     expect(ev({ source: "gmail", mailbox: "support@sankash.in", scope: "gmail_support" })).toBeNull();
-    expect(ev({ source: "gmail", mailbox: "priya.staff@sankash.in", scope: "gmail_support" })).toBe("no_group_proof");
-    expect(ev({ source: "gmail", mailbox: "support@sankash.in" })).toBe("no_group_proof");
-    expect(ev({ source: "gmail", mailbox: "support@sankash.in", scope: "gmail_claims" })).toBe("no_group_proof");
+    expect(ev({ source: "gmail", mailbox: "priya.staff@sankash.in", scope: "gmail_support" })).toBe("origin_unverified");
+    expect(ev({ source: "gmail", mailbox: "support@sankash.in" })).toBe("origin_unverified");
+    expect(ev({ source: "gmail", mailbox: "support@sankash.in", scope: "gmail_claims" })).toBe("origin_unverified");
     expect(ev({ source: "website", scope: "whatsapp_8102" })).toBe("out_of_scope_source");
     expect(gate({ source: "sms", kind: "message", scope: "whatsapp_8102" })).toBe("out_of_scope_source");
   });

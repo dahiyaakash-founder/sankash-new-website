@@ -11,7 +11,7 @@ import { useAuth } from "@/hooks/use-auth";
 const state = { not_connected: "Not connected", off: "Off", never_synced: "Not synced yet", gap: "Partial — gap needs review", stale: "Stale", ok: "Up to date" };
 const inbound = { unverified: "Not verified", partial: "Partial", verified: "Verified" };
 const reply = { unknown: "Unknown", partial: "Partial", verified: "Verified" };
-// Admin only. Always the same four fixed sources, each with its own status. There is nothing to type here: no mailbox, number or password fields.
+// Admin only. Always the same two fixed readers, each with its own status. There is nothing to type here: no mailbox, number or password fields.
 export default function WorkFeeds() {
   const { role } = useAuth();
   const admin = ["super_admin", "admin"].includes(role ?? "");
@@ -23,7 +23,7 @@ export default function WorkFeeds() {
   if (!admin) return <p role="alert" className="rounded-xl border p-5 text-sm">Source status is available to admins only.</p>;
   return <div className="space-y-4"><section aria-label="Source status" className="rounded-xl border bg-card p-4 space-y-4">
     <div className="flex justify-between gap-2"><h2 className="font-heading text-lg font-semibold">Source status</h2><ShieldCheck size={20} className="text-primary"/></div>
-    <p className="text-sm text-muted-foreground">My work reads exactly these four sources and nothing else. Each is checked on its own, so WhatsApp keeps working when email is unavailable. All four are off.</p>
+    <p className="text-sm text-muted-foreground">Two independent readers: WhatsApp and one company mailbox. Both are off. Email is sorted locally into Claims, Support or Issuance; direct, uncertain and sensitive requests start with the owner.</p>
     {q.isError ? <p role="alert">Source status unavailable — not assumed healthy.</p> : <ul className="divide-y">{SOURCES.map((f) => {
       const s = q.data?.find((x) => x.key === f.key), last = runs.data?.find((r) => r.source === f.key);
       return <li key={f.key} className="py-4 space-y-2 text-sm">
@@ -35,11 +35,11 @@ export default function WorkFeeds() {
           <div><dt>Inbound coverage</dt><dd>{s?.connected ? inbound[s.inbound_coverage as keyof typeof inbound] ?? "Not verified" : "Not verified"}</dd></div>
           <div><dt>Reply coverage</dt><dd>{s?.connected ? reply[s.reply_coverage as keyof typeof reply] ?? "Unknown" : "Unknown"}</dd></div>
         </dl>
-        <p className="text-xs text-muted-foreground">{last ? `Last check ${formatIST(last.started_at)} · ${last.ok ? `${last.seen ?? "?"} seen, ${last.new_events ?? "?"} new, ${last.duplicates ?? "?"} duplicates, ${last.excluded ?? "?"} left out, ${last.unexplained_missing ?? "?"} unexplained` : last.note === "more_pages_pending" ? "still catching up, counts are not complete" : `read failed (${last.note ?? "unknown"})`}` : "No checks have run. Counts are unknown, not zero."}</p>
+        <p className="text-xs text-muted-foreground">{last ? `Last check ${formatIST(last.started_at)} · ${last.ok ? `${last.seen ?? "?"} seen, ${last.new_events ?? "?"} new, ${last.duplicates ?? "?"} duplicates, ${last.excluded ?? "?"} left out, ${last.unexplained_missing ?? "?"} unexplained` : ["more_pages_pending", "older_mail_paused"].includes(last.note ?? "") ? "still catching up, counts are not complete" : `read failed (${last.note ?? "unknown"})`}` : "No checks have run. Counts are unknown, not zero."}</p>
       </li>; })}</ul>}
     <div className="text-xs text-muted-foreground space-y-2 border-t pt-3">
       <p><strong className="text-foreground">WhatsApp:</strong> only inbox 8102 on +91 92893 06006. Any other number, channel or inbox, and any conversation whose number cannot be confirmed, is left out. Campaigns, notes and delivery ticks are never counted as a customer reply.</p>
-      <p><strong className="text-foreground">Email:</strong> only mail proven to have been delivered through the three groups, over a separately authorised, read-only company connection. That connection is not a source: anything else it holds is dropped without being opened, kept or counted. A reply sent outside the group is shown as coverage unknown, never as a missed response.</p>
+      <p><strong className="text-foreground">Email:</strong> one fixed read-only company mailbox, including direct, sent, archived and older mail. The three groups are provenance, not category gates. Unrelated private mail leaves no stored content or individual identifiers. Only new work has automatic deadlines; older mail is recovered quietly. Replies outside the connected mailbox remain unknown.</p>
     </div>
   </section><WorkHours/></div>;
 }

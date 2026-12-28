@@ -61,7 +61,7 @@ export function reader(http: Http, lovableKey: string, connectionKey: string) {
   async function list(from: number, to: number, page: string): Promise<{ ids: string[]; next: string }> {
     const q = new URLSearchParams({ q: `${QUERY} after:${from} before:${to}`, fields: LIST_FIELDS, maxResults: "100", ...(page ? { pageToken: page } : {}) });
     const res = await json(`${GATEWAY}/users/me/messages?${q}`), ids = (res.messages ?? []).map((m: any) => m?.id);
-    if (!ids.every((id: unknown) => typeof id === "string" && ID.test(id))) throw new Error("gmail_format_unverified");
+    if (ids.length > 100 || !ids.every((id: unknown) => typeof id === "string" && ID.test(id))) throw new Error("gmail_format_unverified");
     return { ids, next: String(res.nextPageToken ?? "") };
   }
   // Every requested id must come back exactly once. An id that was not asked for is dropped; one that did not come back is a failure to retry.
@@ -162,6 +162,12 @@ export async function syncMailbox(r: ReturnType<typeof reader>, src: { cursor: s
     catch (e) { if ((e as { status?: number }).status !== 400 || !w.page) throw e; w.page = ""; return await r.list(w.from, w.to, ""); }
   };
   const ids = new Set<string>(); let through = old.through, open = old.open ? { ...old.open } : undefined, complete = false;
+  // A saved older catch-up window must never bury today's mail. Look at the newest six hours first, within the same bounded stream.
+  // Any extra pages are still covered by the durable catch-up window; no third mailbox scan or user query exists.
+  if (open && open.to < end - OVERLAP) {
+    const recent = await r.list(Math.max(first, end - OVERLAP), end, ""); recent.ids.forEach(id => ids.add(id));
+    maxPages = Math.max(1, maxPages - 1);
+  }
   for (let i = 0; i < maxPages && !complete; i++) {
     if (!open) {
       const from = Math.max(first, (through ?? first) - OVERLAP);

@@ -1,6 +1,6 @@
 // Read-only source synchronisation and in-app reminders. No send, assignment, template, forwarding or attachment API.
 // Off until work_settings.workers_enabled AND the individual work_source is connected/enabled with an activation time.
-import { ingest, tick, reconcile, replayMissing, type Incoming } from "./engine.ts";
+import { ingest, mailEventId, tick, reconcile, replayMissing, type Incoming } from "./engine.ts";
 import { DEFAULT_HOURS, type Hours } from "./sla.ts";
 import { DatabaseStore } from "./store.ts";
 import { reader, syncMailbox, type Http } from "./gmail.ts";
@@ -85,6 +85,7 @@ export async function runWork(db: any, dep: Dependencies): Promise<{ result: str
       if (!fixedSource(src.key, src.kind, src.address)) { result[src.key] = { ok: false, new: 0, duplicates: 0, excluded: 0, error: "out_of_scope_source" }; continue; }
       if (!src.connected || !src.activation_at) { result[src.key] = { ok: false, new: 0, duplicates: 0, excluded: 0, error: "not_connected" }; continue; }
       const start = dep.now();
+      const eventById = new Map<string, Incoming>();
       await check(db.from("work_sources").update({ last_attempt_at: start.toISOString() }).eq("key", src.key));
       let events: Incoming[] = [], excluded: { id: string; reason: string }[] = [], cursor = src.sync_cursor, gap: string | null = null, seen: { id: string; at: string }[] = [];
       let made = 0, duplicates = 0, excludedCount = 0, review = 0, pending = false, partial = false, note: string | null = null;
@@ -94,7 +95,7 @@ export async function runWork(db: any, dep: Dependencies): Promise<{ result: str
           // Without one verified owner account nobody could see private work, so the mailbox is not even opened.
           if (!(await store.privateOwner())) throw new Error("owner_unverified");
           const out = await syncMailbox(reader(dep.http, keys.lovableKey, keys.connectionKey), { cursor: src.sync_cursor, activation_at: src.activation_at }, now);
-          events = out.events; cursor = out.cursor; pending = !out.complete; partial = out.failed > 0;
+          events = out.events; review = out.gone; cursor = out.cursor; pending = !out.complete; partial = out.failed > 0;
           // What was read in full is filed now; the unread part is repeated from the same position next time.
           note = partial ? "gmail_partial_read" : out.older === "paused" ? "older_mail_paused" : null;
         } else {
@@ -107,7 +108,9 @@ export async function runWork(db: any, dep: Dependencies): Promise<{ result: str
         for (const ev of events) {
           const out = await ingest(store, hours, ev, now);
           // Mail that is not business is counted and forgotten: no id, no reason, no row. Only stored messages are checked back below.
-          if (src.kind === "gmail" && out.result !== "excluded" && !ev.historic) seen.push({ id: ev.id, at: ev.at });
+          if (src.kind === "gmail" && out.result !== "excluded" && out.case_id && !ev.historic) {
+            const id = await mailEventId(ev.id); seen.push({ id, at: ev.at }); eventById.set(id, ev);
+          } else if (src.kind === "whatsapp") eventById.set(ev.id, ev);
           if (out.result === "created") made++; else if (out.result === "duplicate") duplicates++; else if (out.result === "excluded" || out.result === "suppressed") excludedCount++;
         }
         const eventSource = src.kind === "gmail" ? "gmail" : src.kind;
@@ -121,7 +124,7 @@ export async function runWork(db: any, dep: Dependencies): Promise<{ result: str
         let recon = reconcile(seen, captured, leftOut), recovered = 0;
         if (recon.missing.length) {
           const missing = [...recon.missing];
-          await replayMissing(store,hours,events.filter(e=>missing.includes(e.id)),now); // one bounded pass through the deduped normal path
+          await replayMissing(store,hours,missing.map(id=>eventById.get(id)).filter((e): e is Incoming=>!!e),now); // one bounded pass through the deduped normal path
           const checked = await check<any[]>(db.from("work_events").select("source_event_id,recorded_at,excluded_reason").eq("source",eventSource).in("source_event_id",missing));
           for (const r of checked) { if(r.excluded_reason)leftOut.add(r.source_event_id); else captured.set(r.source_event_id,r.recorded_at); }
           recovered=checked.length; // verified durable rows only, never an in-memory success count
@@ -131,7 +134,7 @@ export async function runWork(db: any, dep: Dependencies): Promise<{ result: str
         await check(db.from("work_sync_runs").insert({ source: src.key, started_at: start.toISOString(), finished_at: dep.now().toISOString(), ok: !gap && !pending && !partial, note: pending ? "more_pages_pending" : note,
           seen: recon.seen, new_events: made, duplicates, excluded: excludedCount, unexplained_missing: recon.missing.length, recovered, max_delay_seconds: recon.max_delay_seconds }));
         await check(db.from("work_sources").update({ sync_cursor: gap ? src.sync_cursor : cursor, last_good_sync_at: gap || pending || partial ? src.last_good_sync_at : now.toISOString(),
-          last_error: gap ? "gap_needs_review" : review ? "binding_needs_review" : pending ? "more_pages_pending" : note, gap_from: gap,
+          last_error: gap ? "gap_needs_review" : review ? src.kind === "gmail" ? "mail_gone_review" : "binding_needs_review" : pending ? "more_pages_pending" : note, gap_from: gap,
           // Coverage is per source. WhatsApp conversations carry their own replies; email replies from colleagues who left the connected mailbox out stay unknown.
           inbound_coverage: gap || review || pending || partial ? "partial" : "verified", ...(src.kind === "whatsapp" ? { reply_coverage: gap || review ? "partial" : "verified" } : {}) }).eq("key", src.key));
         result[src.key] = { ok: !gap && !pending && !partial, new: made, duplicates, excluded: excludedCount, ...(partial ? { error: note! } : {}) };
@@ -139,6 +142,8 @@ export async function runWork(db: any, dep: Dependencies): Promise<{ result: str
         const category = safe(e);
         await check(db.from("work_sources").update({ last_error: category, gap_from: src.gap_from ?? src.last_good_sync_at ?? src.activation_at }).eq("key", src.key));
         await check(db.from("work_sync_runs").insert({ source: src.key, started_at: start.toISOString(), finished_at: dep.now().toISOString(), ok: false, note: category }));
+        const who = await store.privateOwner();
+        if (who) await store.addAlert({ case_id: null, recipient_id: who, audience: "management", kind: "sync_problem", body: "A work source could not be checked. Coverage is unknown; see Source status.", dedupe_key: `sync:${src.key}:${src.last_good_sync_at ?? "never"}` });
         result[src.key] = { ok: false, new: made, duplicates, excluded: excludedCount, error: category };
       }
     }
