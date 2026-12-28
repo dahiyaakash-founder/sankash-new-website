@@ -18,7 +18,7 @@ export default function WorkFeeds() {
   const { role } = useAuth();
   const admin = ["super_admin", "admin"].includes(role ?? "");
   const q = useQuery({ queryKey: ["work", "sources"], queryFn: workSources, refetchInterval: 30000, enabled: admin });
-  const runs = useQuery({ queryKey: ["work", "sync"], enabled: admin, queryFn: async () => {
+  const runs = useQuery({ queryKey: ["work", "sync"], refetchInterval: 30000, enabled: admin, queryFn: async () => {
     const { data, error } = await supabase.from("work_sync_runs").select("*").order("started_at", { ascending: false }).limit(40);
     if (error) throw new Error("No sync history"); return data ?? [];
   } });
