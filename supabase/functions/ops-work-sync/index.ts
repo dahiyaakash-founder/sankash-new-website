@@ -23,8 +23,8 @@ Deno.serve(async (req) => {
     const db = createClient(url, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
     return response(await runWork(db, {
       http: (url, init) => fetch(url, init), now: () => new Date(), summarise,
-      // The approved connector's runtime variable name must be supplied separately by the operator after the connection is verified.
-      // Never defaults to a personal/executive Gmail connection.
+      // The approved private connection is chosen by name, set separately by the operator. There is no default or fallback to another connection,
+      // and the reader still checks the connected account before every sync.
       emailCredentials: () => {
         const name = Deno.env.get("OPS_EMAIL_CONNECTION_KEY_NAME");
         if (!name || !/^GOOGLE_MAIL_API_KEY(?:_\d+)?$/.test(name)) return null;

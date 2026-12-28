@@ -35,11 +35,11 @@ export default function WorkFeeds() {
           <div><dt>Inbound coverage</dt><dd>{s?.connected ? inbound[s.inbound_coverage as keyof typeof inbound] ?? "Not verified" : "Not verified"}</dd></div>
           <div><dt>Reply coverage</dt><dd>{s?.connected ? reply[s.reply_coverage as keyof typeof reply] ?? "Unknown" : "Unknown"}</dd></div>
         </dl>
-        <p className="text-xs text-muted-foreground">{last ? `Last check ${formatIST(last.started_at)} · ${last.ok ? `${last.seen ?? "?"} seen, ${last.new_events ?? "?"} new, ${last.duplicates ?? "?"} duplicates, ${last.excluded ?? "?"} left out, ${last.unexplained_missing ?? "?"} unexplained` : `read failed (${last.note ?? "unknown"})`}` : "No checks have run. Counts are unknown, not zero."}</p>
+        <p className="text-xs text-muted-foreground">{last ? `Last check ${formatIST(last.started_at)} · ${last.ok ? `${last.seen ?? "?"} seen, ${last.new_events ?? "?"} new, ${last.duplicates ?? "?"} duplicates, ${last.excluded ?? "?"} left out, ${last.unexplained_missing ?? "?"} unexplained` : last.note === "more_pages_pending" ? "still catching up, counts are not complete" : `read failed (${last.note ?? "unknown"})`}` : "No checks have run. Counts are unknown, not zero."}</p>
       </li>; })}</ul>}
     <div className="text-xs text-muted-foreground space-y-2 border-t pt-3">
       <p><strong className="text-foreground">WhatsApp:</strong> only inbox 8102 on +91 92893 06006. Any other number, channel or inbox, and any conversation whose number cannot be confirmed, is left out. Campaigns, notes and delivery ticks are never counted as a customer reply.</p>
-      <p><strong className="text-foreground">Email:</strong> only mail proven to have been delivered through the three groups, from a separately authorised, company-controlled, read-only group feed. A group address is not a login, and no staff, shared or personal mailbox is ever read. A reply sent outside the group is shown as coverage unknown, never as a missed response.</p>
+      <p><strong className="text-foreground">Email:</strong> only mail proven to have been delivered through the three groups, over a separately authorised, read-only company connection. That connection is not a source: anything else it holds is dropped without being opened, kept or counted. A reply sent outside the group is shown as coverage unknown, never as a missed response.</p>
     </div>
   </section><WorkHours/></div>;
 }

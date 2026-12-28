@@ -16,7 +16,7 @@ export const groupKey = (address: string | undefined | null): SourceKey | null =
 // Proof that a message was delivered through one of the three groups: the list identity the group itself stamps on the copy.
 // An address in To or CC, or a copy sitting in someone's mailbox, proves nothing.
 export function groupProof(listId: string | undefined | null): string | null {
-  const id = (/<([^<>]+)>\s*$/.exec(listId ?? "")?.[1] ?? "").trim().toLowerCase();
+  const id = (/^[^<>]*<([^<>]+)>\s*$/.exec(listId ?? "")?.[1] ?? "").trim().toLowerCase();
   return SOURCES.find((s) => s.kind === "gmail" && id === s.identity.replace("@", "."))?.identity ?? null;
 }
 

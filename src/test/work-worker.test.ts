@@ -47,3 +47,28 @@ describe("verified owner, never inferred sender identity",()=>{
     expect(s.cases).toHaveLength(1);expect(s.cases[0].owner_id).toBe("handover-owner");
   });
 });
+
+describe("email connection in the worker", () => {
+  const run = async (account: string, chosen = true) => {
+    const writes: any[] = [], source = { key: "gmail_support", kind: "gmail", address: "support@sankash.in", enabled: true, connected: true, activation_at: "2026-12-23T03:00:00Z", sync_cursor: null, last_good_sync_at: null, gap_from: null };
+    const from = (table: string) => { const data = table === "work_settings" ? { workers_enabled: true, ai_enabled: false } : table === "work_sources" ? [source] : []; const q: any = new Proxy({}, { get: (_t, k) =>
+      k === "then" ? (ok: any) => ok({ data, error: null }) : (...a: any[]) => { if (k === "insert" || k === "update") writes.push([table, a[0]]); return q; } }); return q; };
+    const rpc = async (name: string) => ({ data: name === "work_claim_worker" ? "lease-1" : null, error: null });
+    const http = vi.fn(async (url: string) => Response.json(url.includes("/profile") ? { emailAddress: account } : {}));
+    const out = await runWork({ from, rpc }, { http, emailCredentials: () => chosen ? { lovableKey: "fixture", connectionKey: "fixture" } : null, helloKey: () => null, summarise: vi.fn(), now: () => now });
+    return { out, http, writes };
+  };
+  it("records only a neutral reason and makes no search when the wrong account is connected", async () => {
+    const { out, http, writes } = await run("wrong.person@sankash.in");
+    expect(http).toHaveBeenCalledTimes(1); expect(out.sources!.gmail_support).toMatchObject({ ok: false, error: "connection_unverified" });
+    expect(JSON.stringify([out, writes])).not.toMatch(/wrong\.person|akash/); expect(writes.some(([, w]) => "sync_cursor" in w)).toBe(false);
+  });
+  it("makes no request at all when the approved connection was not chosen", async () => {
+    const { out, http } = await run("", false);
+    expect(http).not.toHaveBeenCalled(); expect(out.sources!.gmail_support.error).toBe("not_connected");
+  });
+  it("leaves reply coverage unknown after a good read", async () => {
+    const { out, writes } = await run("akash@sankash.in"), saved = writes.find(([, w]) => "sync_cursor" in w)![1];
+    expect(out.sources!.gmail_support.ok).toBe(true); expect(saved.inbound_coverage).toBe("verified"); expect("reply_coverage" in saved).toBe(false); expect(JSON.stringify(writes)).not.toContain("akash");
+  });
+});

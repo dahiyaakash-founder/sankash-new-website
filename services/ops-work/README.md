@@ -1,5 +1,31 @@
 # Ops My work — isolated draft, sources OFF
 
+## Email transport (28 Dec 2026) — overrides every mention below of a group-only feed, "Email intake" account, history cursor or Gmail health count
+
+The owner approved one company Gmail account as the **only** read-only transport for copies delivered through the three groups, and reports having seen a delivered example for each. It is not a fifth source. The address lives only in `supabase/functions/_shared/work/gmail.ts` and is never put in a result, error, log, stored row or screen.
+
+Each sync of each group, in order:
+1. `GET /users/me/profile?fields=emailAddress` must equal that account, or the sync stops as `connection_unverified` before any search.
+2. `messages.list` with the fixed query `list:<group> after:… before:…`. Never before activation; windows of at most 7 days; 6 hours re-read for late mail; page position saved with its fixed window. No history feed, thread read, unfiltered search or caller-supplied query is possible (`allowed()`).
+3. Only `id` and the `List-Id` header are read. Exactly one stamp naming exactly that group is required. Anything else is dropped here, id included. Two stamps on one copy add one to a review count and make coverage partial.
+4. Text is requested only for proven ids, then id and proof are checked again. Photos, files and attached emails are never requested or used.
+
+A failed page or message leaves the position where it was. An unfinished catch-up shows as partial (`more_pages_pending`) and never as a good sync. A team reply counts only when the company domain is authenticated for the visible sender, it links to an earlier message **and** it is addressed to the person who asked. Notes to colleagues or partners, automatic replies and copies with a group-rewritten sender do not count. Reply coverage stays unknown.
+
+Known limits, to check on the first authorised read:
+- Gmail may keep one copy when a message reaches several groups, so the other group's list may not show it. Claims restriction still applies when the claims group is in To/CC.
+- Gmail search leaves out Spam and Trash. Mail the account owner sends may exist only as a sent copy with no group stamp. Neither is captured.
+- `List-Id` is the agreed proof, but it is a header a sender could forge; it is not a sender identity check and grants nothing.
+- The code only makes read calls, but it cannot see the connection's granted permissions; confirm `gmail.readonly` alone when connecting.
+
+Remaining before email can be switched on, in order:
+1. The owner's explicit consent and a private Lovable Gmail connection for that account with `gmail.readonly` only, linked to this project.
+2. Its variable name set as `OPS_EMAIL_CONNECTION_KEY_NAME`. There is no default or fallback.
+3. A separately approved live check: account match, one real `List-Id` per group, whether team replies that keep the group on copy arrive, and the limits above.
+4. Named claims staff, an activation time per group, approved deployment and invocation. Then enable each source, and only then the worker. AI is separate.
+
+Offline checks for this change: `bun run test -- --maxWorkers=2` (**32 files / 261 tests passed**), `deno check supabase/functions/ops-work-sync/index.ts` (exit 0), `bun run build` (exit 0). All use an invented mailbox and a fake gateway. **Nothing was connected or read live**, and the database access scripts were not re-run because no data rule changed.
+
 ## Source scope (27 Dec 2026) — replaces the earlier scope
 
 My work and Team read and show **exactly four sources**. This section overrides anything below that mentions website enquiries, website handoffs, inbox 65514 or a shared mailbox.
@@ -25,7 +51,7 @@ My work and Team read and show **exactly four sources**. This section overrides 
 - `outcomes.py` was **not** re-run to completion: it is single-use (its example case was already resolved by the earlier run). The no-answer save was re-checked through the browser instead.
 
 ### Pending before anything can be switched on
-- A separately authorised, company-controlled, read-only feed that receives only the three groups; proof that each group delivers to it with the list identity intact; whether team replies reach it (until then reply coverage stays unknown).
+- Email: see "Email transport" at the top.
 - MSG91: on a first authorised read, confirm the record fields that carry inbox 8102 and the number, and that full conversations are returned. The earlier build queried internal list id 65514; the reader now asks for 8102 and rejects any record that does not prove 8102 **and** the number, so a mismatch fails closed rather than widening.
 - Explicitly authorised claims staff; per-source activation times; approved deployment and invocation. No schedule is installed.
 

@@ -87,12 +87,12 @@ export async function runWork(db: any, dep: Dependencies): Promise<{ result: str
       const start = dep.now();
       await check(db.from("work_sources").update({ last_attempt_at: start.toISOString() }).eq("key", src.key));
       let events: Incoming[] = [], excluded: { id: string; reason: string }[] = [], cursor = src.sync_cursor, gap: string | null = null, seen: { id: string; at: string }[] = [];
-      let made = 0, duplicates = 0, excludedCount = 0, review = 0;
+      let made = 0, duplicates = 0, excludedCount = 0, review = 0, pending = false;
       try {
         if (src.kind === "gmail") {
           const keys = dep.emailCredentials(); if (!keys) throw new Error("not_connected");
           const out = await syncMailbox(reader(dep.http, keys.lovableKey, keys.connectionKey), { address: src.address, cursor: src.sync_cursor, activation_at: src.activation_at }, now);
-          events = out.events; excluded = out.excluded; cursor = out.cursor; gap = out.gap_from; seen = out.seen;
+          events = out.events; excluded = out.excluded; cursor = out.cursor; seen = out.seen; review = out.review; pending = !out.complete;
           if (out.failed) throw new Error("gmail_partial_read");
         } else {
           const key = dep.helloKey(); if (!key) throw new Error("not_connected");
@@ -123,13 +123,13 @@ export async function runWork(db: any, dep: Dependencies): Promise<{ result: str
           recon=reconcile(seen,captured,leftOut);
         }
         if (recon.missing.length) gap = src.last_good_sync_at ?? src.activation_at;
-        await check(db.from("work_sync_runs").insert({ source: src.key, started_at: start.toISOString(), finished_at: dep.now().toISOString(), ok: !gap,
+        await check(db.from("work_sync_runs").insert({ source: src.key, started_at: start.toISOString(), finished_at: dep.now().toISOString(), ok: !gap && !pending, note: pending ? "more_pages_pending" : null,
           seen: recon.seen, new_events: made, duplicates, excluded: excludedCount, unexplained_missing: recon.missing.length, recovered, max_delay_seconds: recon.max_delay_seconds }));
-        await check(db.from("work_sources").update({ sync_cursor: src.kind === "gmail" ? cursor : gap ? src.sync_cursor : cursor, last_good_sync_at: gap ? src.last_good_sync_at : now.toISOString(),
-          last_error: gap ? "gap_needs_review" : review ? "binding_needs_review" : null, gap_from: gap,
+        await check(db.from("work_sources").update({ sync_cursor: gap ? src.sync_cursor : cursor, last_good_sync_at: gap || pending ? src.last_good_sync_at : now.toISOString(),
+          last_error: gap ? "gap_needs_review" : review ? "binding_needs_review" : pending ? "more_pages_pending" : null, gap_from: gap,
           // Coverage is per source. WhatsApp conversations carry their own replies; email reply coverage stays unknown until the group feed is separately verified to carry them.
-          inbound_coverage: gap || review ? "partial" : "verified", ...(src.kind === "whatsapp" ? { reply_coverage: gap || review ? "partial" : "verified" } : {}) }).eq("key", src.key));
-        result[src.key] = { ok: !gap, new: made, duplicates, excluded: excludedCount };
+          inbound_coverage: gap || review || pending ? "partial" : "verified", ...(src.kind === "whatsapp" ? { reply_coverage: gap || review ? "partial" : "verified" } : {}) }).eq("key", src.key));
+        result[src.key] = { ok: !gap && !pending, new: made, duplicates, excluded: excludedCount };
       } catch (e) {
         const category = safe(e);
         await check(db.from("work_sources").update({ last_error: category, gap_from: src.gap_from ?? src.last_good_sync_at ?? src.activation_at }).eq("key", src.key));

@@ -122,6 +122,12 @@ export async function ingest(store: Store, hours: Hours, ev: Incoming, _now: Dat
   if (ev.kind !== "enquiry" && ev.kind !== "message") {
     const c = await locate(store, ev, []);
     if (!c) return exclude("no_case");
+    // An email from the team is a reply to this customer only if it was addressed to them. A note to colleagues or a partner is not.
+    if (ev.source === "gmail" && ev.kind === "staff_message") {
+      let addressed = false;
+      for (const a of new Set([...(ev.to ?? []), ...(ev.cc ?? [])])) if (!addressed && !a.endsWith("@sankash.in")) addressed = (await store.findCases({ contact: "e:" + a.toLowerCase() })).some((x) => x.id === c.id);
+      if (!addressed) return exclude("internal_note");
+    }
     const restricted = c.classification !== "standard";
     const patch: Partial<WorkCase> = { milestones: union(c.milestones, [ev.kind === "staff_message" || ev.kind === "auto_message" ? null : ev.kind]) };
     if (ev.kind === "brief_verified") patch.website_handoff = true;
