@@ -7,10 +7,25 @@ const DONE = ["resolved", "lost", "suppressed"];
 export const waitingOn = (r: { state: string; owner_id: string | null; classification?: string }, owner: string) => DONE.includes(r.state) ? "Nobody — closed" : r.state === "waiting_customer" ? "Customer" : r.owner_id ? owner : r.classification === "claims" ? "Claims team to take" : "A manager to assign";
 // A reply sent directly to the customer, outside the group, cannot be seen here: that is unknown, not a missed response.
 export const humanReply = (r: { last_human_response_at: string | null; origin: string }) => r.last_human_response_at ? formatIST(r.last_human_response_at)
-  : r.origin === "email" ? "No verified reply seen — coverage unknown" : "No verified reply seen — check the chat";
+  : r.origin === "email" ? "No verified reply seen — coverage unknown" : "Unknown — check replies in Hello";
+// WhatsApp replies cannot be confirmed here, so every open WhatsApp case says so. Closed cases need no follow-up.
+export const checkHello = (r: { state: string; origin: string; channels?: string[] | null }) => !DONE.includes(r.state) && (r.origin === "whatsapp" || !!r.channels?.includes("whatsapp"));
 export const PRIORITY: Record<string, string> = { critical: "Critical", urgent: "Urgent", callback: "Call back", regular: "Regular", support: "Support", info: "Info" };
 export const NEXT: Record<string, string> = { call: "Call", open_chat: "Reply in chat", reply_email: "Reply by email", review: "Review" };
 export const ESCALATION = ["", "Owner alerted", "Escalated to supervisor", "Escalated to management"];
+export const ALERT_LEVEL: Record<string, string> = { owner: "First reminder", supervisor: "Second reminder", management: "Final reminder" };
+export type WorkAlert = { id: string; case_id: string | null; kind: string; audience: string; body: string; created_at: string };
+export type AlertGroup = WorkAlert & { key: string; ids: string[] };
+// Display only: the first-response levels of one case become one reminder with the highest level and the latest time. Every other alert stays separate.
+export function groupAlerts(alerts: WorkAlert[]): AlertGroup[] {
+  const groups = new Map<string, AlertGroup>(), rank = (a: WorkAlert) => ["owner", "supervisor", "management"].indexOf(a.audience);
+  for (const a of alerts) {
+    const key = a.kind === "first_response" && a.case_id ? `${a.kind}:${a.case_id}` : a.id, have = groups.get(key);
+    if (!have) { groups.set(key, { ...a, key, ids: [a.id] }); continue; }
+    groups.set(key, { ...(rank(a) > rank(have) ? a : have), key, ids: [...have.ids, a.id], created_at: Date.parse(a.created_at) > Date.parse(have.created_at) ? a.created_at : have.created_at });
+  }
+  return [...groups.values()].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+}
 export type WorkRow = WorkCase & { last_human_response_at: string | null; due_at: string | null; overdue: boolean; bucket: "now" | "today" | "later" | "done" | "older"; is_escalated: boolean; sort_rank: number };
 export const workRpc = async <T,>(name: string, args: Record<string, unknown> = {}): Promise<T> => {
   const { data, error } = await (supabase as any).rpc(name, args);
@@ -50,13 +65,24 @@ export async function workSources() {
   return data ?? [];
 }
 export type SyncResult = { result: string; sources?: Record<string, { ok: boolean; new: number; error?: string }> };
-const SYNC_PROBLEM: Record<string, string> = { hello_permission_missing: "MSG91 read permission is missing", connection_unverified: "the connected mailbox is not the approved one", owner_unverified: "the owner account is not verified", not_connected: "not connected", whatsapp_report_refused: "MSG91 refused the message report", whatsapp_report_incomplete: "read, but some messages are missing from MSG91’s report. Check the chats in Hello", gmail_partial_read: "some messages could not be read yet" };
+const SYNC_PROBLEM: Record<string, string> = { hello_permission_missing: "MSG91 read permission is missing", connection_unverified: "the connected mailbox is not the approved one", owner_unverified: "the owner account is not verified", not_connected: "not connected", whatsapp_report_refused: "MSG91 refused the message report", gmail_partial_read: "some messages could not be read yet" };
+export const PARTIAL = "whatsapp_report_incomplete", PARTIAL_TEXT = "Some messages may be missing. Check Hello.";
+const cases = (n: number) => `${n} ${n === 1 ? "case" : "cases"} added`;
+type SyncRun = { ok: boolean; note: string | null; seen: number | null; new_events: number | null; duplicates: number | null; excluded: number | null; unexplained_missing: number | null };
+// "new_events" counts cases created, older ones included; "seen" counts messages.
+export function lastCheck(r: SyncRun): string {
+  const counts = `${r.seen ?? "?"} messages checked, ${r.new_events == null ? "cases added unknown" : cases(r.new_events)} (may include older messages)`;
+  if (r.note === PARTIAL) return `Partial sync · ${counts}. ${PARTIAL_TEXT}`;
+  if (r.ok) return `${counts}, ${r.duplicates ?? "?"} already saved, ${r.excluded ?? "?"} left out, ${r.unexplained_missing ?? "?"} unexplained`;
+  if (["more_pages_pending", "older_mail_paused"].includes(r.note ?? "")) return "still catching up, counts are not complete";
+  return `Read failed${SYNC_PROBLEM[r.note ?? ""] ? `: ${SYNC_PROBLEM[r.note!]}` : ". Some messages may be missing."}`;
+}
 // Plain words for each feed after a sync. A feed that did not finish is never described as up to date.
 export function syncLines(r: SyncResult): string[] {
   if (r.result === "off") return ["Sync is switched off. Nothing was read."];
   if (r.result !== "checked") return ["Another sync is already running."];
   return SOURCES.map((s) => { const x = r.sources?.[s.key];
-    return `${s.label}: ` + (!x ? "off, not read" : x.ok ? `up to date, ${x.new} new` : x.error ? `needs attention, ${SYNC_PROBLEM[x.error] ?? "the last read failed"}` : `still catching up, ${x.new} new so far`); });
+    return `${s.label}: ` + (!x ? "off, not read" : x.ok ? `up to date, ${cases(x.new)} (may include older messages)` : x.error === PARTIAL ? `partial sync, ${cases(x.new)} (may include older messages). ${PARTIAL_TEXT}` : x.error ? `needs attention, ${SYNC_PROBLEM[x.error] ?? "the last read failed"}` : `still catching up, ${cases(x.new)} so far`); });
 }
 export const workOutcome = async (id: string, outcome: string, note: string, due: string | null, evidence_kind: string | null, evidence_ref: string | null) => { const r = await workRpc<any>("work_record_outcome", {
   _case: id, _outcome: outcome, _note: note || null, _due: due, _evidence_kind: evidence_kind, _evidence_ref: evidence_ref,

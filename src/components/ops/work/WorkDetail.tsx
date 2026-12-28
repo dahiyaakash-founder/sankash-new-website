@@ -8,7 +8,7 @@ import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from "@
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
-import { workDetail, workContact, workTake, ageOf, workOutcome, workReassign, workRpc, sourceLabel, waitingOn, humanReply, PRIORITY, NEXT, ESCALATION, type WorkRow } from "@/lib/work-service";
+import { workDetail, workContact, workTake, ageOf, workOutcome, workReassign, workRpc, sourceLabel, waitingOn, humanReply, checkHello, PRIORITY, NEXT, ESCALATION, type WorkRow } from "@/lib/work-service";
 import { fetchTeamMembers } from "@/lib/leads-service";
 import { useAuth } from "@/hooks/use-auth";
 import { formatIST } from "../../../../supabase/functions/_shared/work/sla";
@@ -51,6 +51,7 @@ export default function WorkDetail({ row, close }: { row: WorkRow; close: () => 
     <div className="space-y-5 mt-5">
       <div className="flex flex-wrap gap-x-5 gap-y-1 text-xs text-muted-foreground"><span>Received {formatIST(row.received_at)}{claim ? ` · Age ${ageOf(row.received_at)}` : ""}</span><span>{sourceLabel(row.source_key)}</span><span>{PRIORITY[row.tier]}</span><span>{row.state.replace(/_/g, " ")}</span>{row.escalation_level > 0 && <span className="text-destructive">{claim && row.escalation_level === 2 ? "Escalated to owner" : ESCALATION[row.escalation_level]}</span>}</div>
       {row.classification === "private" && <p className="rounded-lg border p-3 text-sm">Owner only. Only sanitized case facts are kept. Handing this to a teammate shares those facts and the authorised contact, not the original email.</p>}
+      {checkHello(row) && <p className="rounded-lg border border-primary/40 bg-primary/5 p-3 text-sm"><strong>Check replies in Hello</strong> before you follow up. Staff replies on WhatsApp can’t be confirmed here.</p>}
       {claim && !closed && <section aria-label="Claim actions" className="rounded-lg border p-3 space-y-3 text-sm"><p>{canWork ? "Only safe claim facts are kept here. Never add medical, bank or identity details." : row.owner_id ? "A colleague is handling this claim. You can see its safe facts and escalate it." : "Nobody has this claim yet. Take it to see the contact and progress it."}</p>
         <div className="flex flex-wrap gap-2">{!row.owner_id && <Button className="min-h-11" disabled={take.isPending} onClick={() => take.mutate()}>Take this claim</Button>}<Button variant="outline" className="min-h-11" disabled={escalate.isPending} onClick={() => escalate.mutate()}>Escalate to owner</Button></div></section>}
       {row.historic && <p className="rounded-lg border p-3 text-sm">Older message: no automatic response timer or overdue alert. Set a next action only after reviewing it.</p>}

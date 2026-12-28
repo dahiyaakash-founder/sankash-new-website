@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { ShieldCheck } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
-import { syncLines, workRpc, workSources, type SyncResult } from "@/lib/work-service";
+import { lastCheck, PARTIAL, PARTIAL_TEXT, syncLines, workRpc, workSources, type SyncResult } from "@/lib/work-service";
 import { feedHealth } from "../../../../supabase/functions/_shared/work/engine";
 import { SOURCES } from "../../../../supabase/functions/_shared/work/scope";
 import { formatIST } from "../../../../supabase/functions/_shared/work/sla";
@@ -36,16 +36,19 @@ export default function WorkFeeds() {
     <p className="text-sm text-muted-foreground">Two independent readers: WhatsApp and one company mailbox. Each shows its own state below. Email is sorted into Claims, Support or Issuance without AI. Clear claims go to the claims team as safe facts; unclear or sensitive requests start with the owner.</p>
     {q.isError ? <p role="alert">Source status unavailable — not assumed healthy.</p> : <ul className="divide-y">{SOURCES.map((f) => {
       const s = q.data?.find((x) => x.key === f.key), last = runs.data?.find((r) => r.source === f.key);
+      // A partial WhatsApp read is neither a failure nor full coverage. A stopped reader or a real gap still shows as that.
+      const health = s && feedHealth(s, new Date()), partial = !!s && s.last_error === PARTIAL && feedHealth({ ...s, last_error: null }, new Date()) === "ok";
       return <li key={f.key} className="py-4 space-y-2 text-sm">
         <div className="flex flex-wrap items-start justify-between gap-2"><div className="min-w-0"><strong className="block">{f.label}</strong><span className="text-xs text-muted-foreground break-all">{f.shown}</span></div>
-          <span className="rounded-full bg-muted px-3 py-1 text-xs">{q.isLoading ? "Checking…" : s ? state[feedHealth(s, new Date())] : "Status unknown"}</span></div>
+          <span className="rounded-full bg-muted px-3 py-1 text-xs">{q.isLoading ? "Checking…" : health ? partial ? "Partial sync" : s.last_error === PARTIAL ? state[feedHealth({ ...s, last_error: null }, new Date())] : state[health] : "Status unknown"}</span></div>
+        {f.key === "whatsapp_8102" && s?.connected && s.reply_coverage !== "verified" && <p className="rounded-lg border border-primary/40 bg-primary/5 p-3"><strong>Check replies in Hello</strong> before you follow up. Staff replies on WhatsApp can’t be confirmed here.</p>}
         <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-xs [&_dt]:text-muted-foreground">
-          <div><dt>Last successful sync</dt><dd>{s?.last_good_sync_at ? formatIST(s.last_good_sync_at) : "Never"}</dd></div>
-          <div><dt>Gaps</dt><dd>{!s?.connected ? "Unknown — not connected" : s.gap_from ? `Since ${formatIST(s.gap_from)}` : s.last_good_sync_at ? "None found" : "Unknown"}</dd></div>
+          <div><dt>{s?.last_error === PARTIAL ? "Last partial sync" : "Last successful sync"}</dt><dd>{s?.last_good_sync_at ? formatIST(s.last_good_sync_at) : "Never"}</dd></div>
+          <div><dt>Gaps</dt><dd>{!s?.connected ? "Unknown — not connected" : s.gap_from ? `Since ${formatIST(s.gap_from)}` : s.last_error === PARTIAL ? PARTIAL_TEXT : s.last_good_sync_at && !s.last_error && s.inbound_coverage === "verified" ? "None found" : "Unknown"}</dd></div>
           <div><dt>Inbound coverage</dt><dd>{s?.connected ? inbound[s.inbound_coverage as keyof typeof inbound] ?? "Not verified" : "Not verified"}</dd></div>
           <div><dt>Reply coverage</dt><dd>{s?.connected ? reply[s.reply_coverage as keyof typeof reply] ?? "Unknown" : "Unknown"}</dd></div>
         </dl>
-        <p className="text-xs text-muted-foreground">{last ? `Last check ${formatIST(last.started_at)} · ${last.ok ? `${last.seen ?? "?"} seen, ${last.new_events ?? "?"} new, ${last.duplicates ?? "?"} duplicates, ${last.excluded ?? "?"} left out, ${last.unexplained_missing ?? "?"} unexplained` : ["more_pages_pending", "older_mail_paused"].includes(last.note ?? "") ? "still catching up, counts are not complete" : `read failed (${last.note ?? "unknown"})`}` : "No checks have run. Counts are unknown, not zero."}</p>
+        <p className="text-xs text-muted-foreground">{last ? `Last check ${formatIST(last.started_at)} · ${lastCheck(last)}` : "No checks have run. Counts are unknown, not zero."}</p>
       </li>; })}</ul>}
     {owner.data && <div className="space-y-2"><div className="flex flex-wrap items-center gap-3"><Button className="min-h-11" disabled={!active || sync.isPending} onClick={start}>{sync.isPending ? "Syncing…" : "Sync now"}</Button><p className="text-xs text-muted-foreground">{active ? "Read-only. Reads new messages once." : "Not switched on yet. Available after the operator activates a source."}</p></div>
       <div role="status" className="text-sm">{sync.isError ? sync.error.message : sync.data ? syncLines(sync.data).map((line) => <p key={line}>{line}</p>) : null}</div></div>}
